@@ -1,0 +1,28 @@
+program ::= { form }
+
+form ::= atom | list
+
+list ::= "[" { form } "]"
+
+atom ::= number | string | boolean | symbol
+
+boolean ::= "true" | "false"
+
+number ::= [ "+" | "-" ] ( integer | float )
+integer ::= digit { digit }
+float ::= digit { digit } "." digit { digit }
+
+string ::= '"' { char | escape } '"'
+escape ::= "\" ( '"' | "\" | "n" | "t" | "r" )
+
+symbol ::= symbol_start { symbol_char }
+symbol_start ::= letter | "_" | "*" | "/" | "?" | "!" | "<" | ">" | "=" | "+" | "-"
+symbol_char ::= symbol_start | digit | "."
+
+comment ::= ";" { not_newline } ( "\n" | "\r\n" | "\r" )
+
+digit ::= "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+letter ::= "A"…"Z" | "a"…"z"
+
+not_newline ::= ? any character except newline ? ;
+char ::= ? any character except " and backslash and newline ? ;
