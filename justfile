@@ -74,6 +74,16 @@ update-changelog:
   echo >> CHANGELOG.md
   git log --pretty='format:- %s' >> CHANGELOG.md
 
+[group: 'web']
+wasm:
+  ./bin/wasm
+
 [group: 'dev']
 watch +COMMAND='test':
   cargo watch --clear --exec "{{COMMAND}}"
+
+[group: 'web']
+[working-directory: 'www']
+web: wasm
+  bun install
+  bun run dev

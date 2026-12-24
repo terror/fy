@@ -1,0 +1,16 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Functions, patterns, structs, errors, modules and tail calls, compiled to
+  bytecode
+- A runtime you can put in a Rust program, with a moving garbage collector
+- Lending: give a script a mutable borrow of your struct for the length of one
+  scope
+- A limit on how long a script may run
+- `fy <file>` to run a program, and `fy` on its own for a REPL
+- `fy fmt`, a formatter with no options
+- `fy server`, a language server with errors, formatting, an outline and folding
+- A website with documentation and a playground that runs in your browser

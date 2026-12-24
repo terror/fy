@@ -1,0 +1,101 @@
+name: Web
+
+on:
+  push:
+    branches:
+    - master
+  pull_request:
+    branches:
+    - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@v2.2.0
+      with:
+        bun-version: 1.5.0
+
+    - name: Install dependencies
+      working-directory: ./www
+      run: bun install --frozen-lockfile
+
+    - name: Add WebAssembly target
+      run: rustup target add wasm32-unknown-unknown
+
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        key: web
+
+    - name: Find wasm-bindgen
+      run: echo "WASM_BINDGEN=$(cargo pkgid wasm-bindgen | cut -d @ -f 2)" >> "$GITHUB_ENV"
+
+    - uses: taiki-e/install-action@v2.91.5
+      with:
+        tool: wasm-bindgen@${{ env.WASM_BINDGEN }}
+
+    - name: Build WebAssembly
+      run: bin/wasm
+
+    - name: Format
+      working-directory: ./www
+      run: bun run format-check
+
+    - name: Lint
+      working-directory: ./www
+      run: bun run lint
+
+    - name: Test
+      working-directory: ./www
+      run: bun run test
+
+    - name: Build
+      working-directory: ./www
+      env:
+        BASE_PATH: /fy/
+      run: |
+        bun run build
+        cp dist/index.html dist/404.html
+
+    - name: Upload
+      if: &deploy github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.repository.has_pages
+      uses: actions/upload-pages-artifact@v5.0.0
+      with:
+        path: www/dist
+
+  deploy:
+    if: *deploy
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      pages: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    steps:
+    - name: Deploy
+      id: deploy
+      uses: actions/deploy-pages@v5.0.1
