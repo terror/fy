@@ -6,6 +6,7 @@ import { execute } from '../lib/execute';
 import { decode, encode } from '../lib/share';
 import { useWasm } from '../lib/wasm';
 import { Editor } from './editor';
+import { Menu } from './menu';
 import { Nav } from './nav';
 import { Trouble } from './trouble';
 
@@ -116,22 +117,14 @@ export function Playground() {
           <button type='button' className='button button-plain' onClick={share}>
             Share
           </button>
-          <select
-            aria-label='Load an example'
-            className='button button-plain'
-            value=''
-            onChange={({ target }) => {
-              change(example(target.value));
+          <Menu
+            items={EXAMPLES.map(({ name }) => name)}
+            label='Examples'
+            onSelect={(name) => {
+              change(example(name));
               setExecution(undefined);
             }}
-          >
-            <option value='' disabled>
-              Examples
-            </option>
-            {EXAMPLES.map(({ name }) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
+          />
           <p role='status' className='text-haze text-[15px]'>
             {notice}
           </p>

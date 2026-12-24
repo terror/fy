@@ -19,6 +19,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
     "@fontsource-variable/recursive": "^5.3.1",
+    "@radix-ui/react-dropdown-menu": "^2.3.1",
     "marked": "^18.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
