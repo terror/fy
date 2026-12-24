@@ -1,0 +1,226 @@
+use super::*;
+
+#[derive(Debug)]
+pub(crate) struct Heap {
+  base: u64,
+  capacity: usize,
+  words: Vec<u64>,
+}
+
+impl Heap {
+  const INITIAL_CAPACITY: usize = 1 << 12;
+
+  pub(crate) fn allocate(&mut self, object: Object) -> Value {
+    let start = self.words.len();
+
+    let address = self.base + u64::try_from(start).unwrap();
+
+    let header = Header::from(object);
+
+    self.words.push(header.encode());
+
+    match object {
+      Object::Integer(value) => self.words.push(value.cast_unsigned()),
+      Object::Pair { first, rest } => {
+        self.words.extend([first.bits(), rest.bits()]);
+      }
+      Object::String(string) => {
+        self.words.resize(start + header.size(), 0);
+
+        bytemuck::cast_slice_mut::<u64, u8>(&mut self.words[start + 1..])
+          [..string.len()]
+          .copy_from_slice(string.as_bytes());
+      }
+    }
+
+    Value::object(address)
+  }
+
+  pub(crate) fn collect<'a>(
+    &mut self,
+    roots: impl IntoIterator<Item = &'a mut Value>,
+    additional: usize,
+  ) {
+    let end = self.base + u64::try_from(self.words.len()).unwrap();
+
+    let base = if end > Value::PAYLOAD_MAX / 2 { 0 } else { end };
+
+    let mut target = Self {
+      base,
+      capacity: self.capacity,
+      words: Vec::with_capacity(self.words.len()),
+    };
+
+    for root in roots {
+      *root = self.forward(*root, &mut target);
+    }
+
+    let mut position = 0;
+
+    while position < target.words.len() {
+      let header = Header::decode(target.words[position]);
+
+      for index in position + 1..=position + header.values() {
+        let value = Value::from_bits(target.words[index]);
+
+        target.words[index] = self.forward(value, &mut target).bits();
+      }
+
+      position += header.size();
+    }
+
+    target.capacity =
+      Self::INITIAL_CAPACITY.max((target.words.len() + additional) * 2);
+
+    *self = target;
+  }
+
+  fn forward(&mut self, value: Value, target: &mut Self) -> Value {
+    let Unpacked::Object(address) = value.unpack() else {
+      return value;
+    };
+
+    let start = self.index(address);
+
+    let header = Header::decode(self.words[start]);
+
+    if let Header::Forward(address) = header {
+      return Value::object(address);
+    }
+
+    let address = target.base + u64::try_from(target.words.len()).unwrap();
+
+    target
+      .words
+      .extend_from_slice(&self.words[start..start + header.size()]);
+
+    self.words[start] = Header::Forward(address).encode();
+
+    Value::object(address)
+  }
+
+  pub(crate) fn get(&self, address: u64) -> Object<'_> {
+    let start = self.index(address);
+
+    let header = Header::decode(self.words[start]);
+
+    let body = &self.words[start + 1..start + header.size()];
+
+    match header {
+      Header::Forward(_) => {
+        unreachable!("forwarded objects only exist during collection")
+      }
+      Header::Integer => Object::Integer(body[0].cast_signed()),
+      Header::Pair => Object::Pair {
+        first: Value::from_bits(body[0]),
+        rest: Value::from_bits(body[1]),
+      },
+      Header::String(length) => Object::String(
+        str::from_utf8(&bytemuck::cast_slice(body)[..length]).unwrap(),
+      ),
+    }
+  }
+
+  fn index(&self, address: u64) -> usize {
+    usize::try_from(address.checked_sub(self.base).expect("stale value"))
+      .unwrap()
+  }
+
+  pub(crate) fn is_full(&self, additional: usize) -> bool {
+    self.words.len() + additional > self.capacity
+  }
+
+  pub(crate) fn new() -> Self {
+    Self {
+      base: 0,
+      capacity: Self::INITIAL_CAPACITY,
+      words: Vec::new(),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[track_caller]
+  fn address(value: Value) -> u64 {
+    match value.unpack() {
+      Unpacked::Object(address) => address,
+      unpacked => panic!("not an object: {unpacked:?}"),
+    }
+  }
+
+  #[test]
+  fn addresses_wrap() {
+    let mut heap = Heap::new();
+
+    heap.base = Value::PAYLOAD_MAX / 2;
+
+    let mut root = heap.allocate(Object::String("foo"));
+
+    heap.collect([&mut root], 0);
+
+    assert_eq!(address(root), 0);
+    assert_eq!(heap.get(0), Object::String("foo"));
+  }
+
+  #[test]
+  fn capacity_fits_live_and_additional_words() {
+    let mut heap = Heap::new();
+
+    assert!(heap.is_full(Heap::INITIAL_CAPACITY + 1));
+
+    heap.collect([], Heap::INITIAL_CAPACITY + 1);
+
+    assert_eq!(heap.capacity, (Heap::INITIAL_CAPACITY + 1) * 2);
+  }
+
+  #[test]
+  fn garbage_is_dropped() {
+    let mut heap = Heap::new();
+
+    heap.allocate(Object::String("foo"));
+
+    let mut root = heap.allocate(Object::Integer(i64::MAX));
+
+    heap.collect([&mut root], 0);
+
+    assert_eq!(heap.words.len(), 2);
+    assert_eq!(heap.get(address(root)), Object::Integer(i64::MAX));
+  }
+
+  #[test]
+  fn shared_objects_are_copied_once() {
+    let mut heap = Heap::new();
+
+    let string = heap.allocate(Object::String("foo bar baz"));
+
+    let mut root = heap.allocate(Object::Pair {
+      first: string,
+      rest: string,
+    });
+
+    heap.collect([&mut root], 0);
+
+    let Object::Pair { first, rest } = heap.get(address(root)) else {
+      panic!("not a pair");
+    };
+
+    assert_eq!(first, rest);
+    assert_eq!(heap.get(address(first)), Object::String("foo bar baz"));
+    assert_eq!(heap.words.len(), 6);
+  }
+
+  #[test]
+  #[should_panic(expected = "stale value")]
+  fn stale_values_are_detected() {
+    let mut heap = Heap::new();
+
+    let value = heap.allocate(Object::String("foo"));
+
+    heap.collect([], 0);
+
+    heap.get(address(value));
+  }
+}
