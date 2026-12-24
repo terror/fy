@@ -21,6 +21,7 @@
 html {
   color-scheme: dark;
   scroll-behavior: smooth;
+  scrollbar-gutter: stable;
   background: var(--color-night);
 }
 
@@ -34,8 +35,7 @@ body {
 }
 
 ::selection {
-  background: var(--color-glow);
-  color: var(--color-plum);
+  background: #9fbce44d;
 }
 
 :focus-visible {
@@ -192,7 +192,7 @@ kbd,
 
 .cm-editor .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground {
-  background: #ffffff22 !important;
+  background: #314263 !important;
 }
 
 .cm-editor .cm-gutters {
