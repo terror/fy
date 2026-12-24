@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+cargo build --package fy-wasm --release --target wasm32-unknown-unknown
+
+wasm-bindgen \
+  --out-dir www/wasm \
+  --target web \
+  target/wasm32-unknown-unknown/release/fy_wasm.wasm
