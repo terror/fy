@@ -4,3 +4,15 @@ Contributing
 Unless you explicitly state otherwise, any contribution intentionally
 submitted for inclusion in the work by you shall be licensed as in
 LICENSE, without any additional terms or conditions.
+
+Releasing
+=========
+
+`just publish` checks the changelog, does a dry run and pushes the version tag.
+The tag starts the release workflow, which builds every target, creates the
+release and then publishes the crates to crates.io with trusted publishing. The
+`test-release` tag, which `just test-release-workflow` pushes, makes a
+prerelease and publishes no crates.
+
+A new crate must be published once by hand, then given a trusted publisher on
+crates.io for `terror/fy` and `release.yaml`.
