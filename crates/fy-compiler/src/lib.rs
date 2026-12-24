@@ -1,5 +1,6 @@
 use {
   analyzer::Analyzer,
+  connective::Connective,
   core_form::CoreForm,
   count::Count,
   expression::Expression,
@@ -11,6 +12,7 @@ use {
   lambda::Lambda,
   named_loop::NamedLoop,
   pattern::Pattern,
+  position::Position,
   reference::Reference,
   snafu::{OptionExt, Snafu, ensure},
   std::{
@@ -80,6 +82,7 @@ mod call_shape;
 mod capture;
 mod compile_error;
 mod compile_error_kind;
+mod connective;
 mod core_form;
 mod count;
 mod environment;
@@ -104,6 +107,7 @@ mod occurrence;
 mod operand;
 mod operator;
 mod pattern;
+mod position;
 mod program;
 mod prototype;
 mod reference;
