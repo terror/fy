@@ -93,6 +93,8 @@ impl Environment for Vm {
       return NameId::new(index);
     }
 
+    self.interned += name.len() / size_of::<u64>() + 1;
+
     NameId::new(self.names.insert_full(name.into()).0)
   }
 

@@ -11,6 +11,7 @@ impl Vm {
   const MAX_DEPTH: usize = 64;
 
   const MAX_FRAMES: usize = 1 << 18;
+  const MAX_ROOTS: usize = 1 << 22;
 
   fn assign(&mut self, to: Target, base: usize, value: Value) {
     match to {
@@ -41,12 +42,12 @@ impl Vm {
     }
   }
 
-  fn closure(&mut self, frame: &Frame, id: PrototypeId) -> Value {
+  fn closure(&mut self, frame: &Frame, id: PrototypeId) -> Result<Value> {
     let prototype = self.prototypes[id].clone();
 
     let count = prototype.captures.len();
 
-    self.reserve(1 + count);
+    self.reserve(1 + count)?;
 
     let captures = prototype
       .captures
@@ -57,10 +58,10 @@ impl Vm {
       })
       .collect::<Vec<Value>>();
 
-    self.heap.allocate(Object::Closure {
+    Ok(self.heap.allocate(Object::Closure {
       captures: &captures,
       prototype: id,
-    })
+    }))
   }
 
   fn dispatch(&mut self, frame: &mut Frame, depth: usize) -> Result {
@@ -131,14 +132,14 @@ impl Vm {
           self.roots.push(value);
         }
         Instruction::Cell(slot) => {
-          self.reserve(Header::Cell.size());
+          self.reserve(Header::Cell.size())?;
 
           let slot = base + slot.index();
 
           self.roots[slot] = self.heap.allocate(Object::Cell(self.roots[slot]));
         }
         Instruction::Closure(prototype) => {
-          let closure = self.closure(frame, prototype);
+          let closure = self.closure(frame, prototype)?;
           self.roots.push(closure);
         }
         Instruction::Constant(index) => {
@@ -187,7 +188,7 @@ impl Vm {
         Instruction::Instance(structure) => {
           let count = self.structures[structure].fields.len();
 
-          self.reserve(1 + count);
+          self.reserve(1 + count)?;
 
           let start = self.roots.len() - count;
 
@@ -202,14 +203,13 @@ impl Vm {
         Instruction::Interpolate(count) => {
           let start = self.roots.len() - count;
 
-          let text = self.roots[start..]
-            .iter()
-            .map(|value| self.display(*value, false))
-            .collect::<String>();
+          let text = self.join(&self.roots[start..], "")?;
 
           self.roots.truncate(start);
 
-          let value = self.string(&text);
+          self.reserve(Header::String(text.len()).size())?;
+
+          let value = self.heap.allocate(Object::String(&text));
 
           self.roots.push(value);
         }
@@ -220,7 +220,7 @@ impl Vm {
           to,
         } => {
           if intrinsic == Intrinsic::Cons {
-            self.reserve(Header::Pair.size());
+            self.reserve(Header::Pair.size())?;
           }
 
           let right = if intrinsic.arity() == 2 {
@@ -289,7 +289,7 @@ impl Vm {
           }
         }
         Instruction::List(count) => {
-          self.reserve(count * Header::Pair.size());
+          self.reserve(count * Header::Pair.size())?;
 
           let start = self.roots.len() - count;
 
@@ -316,7 +316,7 @@ impl Vm {
 
           let count = self.count(start, Some(shape));
 
-          self.reserve(count * Header::Pair.size());
+          self.reserve(count * Header::Pair.size())?;
 
           let (items, _) = self.gather(start, Some(shape))?;
 
@@ -338,7 +338,7 @@ impl Vm {
 
           let start = self.roots.len() - entries.len();
 
-          self.reserve(Self::MAP_WORDS + self.entry_words(entries, start));
+          self.reserve(Self::MAP_WORDS + self.entry_words(entries, start))?;
 
           let map = self.heap.allocate(Object::Map(&[]));
 
@@ -481,7 +481,7 @@ impl Vm {
 
           self.map_kind(map)?;
 
-          self.reserve(Self::MAP_WORDS);
+          self.reserve(Self::MAP_WORDS)?;
 
           let map = self.pop();
 
@@ -538,9 +538,7 @@ impl Vm {
 
       let error = self.locate(error, &frame);
 
-      if self.handlers.len() == handlers
-        || matches!(error, Error::OutOfFuel { .. })
-      {
+      if self.handlers.len() == handlers || error.is_fatal() {
         self.frames.truncate(depth);
         self.handlers.truncate(handlers);
         break Err(error);
@@ -1130,6 +1128,57 @@ mod tests {
       "(import lib/foo) (foo.h)",
       "foo:1:19: ~lib/foo~ does not export ~h~",
     );
+  }
+
+  #[test]
+  fn memory_is_limited() {
+    #[track_caller]
+    fn case(source: &str) {
+      let mut vm = Vm::new();
+
+      vm.scope(|scope| scope.run("foo", "").map(|_| ()).unwrap());
+
+      vm.memory(Some(1 << 20));
+
+      vm.scope(|scope| {
+        assert_eq!(
+          scope.run("foo", source).unwrap_err().to_string(),
+          "out of memory",
+          "{source}"
+        );
+      });
+    }
+
+    for source in [
+      "(define l []) (while true (set! l (cons 1 l)))",
+      "(define l []) (while true (try (set! l (cons 1 l)) (catch _ => 1)))",
+      "(define m {}) (define i 0) (while true (set! m (put m i i)) (set! i (+ i 1)))",
+      "(define s \"a\") (while true (set! s \"{s}{s}\"))",
+      "(define s \"a\") (while true (set! s (replace s \"a\" \"aa\")))",
+      "(define l [1]) (while true (set! l [l l]) (string l))",
+      "(define l [1]) (while true (set! l [& l & l]))",
+      "(define (f & l) (+ 1 (f & l))) (f & (range 0 1000))",
+      "(define i 0) (while true (symbol (string i)) (set! i (+ i 1)))",
+      "(define s (join (range 0 10000) \"\")) (join (map (range 0 10000) (fn (_) s)) \"\")",
+    ] {
+      case(source);
+    }
+
+    let mut vm = Vm::new();
+
+    vm.memory(Some(1 << 20));
+
+    vm.scope(|scope| {
+      scope
+        .run("foo", "(define l []) (while true (set! l (cons 1 l)))")
+        .unwrap_err();
+
+      let value = scope
+        .run("foo", "(set! l nil) (length (range 0 1000))")
+        .unwrap();
+
+      assert_eq!(scope.display(value), "1000");
+    });
   }
 
   #[test]

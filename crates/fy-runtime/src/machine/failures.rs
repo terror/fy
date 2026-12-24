@@ -23,7 +23,7 @@ impl Vm {
       structure: Self::ERROR,
     };
 
-    self.reserve(message_header.size() + instance.size());
+    self.collect(message_header.size() + instance.size());
 
     let message = self.heap.allocate(Object::String(&message));
 
@@ -34,15 +34,15 @@ impl Vm {
   }
 
   pub(super) fn locate(&mut self, error: Error, frame: &Frame) -> Error {
-    if matches!(
-      error,
-      Error::OutOfFuel { .. }
-        | Error::Raised {
+    if error.is_fatal()
+      || matches!(
+        error,
+        Error::Raised {
           diagnostic: Some(_),
           ..
-        }
-        | Error::Syntax { .. }
-    ) {
+        } | Error::Syntax { .. }
+      )
+    {
       return error;
     }
 

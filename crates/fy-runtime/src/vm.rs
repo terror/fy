@@ -17,9 +17,11 @@ pub struct Vm {
   pub(crate) host: BTreeMap<String, GlobalId>,
   pub(crate) id: u64,
   pub(crate) input: Box<dyn BufRead>,
+  pub(crate) interned: usize,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
+  pub(crate) memory: usize,
   pub(crate) modules: BTreeMap<String, ModuleState>,
   pub(crate) names: IndexSet<String>,
   pub(crate) origins: Vec<Origin>,
@@ -40,6 +42,36 @@ impl Default for Vm {
 impl Vm {
   pub(crate) const ERROR: StructureId = StructureId::FIRST;
 
+  pub(crate) fn collect(&mut self, words: usize) {
+    if !self.stress && !self.heap.is_full(words) {
+      return;
+    }
+
+    let cells = self
+      .persistent
+      .iter()
+      .filter_map(Weak::upgrade)
+      .collect::<Vec<Rc<Cell<Value>>>>();
+
+    let mut values =
+      cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
+
+    self.heap.collect(
+      self
+        .roots
+        .iter_mut()
+        .chain(self.constants.iter_mut())
+        .chain(self.globals.iter_mut())
+        .chain(&mut values),
+      words,
+    );
+
+    for (cell, value) in cells.iter().zip(values) {
+      cell.set(value);
+    }
+
+    self.persistent = cells.iter().map(Rc::downgrade).collect();
+  }
   pub(crate) fn compile(
     &mut self,
     name: &str,
@@ -148,6 +180,10 @@ impl Vm {
     self.loader = Some(Rc::new(loader));
   }
 
+  pub fn memory(&mut self, bytes: Option<usize>) {
+    self.memory = bytes.map_or(usize::MAX, |bytes| bytes / size_of::<u64>());
+  }
+
   pub fn new() -> Self {
     Self::with_config(Config::default())
   }
@@ -211,35 +247,24 @@ impl Vm {
     Ok(())
   }
 
-  pub(crate) fn reserve(&mut self, words: usize) {
+  pub(crate) fn reserve(&mut self, words: usize) -> Result {
+    ensure!(words <= self.memory, error::OutOfMemory);
+
     if !self.stress && !self.heap.is_full(words) {
-      return;
+      return Ok(());
     }
 
-    let cells = self
-      .persistent
-      .iter()
-      .filter_map(Weak::upgrade)
-      .collect::<Vec<Rc<Cell<Value>>>>();
+    self.collect(words);
 
-    let mut values =
-      cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
+    let used = self.heap.size() + self.roots.len() + self.interned;
 
-    self.heap.collect(
-      self
-        .roots
-        .iter_mut()
-        .chain(self.constants.iter_mut())
-        .chain(self.globals.iter_mut())
-        .chain(&mut values),
-      words,
-    );
+    if used + words > self.memory {
+      self.heap.shrink();
 
-    for (cell, value) in cells.iter().zip(values) {
-      cell.set(value);
+      return Err(error::OutOfMemory.build());
     }
 
-    self.persistent = cells.iter().map(Rc::downgrade).collect();
+    Ok(())
   }
 
   pub(crate) fn root(&mut self, value: Value) -> Root {
@@ -289,9 +314,11 @@ impl Vm {
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
       input: Box::new(io::empty()),
+      interned: 0,
       loader: None,
       loans: Vec::new(),
       main: Namespace::default(),
+      memory: usize::MAX,
       modules: BTreeMap::new(),
       names: IndexSet::new(),
       origins: Vec::new(),

@@ -13,7 +13,7 @@
   scope
 - Errors that point at the code, suggest the name you meant and show the calls
   that led there
-- A limit on how long a script may run
+- Limits on how long a script may run and how much memory it may use
 - `(read-line)`, to read input
 - `(sleep seconds)` and `(clear)`, for programs you run yourself
 - `fy <file>` to run a program, and `fy` on its own for a REPL

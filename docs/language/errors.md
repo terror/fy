@@ -60,4 +60,4 @@ working
 tidying up
 ```
 
-Running out of [fuel](../embedding/limits.md) can't be caught, so a script can't use `try` to outlive its limit.
+Running out of [fuel or memory](../embedding/limits.md) can't be caught, so a script can't use `try` to outlive its limits.

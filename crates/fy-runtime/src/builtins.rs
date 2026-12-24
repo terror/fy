@@ -49,14 +49,14 @@ impl Vm {
     self.builtin("error", |scope, arguments| {
       Err(
         error::Host {
-          message: scope.join(arguments, " "),
+          message: scope.join(arguments, " ")?,
         }
         .build(),
       )
     });
 
     self.builtin("print", |scope, arguments| {
-      let text = scope.join(arguments, " ");
+      let text = scope.join(arguments, " ")?;
 
       writeln!(scope.vm.output, "{text}").context(error::Output)?;
 
@@ -101,7 +101,7 @@ impl Vm {
           },
         }
 
-        scope.vm.reserve(Header::Pair.size());
+        scope.vm.reserve(Header::Pair.size())?;
 
         let mut values =
           arguments.iter().map(|argument| scope.resolve(*argument));
@@ -171,7 +171,7 @@ impl Vm {
 
       let count = scope.vm.map_entries(scope.resolve(map))?.len() / 2;
 
-      scope.vm.reserve(3 * count * Header::Pair.size());
+      scope.vm.reserve(3 * count * Header::Pair.size())?;
 
       let entries = scope.vm.map_entries(scope.resolve(map))?.into_owned();
 
@@ -227,7 +227,7 @@ impl Vm {
 
       scope.vm.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(Self::MAP_WORDS);
+      scope.vm.reserve(Self::MAP_WORDS)?;
 
       let map = scope.vm.map_put(
         scope.resolve(map),
@@ -243,7 +243,7 @@ impl Vm {
 
       scope.vm.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(Self::MAP_WORDS);
+      scope.vm.reserve(Self::MAP_WORDS)?;
 
       let map = scope.vm.map_remove(scope.resolve(map), scope.resolve(key));
 
@@ -255,7 +255,7 @@ impl Vm {
 
       let count = scope.vm.matched_items(scope.resolve(list))?.len();
 
-      scope.vm.reserve(count * Header::Pair.size());
+      scope.vm.reserve(count * Header::Pair.size())?;
 
       let mut items = scope.vm.items(scope.resolve(list))?;
 
@@ -271,7 +271,7 @@ impl Vm {
 
       let count = scope.vm.matched_items(scope.resolve(items))?.len();
 
-      scope.vm.reserve(count * Header::Pair.size());
+      scope.vm.reserve(count * Header::Pair.size())?;
 
       let entries = scope
         .vm
@@ -424,23 +424,28 @@ impl Vm {
 
       let separator = scope.extract::<String>(separator)?;
 
-      let text = scope
-        .vm
-        .items(scope.resolve(list))?
-        .into_iter()
-        .map(|value| scope.vm.display(value, false))
-        .collect::<Vec<String>>()
-        .join(&separator);
+      let items = scope.vm.items(scope.resolve(list))?;
+
+      let text = scope.vm.join(&items, &separator)?;
 
       scope.value(text)
     });
 
     self.builtin_function("lowercase", |text: String| text.to_lowercase());
 
-    self
-      .builtin_function("replace", |text: String, from: String, to: String| {
-        text.replace(&from, &to)
-      });
+    self.builtin("replace", |scope, arguments| {
+      let [text, from, to] = crate::arguments(arguments)?;
+
+      let text = scope.extract::<String>(text)?;
+      let from = scope.extract::<String>(from)?;
+      let to = scope.extract::<String>(to)?;
+
+      let length = text.matches(&from).count().saturating_mul(to.len());
+
+      scope.vm.reserve(length / size_of::<u64>())?;
+
+      scope.value(text.replace(&from, &to))
+    });
 
     self.builtin_function("slice", |text: String, start: usize, end: usize| {
       let length = text.chars().count();
@@ -465,7 +470,7 @@ impl Vm {
     });
 
     self.builtin("string", |scope, arguments| {
-      let text = scope.join(arguments, "");
+      let text = scope.join(arguments, "")?;
 
       scope.value(text)
     });

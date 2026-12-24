@@ -12,14 +12,14 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     &mut self,
     header: Header,
     object: impl FnOnce(&Self) -> Object<'a>,
-  ) -> Handle<'scope> {
-    self.vm.reserve(header.size());
+  ) -> Result<Handle<'scope>> {
+    self.vm.reserve(header.size())?;
 
     let object = object(self);
 
     let value = self.vm.heap.allocate(object);
 
-    self.push(value)
+    Ok(self.push(value))
   }
 
   pub(crate) fn borrow<T: 'static, U>(
@@ -80,7 +80,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   ) -> Result<Handle<'scope>> {
     let count = self.vm.map_entries(self.resolve(map))?.len() / 2;
 
-    self.vm.reserve(count * Header::Pair.size());
+    self.vm.reserve(count * Header::Pair.size())?;
 
     let column = self
       .vm
@@ -103,10 +103,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       return Err(self.unexpected_kind(Kind::List, rest));
     }
 
-    Ok(self.allocate(Header::Pair, |scope| Object::Pair {
+    self.allocate(Header::Pair, |scope| Object::Pair {
       first: scope.resolve(first),
       rest: scope.resolve(rest),
-    }))
+    })
   }
 
   pub fn display(&self, handle: Handle) -> String {
@@ -172,10 +172,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       Member::Object { .. } => {
         let name = self.vm.intern(name);
 
-        Ok(self.allocate(Header::Place, |scope| Object::Place {
+        self.allocate(Header::Place, |scope| Object::Place {
           name,
           parent: scope.resolve(object),
-        }))
+        })
       }
     }
   }
@@ -255,12 +255,17 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     Ok(matches!(class.member(name)?, Member::Method(_)))
   }
 
-  pub(crate) fn join(&self, handles: &[Handle], separator: &str) -> String {
-    handles
+  pub(crate) fn join(
+    &self,
+    handles: &[Handle],
+    separator: &str,
+  ) -> Result<String> {
+    let values = handles
       .iter()
-      .map(|handle| self.vm.display(self.resolve(*handle), false))
-      .collect::<Vec<String>>()
-      .join(separator)
+      .map(|handle| self.resolve(*handle))
+      .collect::<Vec<Value>>();
+
+    self.vm.join(&values, separator)
   }
 
   pub fn kind(&self, handle: Handle) -> Kind {
@@ -299,8 +304,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     Ok(self.push(slot))
   }
 
-  pub fn list(&mut self, items: &[Handle]) -> Handle<'scope> {
-    self.vm.reserve(Header::Pair.size() * items.len());
+  pub fn list(&mut self, items: &[Handle]) -> Result<Handle<'scope>> {
+    self.vm.reserve(Header::Pair.size() * items.len())?;
 
     let list = items.iter().rev().fold(Value::EMPTY_LIST, |rest, item| {
       let first = self.resolve(*item);
@@ -308,7 +313,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       self.vm.heap.allocate(Object::Pair { first, rest })
     });
 
-    self.push(list)
+    Ok(self.push(list))
   }
 
   fn locate(&self, object: Handle) -> Result<Location> {
@@ -526,7 +531,7 @@ mod tests {
 
     error(
       |scope| {
-        let list = scope.list(&[]);
+        let list = scope.list(&[]).unwrap();
         scope.first(list).map(|_| ())
       },
       "list is empty",
@@ -564,7 +569,7 @@ mod tests {
     Vm::stress().scope(|scope| {
       let foo = scope.value("foo").unwrap();
       let bar = scope.value("bar").unwrap();
-      let list = scope.list(&[bar]);
+      let list = scope.list(&[bar]).unwrap();
       let list = scope.cons(foo, list).unwrap();
 
       assert_eq!(scope.extract::<Vec<String>>(list).unwrap(), ["foo", "bar"]);
@@ -639,7 +644,7 @@ mod tests {
 
     drop(root);
 
-    vm.reserve(0);
+    vm.reserve(0).unwrap();
 
     assert!(vm.persistent.is_empty());
   }

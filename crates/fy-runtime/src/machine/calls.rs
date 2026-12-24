@@ -24,7 +24,7 @@ impl Vm {
     if prototype.rest {
       let count = self.count(start, shape);
 
-      self.reserve(count * Header::Pair.size());
+      self.reserve(count * Header::Pair.size())?;
     }
 
     let (positional, labels) = self.gather(start, shape)?;
@@ -144,7 +144,11 @@ impl Vm {
   ) -> Result<Option<Frame>> {
     self.burn()?;
 
-    ensure!(self.frames.len() < Self::MAX_FRAMES, error::Recursion);
+    ensure! {
+      self.frames.len() < Self::MAX_FRAMES
+        && self.roots.len() < Self::MAX_ROOTS,
+      error::Recursion,
+    }
 
     let prototype = &self.prototypes[index];
 
@@ -183,7 +187,7 @@ impl Vm {
   }
 
   pub(crate) fn execute(&mut self, prototype: PrototypeId) -> Result {
-    self.reserve(1);
+    self.collect(1);
 
     let closure = self.heap.allocate(Object::Closure {
       captures: &[],

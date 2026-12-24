@@ -2,6 +2,8 @@ use super::*;
 
 const FUEL: u64 = 100_000_000;
 
+const MEMORY: usize = 1 << 28;
+
 #[must_use]
 pub fn check(source: &str) -> Vec<Problem> {
   match fy_syntax::parse("playground", source) {
@@ -33,6 +35,8 @@ fn execute(
   let output = Output::default();
 
   vm.fuel(fuel);
+
+  vm.memory(Some(MEMORY));
 
   vm.input(io::Cursor::new(input.to_owned()));
 

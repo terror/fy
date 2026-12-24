@@ -7,7 +7,7 @@ const LISTS = [
       'The language: functions, patterns, structs, errors and modules',
       'Macros that never confuse their names with yours',
       'Lending your structs to scripts',
-      'A limit on how long a script may run',
+      'Limits on how long a script may run and what memory it may use',
       'A formatter with no options',
       'A language server for your editor',
       'Published benchmarks against other lisps',

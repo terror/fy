@@ -128,6 +128,8 @@ pub enum Error {
   },
   #[snafu(display("out of fuel"))]
   OutOfFuel { backtrace: Option<Backtrace> },
+  #[snafu(display("out of memory"))]
+  OutOfMemory { backtrace: Option<Backtrace> },
   #[snafu(display("failed to write output"))]
   Output {
     backtrace: Option<Backtrace>,
@@ -232,6 +234,10 @@ impl Error {
       Self::Syntax { diagnostics, .. } => diagnostics,
       _ => &[],
     }
+  }
+
+  pub(crate) fn is_fatal(&self) -> bool {
+    matches!(self, Self::OutOfFuel { .. } | Self::OutOfMemory { .. })
   }
 
   pub fn undefined_module(module: &str) -> Self {

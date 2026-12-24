@@ -4,20 +4,8 @@ impl Vm {
   pub(crate) fn display(&self, value: Value, quoted: bool) -> String {
     let mut output = String::new();
 
-    let mut pieces = vec![Piece::Value { quoted, value }];
-
-    while let Some(piece) = pieces.pop() {
-      match piece {
-        Piece::Text(text) => output.push_str(text),
-        Piece::Value { quoted, value } => {
-          let mut inner = Vec::new();
-
-          self.pieces(value, quoted, &mut inner);
-
-          pieces.extend(inner.into_iter().rev());
-        }
-        Piece::Word(word) => output.push_str(&word),
-      }
+    if self.write(value, quoted, &mut output).is_err() {
+      output.push_str("...");
     }
 
     output
@@ -116,7 +104,7 @@ impl Vm {
       return value;
     }
 
-    self.reserve(Header::Integer.size());
+    self.collect(Header::Integer.size());
 
     self.heap.allocate(Object::Integer(value))
   }
@@ -151,6 +139,23 @@ impl Vm {
     }
   }
 
+  pub(crate) fn join(
+    &self,
+    values: &[Value],
+    separator: &str,
+  ) -> Result<String> {
+    let mut output = String::new();
+
+    for (i, value) in values.iter().enumerate() {
+      if i > 0 {
+        output.push_str(separator);
+      }
+
+      self.write(*value, false, &mut output)?;
+    }
+
+    Ok(output)
+  }
   pub(crate) fn kind(&self, value: Value) -> Kind {
     match value.unpack() {
       Unpacked::Accessor(_) | Unpacked::Function(_) => Kind::Function,
@@ -186,7 +191,6 @@ impl Vm {
       Unpacked::Undefined => unreachable!("undefined is never a value"),
     }
   }
-
   pub(crate) fn kind_error(&self, expected: Kind, value: Value) -> Error {
     error::UnexpectedKind {
       actual: self.kind(value),
@@ -194,7 +198,6 @@ impl Vm {
     }
     .build()
   }
-
   pub(crate) fn length(&self, value: Value) -> Result<usize> {
     if value == Value::EMPTY_LIST {
       return Ok(0);
@@ -247,7 +250,7 @@ impl Vm {
           self.roots.push(value);
         }
 
-        self.reserve(items.len() * Header::Pair.size());
+        self.collect(items.len() * Header::Pair.size());
 
         let items = self.roots.split_off(start);
 
@@ -263,7 +266,7 @@ impl Vm {
           self.roots.push(value);
         }
 
-        self.reserve(1 + 2 * entries.len());
+        self.collect(1 + 2 * entries.len());
 
         let values = self.roots.split_off(start);
 
@@ -482,7 +485,7 @@ impl Vm {
   }
 
   pub(crate) fn string(&mut self, text: &str) -> Value {
-    self.reserve(Header::String(text.len()).size());
+    self.collect(Header::String(text.len()).size());
 
     self.heap.allocate(Object::String(text))
   }
@@ -495,5 +498,29 @@ impl Vm {
     } else {
       None
     }
+  }
+
+  fn write(&self, value: Value, quoted: bool, output: &mut String) -> Result {
+    let limit = self.memory.saturating_mul(size_of::<u64>());
+
+    let mut pieces = vec![Piece::Value { quoted, value }];
+
+    while let Some(piece) = pieces.pop() {
+      match piece {
+        Piece::Text(text) => output.push_str(text),
+        Piece::Value { quoted, value } => {
+          let mut inner = Vec::new();
+
+          self.pieces(value, quoted, &mut inner);
+
+          pieces.extend(inner.into_iter().rev());
+        }
+        Piece::Word(word) => output.push_str(&word),
+      }
+
+      ensure!(output.len() <= limit, error::OutOfMemory);
+    }
+
+    Ok(())
   }
 }

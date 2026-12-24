@@ -279,7 +279,7 @@ impl Vm {
       kind => return Err(error::With { kind }.build()),
     };
 
-    self.reserve(Self::MAP_WORDS + words + self.entry_words(entries, start));
+    self.reserve(Self::MAP_WORDS + words + self.entry_words(entries, start))?;
 
     let object = self.roots[start - 1];
 

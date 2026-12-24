@@ -214,6 +214,14 @@ impl Heap {
 
     self.words[start + 1] = value.bits();
   }
+
+  pub(crate) fn shrink(&mut self) {
+    self.capacity = self.words.len();
+  }
+
+  pub(crate) fn size(&self) -> usize {
+    self.words.len()
+  }
 }
 
 #[cfg(test)]

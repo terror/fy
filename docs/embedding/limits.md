@@ -22,7 +22,25 @@ assert_eq!(error.unwrap_err().to_string(), "out of fuel");
 
 Fuel isn't refilled for you. Set it again before each run.
 
-There is no limit on memory yet.
+## Memory
+
+`memory` sets how many bytes a script may hold on to. Past that it stops, and it can't catch that error either.
+
+```rust
+use fy_runtime::Vm;
+
+let mut vm = Vm::new();
+
+vm.memory(Some(1 << 20));
+
+let source = "(define items []) (while true (set! items (cons 1 items)))";
+
+let error = vm.scope(|scope| scope.run("hoard", source).map(|_| ()));
+
+assert_eq!(error.unwrap_err().to_string(), "out of memory");
+```
+
+This counts what the script still uses, not the garbage it leaves behind. The collector needs room of its own, so plan for the process to use about three times the limit. What your own Rust functions allocate isn't counted.
 
 ## Output
 

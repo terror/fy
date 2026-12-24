@@ -12,7 +12,7 @@ impl IntoValue for &str {
     self,
     scope: &mut Scope<'scope, '_>,
   ) -> Result<Handle<'scope>> {
-    Ok(scope.allocate(Header::String(self.len()), |_| Object::String(self)))
+    scope.allocate(Header::String(self.len()), |_| Object::String(self))
   }
 }
 
@@ -57,10 +57,10 @@ impl IntoValue for i64 {
     self,
     scope: &mut Scope<'scope, '_>,
   ) -> Result<Handle<'scope>> {
-    Ok(match Value::integer(self) {
-      Some(value) => scope.push(value),
+    match Value::integer(self) {
+      Some(value) => Ok(scope.push(value)),
       None => scope.allocate(Header::Integer, |_| Object::Integer(self)),
-    })
+    }
   }
 }
 
@@ -109,7 +109,7 @@ impl<T: IntoValue> IntoValue for Vec<T> {
         .map(|item| item.into_value(scope))
         .collect::<Result<Vec<Handle>>>()?;
 
-      Ok(scope.list(&items))
+      scope.list(&items)
     })
   }
 }
