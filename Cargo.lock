@@ -412,6 +412,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "pretty_assertions",
+ "proptest",
  "serde",
  "serde_json",
 ]

@@ -21,3 +21,4 @@ serde_json = "1.0.157"
 [dev-dependencies]
 fy-runtime = { path = "../fy-runtime" }
 pretty_assertions = "1.4.1"
+proptest = "1.12.0"

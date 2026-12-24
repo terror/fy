@@ -15,7 +15,7 @@ pub fn agree(input: &[u8]) {
   let formatted = fy_syntax::format("foo", &source).unwrap();
 
   for source in [&source, &formatted] {
-    let (actual, output) = evaluate(source);
+    let (actual, output) = evaluate(source, Config::default());
 
     let actual = match actual {
       Err(Error::OutOfFuel { .. }) => return,
@@ -53,8 +53,8 @@ pub fn edit(source: &str, start: usize, end: usize, text: &str) {
   );
 }
 
-fn evaluate(source: &str) -> (Result<String, Error>, String) {
-  let mut vm = Vm::new();
+fn evaluate(source: &str, config: Config) -> (Result<String, Error>, String) {
+  let mut vm = Vm::with_config(config);
 
   let output = Output::default();
 
@@ -68,26 +68,27 @@ fn evaluate(source: &str) -> (Result<String, Error>, String) {
   (result, output.text())
 }
 
+pub fn collect(input: &[u8]) {
+  let source = generate(input);
+
+  same(
+    evaluate(&source, Config::default()),
+    evaluate(&source, Config { stress: true }),
+    &source,
+  );
+}
+
 pub fn expand(input: &[u8]) {
   let source = generate(input);
 
   let rewritten =
     Rewriter::rewrite(&source, &fy_syntax::parse("foo", &source).unwrap().data);
 
-  let results = [&source, &rewritten].map(|source| {
-    let (result, output) = evaluate(source);
-
-    match result {
-      Err(Error::OutOfFuel { .. }) => None,
-      Err(Error::Raised { message, .. }) => Some((Err(message), output)),
-      Err(error) => panic!("{error}\n{source}"),
-      Ok(value) => Some((Ok(value), output)),
-    }
-  });
-
-  if let [Some(expected), Some(actual)] = results {
-    assert_eq!(actual, expected, "\n{rewritten}");
-  }
+  same(
+    evaluate(&source, Config::default()),
+    evaluate(&rewritten, Config::default()),
+    &rewritten,
+  );
 }
 
 pub fn format(source: &str) {
@@ -124,11 +125,34 @@ pub fn run(source: &str) {
 
   vm.fuel(Some(10_000));
 
+  vm.memory(Some(1 << 20));
+
   vm.scope(|scope| {
     if let Ok(value) = scope.run("foo", source) {
       scope.display(value);
     }
   });
+}
+
+fn same(
+  expected: (Result<String, Error>, String),
+  actual: (Result<String, Error>, String),
+  source: &str,
+) {
+  let [expected, actual] = [expected, actual].map(|(result, output)| {
+    let result = match result {
+      Err(Error::OutOfFuel { .. }) => return None,
+      Err(Error::Raised { message, .. }) => Err(message),
+      Err(error) => panic!("{error}\n{source}"),
+      Ok(value) => Ok(value),
+    };
+
+    Some((result, output))
+  });
+
+  if let (Some(expected), Some(actual)) = (expected, actual) {
+    assert_eq!(actual, expected, "\n{source}");
+  }
 }
 
 fn strip(datum: &Datum) -> String {
@@ -171,6 +195,13 @@ mod tests {
       failure_persistence: None,
       ..ProptestConfig::default()
     })]
+
+    #[test]
+    fn collecting_changes_nothing(
+      input in prop::collection::vec(any::<u8>(), 0..500),
+    ) {
+      collect(&input);
+    }
 
     #[test]
     fn edits_match_full_parses(

@@ -2,7 +2,7 @@ use {
   arbitrary::Unstructured,
   closure::Closure,
   frame::Frame,
-  fy_runtime::{Error, Vm},
+  fy_runtime::{Config, Error, Vm},
   fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Segment, Span},
   generator::Generator,
   interpreter::Interpreter,
@@ -22,7 +22,9 @@ use {
   value::Value,
 };
 
-pub use functions::{agree, edit, expand, format, generate, run, syntax};
+pub use functions::{
+  agree, collect, edit, expand, format, generate, run, syntax,
+};
 
 mod closure;
 mod frame;

@@ -415,7 +415,10 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
-  use {super::*, pretty_assertions::assert_eq, serde_json::json};
+  use {
+    super::*, pretty_assertions::assert_eq, proptest::prelude::*,
+    serde_json::json,
+  };
 
   struct Client {
     connection: Connection,
@@ -982,5 +985,148 @@ mod tests {
     );
 
     client.finish();
+  }
+
+  fn source(pieces: usize) -> impl Strategy<Value = String> {
+    prop::collection::vec(
+      prop::sample::select(vec![
+        "(define (foo a b: 1) (+ a b)) ",
+        "(define bar [1 2]) ",
+        "(macro (baz a ...) (let (b 1) [a ... b])) ",
+        "(struct Bob x y:) ",
+        "(import bar only: [foo]) ",
+        "(import bar) ",
+        "(export foo) ",
+        "(foo 1 b: bar) ",
+        "(baz foo bar) ",
+        "(bar.foo) ",
+        "(let (a 1 {b: [c & d]} foo) (set! a b) ",
+        "(match bar (Bob x y:) => x _ => \"{bar}\") ",
+        "(try (foo) (catch (Error a) => a)) ",
+        "\"λ😀{foo}\" ",
+        "'(a ,b) ",
+        "; foo ",
+        "#;",
+        "foo",
+        "bar.",
+        "b:",
+        "(",
+        ")",
+        "[",
+        "]",
+        "{",
+        "}",
+        "\"",
+        ". ",
+        "... ",
+        "=> ",
+        "& ",
+      ]),
+      0..pieces,
+    )
+    .prop_map(|pieces| pieces.concat())
+  }
+
+  proptest! {
+    #![proptest_config(ProptestConfig {
+      failure_persistence: None,
+      ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn edited_documents_match_fresh_ones(
+      text in source(12),
+      insertion in source(3),
+      (start, end, cursor) in any::<(
+        prop::sample::Index,
+        prop::sample::Index,
+        prop::sample::Index,
+      )>(),
+    ) {
+      let offsets = |text: &str| {
+        text
+          .char_indices()
+          .map(|(index, _)| index)
+          .chain([text.len()])
+          .collect::<Vec<usize>>()
+      };
+
+      let position = |text: &str, offset: usize| {
+        json!({
+          "character": text[..offset].encode_utf16().count(),
+          "line": 0,
+        })
+      };
+
+      let (start, end) =
+        (*start.get(&offsets(&text)), *end.get(&offsets(&text)));
+
+      let (start, end) = (start.min(end), start.max(end));
+
+      let edited = format!("{}{insertion}{}", &text[..start], &text[end..]);
+
+      let cursor = position(&edited, *cursor.get(&offsets(&edited)));
+
+      let mut client = Client::new();
+
+      client.open(&text);
+
+      client.notify(
+        "textDocument/didChange",
+        json!({
+          "contentChanges": [{
+            "range": {
+              "end": position(&text, end),
+              "start": position(&text, start),
+            },
+            "text": insertion,
+          }],
+          "textDocument": { "uri": "file:///foo.fy", "version": 2 },
+        }),
+      );
+
+      let mut fresh = Client::new();
+
+      assert_eq!(
+        client.published()["diagnostics"],
+        fresh.open(&edited)["diagnostics"]
+      );
+
+      for method in [
+        "completion",
+        "definition",
+        "documentHighlight",
+        "documentSymbol",
+        "foldingRange",
+        "formatting",
+        "hover",
+        "prepareRename",
+        "references",
+        "rename",
+        "selectionRange",
+        "semanticTokens/full",
+        "signatureHelp",
+      ] {
+        let method = format!("textDocument/{method}");
+
+        let params = json!({
+          "context": { "includeDeclaration": true },
+          "newName": "qux",
+          "options": { "insertSpaces": true, "tabSize": 2 },
+          "position": cursor,
+          "positions": [cursor],
+          "textDocument": { "uri": "file:///foo.fy" },
+        });
+
+        assert_eq!(
+          client.request(&method, params.clone()).response_result.ok(),
+          fresh.request(&method, params).response_result.ok(),
+          "{method} {edited}"
+        );
+      }
+
+      client.finish();
+      fresh.finish();
+    }
   }
 }
