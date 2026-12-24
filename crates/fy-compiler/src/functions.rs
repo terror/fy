@@ -1,16 +1,44 @@
 use super::*;
 
+pub fn analyze<E: Environment>(
+  module: &Module,
+  environment: &mut E,
+) -> Analysis<E::Error> {
+  Analyzer::new(environment, Namespace::default(), true)
+    .analyze(module)
+    .1
+}
+
 pub fn compile<E: Environment>(
   script: &Rc<Script>,
   module: &Module,
   namespace: Namespace,
   environment: &mut E,
 ) -> Result<Program, Failure<E::Error>> {
-  let (lambda, namespace) =
-    Analyzer::new(environment, namespace).analyze(module)?;
+  let (
+    lambda,
+    Analysis {
+      errors,
+      failures,
+      namespace,
+      ..
+    },
+  ) = Analyzer::new(environment, namespace, false).analyze(module);
+
+  if let Some((_, failure)) = failures.into_iter().next() {
+    return Err(Failure::Import(failure));
+  }
+
+  if !errors.is_empty() {
+    return Err(Failure::Compile(errors));
+  }
 
   Ok(Program {
     namespace,
     prototype: Generator::generate(environment, lambda, script),
   })
+}
+
+pub fn usage(name: &str) -> Option<&'static str> {
+  CoreForm::from_name(name).map(CoreForm::usage)
 }

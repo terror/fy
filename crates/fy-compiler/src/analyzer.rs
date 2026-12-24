@@ -2,16 +2,22 @@ use super::*;
 
 type Result<T = (), E = CompileError> = std::result::Result<T, E>;
 
-type Import = ((String, Span), Binding);
+type Import = ((String, Span), Binding, SymbolKind);
 
 type Names = Vec<(String, Span)>;
 
-pub(crate) struct Analyzer<'a, E> {
+pub(crate) struct Analyzer<'a, E: Environment> {
   environment: &'a mut E,
+  errors: Vec<CompileError>,
+  failures: Vec<(Span, E::Error)>,
   functions: Vec<Vec<Rc<Variable>>>,
+  globals: BTreeMap<String, usize>,
+  index: Index,
   namespace: Namespace,
   pending: BTreeSet<String>,
+  scope: Span,
   scopes: Vec<BTreeMap<String, Rc<Variable>>>,
+  tolerant: bool,
 }
 
 impl<'a, E: Environment> Analyzer<'a, E> {
@@ -36,10 +42,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   pub(crate) fn analyze(
     mut self,
     module: &Module,
-  ) -> Result<(Lambda, Namespace), Failure<E::Error>> {
+  ) -> (Lambda, Analysis<E::Error>) {
     let data = self.flatten(&module.data);
-
-    let mut errors = Vec::new();
 
     let mut declared = BTreeSet::new();
 
@@ -47,26 +51,36 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       if let Some((CoreForm::Import, items)) = self.core(datum) {
         match self.import(items, datum.span) {
           Ok(bindings) => {
-            for ((name, span), binding) in bindings {
+            for ((name, span), binding, kind) in bindings {
               if declared.insert(name.clone()) {
+                self.symbol_global(&name, span, kind, None);
                 self.namespace.bindings.insert(name, binding);
               } else {
-                errors.push(Self::error(
+                self.errors.push(Self::error(
                   CompileErrorKind::Duplicate { name },
                   span,
                 ));
               }
             }
           }
-          Err(Failure::Compile(import)) => errors.extend(import),
-          Err(failure) => return Err(failure),
+          Err(error) => self.errors.push(error),
+        }
+
+        if !self.tolerant && !self.failures.is_empty() {
+          break;
         }
       }
     }
 
+    let data = if self.tolerant || self.failures.is_empty() {
+      data
+    } else {
+      Vec::new()
+    };
+
     for datum in &data {
       if let Err(error) = self.declare(datum, &mut declared) {
-        errors.push(error);
+        self.errors.push(error);
       }
     }
 
@@ -77,19 +91,30 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     for datum in &data {
       match self.statement(datum) {
         Ok(expression) => expressions.push(expression),
-        Err(error) => errors.push(error),
+        Err(error) => self.errors.push(error),
       }
 
       self.functions.truncate(1);
       self.scopes.clear();
     }
 
-    if !errors.is_empty() {
-      errors.sort_by_key(|error| (error.span.start, error.span.end));
+    self
+      .errors
+      .sort_by_key(|error| (error.span.start, error.span.end));
 
-      errors.dedup();
+    self.errors.dedup();
 
-      return Err(Failure::Compile(errors));
+    self
+      .index
+      .occurrences
+      .sort_by_key(|occurrence| (occurrence.span.start, occurrence.span.end));
+
+    self.index.occurrences.dedup();
+
+    for name in &self.namespace.exports {
+      if let Some(symbol) = self.globals.get(name) {
+        self.index.symbols[*symbol].exported = true;
+      }
     }
 
     let span = Span::new(0, 0);
@@ -102,7 +127,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       span,
     };
 
-    Ok((
+    (
       Lambda {
         body: body.into(),
         captures: Vec::new(),
@@ -112,8 +137,13 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         positional: Vec::new(),
         rest: None,
       },
-      self.namespace,
-    ))
+      Analysis {
+        errors: self.errors,
+        failures: self.failures,
+        index: self.index,
+        namespace: self.namespace,
+      },
+    )
   }
 
   fn arguments(
@@ -136,9 +166,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           Ok((Argument::Label(self.environment.intern(name)), value))
         }
         DatumKind::Spread(datum) => {
-          Ok((Argument::Spread, self.expression(datum)?))
+          Ok((Argument::Spread, self.expression(datum)))
         }
-        _ => Ok((Argument::Positional, self.expression(datum)?)),
+        _ => Ok((Argument::Positional, self.expression(datum))),
       })
       .collect()
   }
@@ -156,13 +186,15 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Self::malformed(form, datum.span);
         };
 
+        self.scope = datum.span;
+
         let variables = self.variables(iter::once(pattern.as_ref()), false)?;
 
         self.scopes.push(variables);
 
         let pattern = self.pattern(pattern)?;
 
-        let result = self.expression(result)?;
+        let result = self.expression(result);
 
         self.scopes.pop();
 
@@ -205,33 +237,36 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           value: value.into(),
         })
       }
-      DatumKind::Symbol(name) => match self.lookup(name) {
-        Some(Reference::Binding(Binding::Global {
-          assignable: true,
-          index,
-        })) => Ok(ExpressionKind::AssignGlobal {
-          index,
-          value: value.into(),
-        }),
-        Some(Reference::Binding(_)) => Self::fail(
-          CompileErrorKind::NotAssignable { name: name.clone() },
-          target.span,
-        ),
-        Some(Reference::Variable(variable)) => {
-          self.capture(&variable, target.span)?;
-
-          variable.assigned.set(true);
-
-          Ok(ExpressionKind::Assign {
+      DatumKind::Symbol(name) => {
+        self.occurrence(name, target.span, false);
+        match self.lookup(name) {
+          Some(Reference::Binding(Binding::Global {
+            assignable: true,
+            index,
+          })) => Ok(ExpressionKind::AssignGlobal {
+            index,
             value: value.into(),
-            variable,
-          })
+          }),
+          Some(Reference::Binding(_)) => Self::fail(
+            CompileErrorKind::NotAssignable { name: name.clone() },
+            target.span,
+          ),
+          Some(Reference::Variable(variable)) => {
+            self.capture(&variable, target.span)?;
+
+            variable.assigned.set(true);
+
+            Ok(ExpressionKind::Assign {
+              value: value.into(),
+              variable,
+            })
+          }
+          None => Self::fail(
+            CompileErrorKind::Undefined { name: name.clone() },
+            target.span,
+          ),
         }
-        None => Self::fail(
-          CompileErrorKind::Undefined { name: name.clone() },
-          target.span,
-        ),
-      },
+      }
       _ => Self::malformed(form, target.span),
     }
   }
@@ -284,13 +319,26 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     let variables = self.create(names, true)?;
 
+    for datum in &data {
+      if let Some((CoreForm::Define, [target, ..])) = self.core(datum)
+        && let DatumKind::Form(items) = &target.kind
+        && Self::is_function(target)
+        && let DatumKind::Symbol(name) = &items[0].kind
+        && let Some(symbol) = variables[name].symbol.get()
+      {
+        let symbol = &mut self.index.symbols[symbol];
+        symbol.kind = SymbolKind::Function;
+        symbol.signature = Some(target.span);
+      }
+    }
+
     self.scopes.push(variables.clone());
 
     let mut expressions = data
       .iter()
       .map(|datum| match self.core(datum) {
         Some((CoreForm::Define, items)) => self.local(items, datum.span),
-        _ => self.expression(datum),
+        _ => Ok(self.expression(datum)),
       })
       .collect::<Result<Vec<Expression>>>()?;
 
@@ -320,10 +368,12 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       })
       && self.is_builtin(name)
     {
+      self.occurrence(name, function.span, false);
+
       return Ok(ExpressionKind::Binary {
-        left: self.expression(left)?.into(),
+        left: self.expression(left).into(),
         operator,
-        right: self.expression(right)?.into(),
+        right: self.expression(right).into(),
       });
     }
 
@@ -335,8 +385,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       })
       && self.is_builtin(name)
     {
+      self.occurrence(name, function.span, false);
+
       return Ok(ExpressionKind::Intrinsic {
-        arguments: self.expressions(arguments)?,
+        arguments: self.expressions(arguments),
         intrinsic,
       });
     }
@@ -365,7 +417,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
 
     Ok(ExpressionKind::Call {
-      function: self.expression(function)?.into(),
+      function: self.expression(function).into(),
       arguments: self.arguments(arguments)?,
     })
   }
@@ -431,14 +483,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok((
-          self.expression(pattern)?,
-          self.expression(result)?,
+          self.expression(pattern),
+          self.expression(result),
           datum.span,
         ))
       })
       .collect::<Result<Vec<(Expression, Expression, Span)>>>()?;
 
-    let otherwise = self.expression(otherwise)?;
+    let otherwise = self.expression(otherwise);
 
     Ok(
       arms
@@ -479,7 +531,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     span: Span,
   ) -> Result<ExpressionKind> {
     match form {
-      CoreForm::And => Ok(ExpressionKind::And(self.expressions(items)?)),
+      CoreForm::And => Ok(ExpressionKind::And(self.expressions(items))),
       CoreForm::Begin => Ok(self.body(items, span)?.kind),
       CoreForm::Cond => self.cond(items, span),
       CoreForm::Define
@@ -517,9 +569,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::If {
-          test: self.expression(test)?.into(),
-          then: self.expression(then)?.into(),
-          otherwise: self.expression(otherwise)?.into(),
+          test: self.expression(test).into(),
+          then: self.expression(then).into(),
+          otherwise: self.expression(otherwise).into(),
         })
       }
       CoreForm::Let => match items {
@@ -550,11 +602,11 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::Match {
-          value: self.expression(value)?.into(),
+          value: self.expression(value).into(),
           arms: self.arms(arms, form, span)?,
         })
       }
-      CoreForm::Or => Ok(ExpressionKind::Or(self.expressions(items)?)),
+      CoreForm::Or => Ok(ExpressionKind::Or(self.expressions(items))),
       CoreForm::Quote => {
         let [datum] = items else {
           return Self::malformed(form, span);
@@ -567,7 +619,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Self::malformed(form, span);
         };
 
-        let value = self.expression(value)?;
+        let value = self.expression(value);
 
         self.assignment(target, value, form)
       }
@@ -592,7 +644,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           }
         });
 
-        Ok(self.expression(&datum)?.kind)
+        Ok(self.expression(&datum).kind)
       }
       CoreForm::Try => self.try_form(items, span),
       CoreForm::Unless => {
@@ -601,7 +653,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::If {
-          test: self.expression(test)?.into(),
+          test: self.expression(test).into(),
           then: Self::nil(span).into(),
           otherwise: self.body(body, span)?.into(),
         })
@@ -628,7 +680,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           span,
         };
 
-        let value = self.expression(&value)?;
+        let value = self.expression(&value);
 
         self.assignment(target, value, form)
       }
@@ -638,7 +690,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::If {
-          test: self.expression(test)?.into(),
+          test: self.expression(test).into(),
           then: self.body(body, span)?.into(),
           otherwise: Self::nil(span).into(),
         })
@@ -649,7 +701,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::While {
-          test: self.expression(test)?.into(),
+          test: self.expression(test).into(),
           body: self.body(body, span)?.into(),
         })
       }
@@ -659,7 +711,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         };
 
         Ok(ExpressionKind::With {
-          object: self.expression(object)?.into(),
+          object: self.expression(object).into(),
           entries: self.entries(entries, form)?,
         })
       }
@@ -678,6 +730,17 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     for (name, span) in names {
       let variable =
         Variable::new(self.environment.intern(&name), function, hoisted);
+
+      variable.symbol.set(Some(self.index.symbols.len()));
+
+      self.index.symbols.push(Symbol {
+        definition: Span::new(span.start, span.start + name.len()),
+        exported: false,
+        kind: SymbolKind::Variable,
+        name: name.clone(),
+        scope: Some(self.scope),
+        signature: None,
+      });
 
       if variables.insert(name.clone(), variable).is_some() {
         return Self::fail(CompileErrorKind::Duplicate { name }, span);
@@ -712,13 +775,40 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           .bindings
           .insert(name.clone(), Binding::Structure(index));
 
+        self.symbol_global(
+          &name,
+          span,
+          SymbolKind::Structure,
+          Some(datum.span),
+        );
+
+        self.globals.insert(format!("{name}?"), self.globals[&name]);
+
         vec![(format!("{name}?"), span)]
       }
       _ => return Ok(()),
     };
 
+    let signature = items
+      .first()
+      .filter(|target| Self::is_function(target))
+      .map(|target| target.span);
+
     for (name, span) in names {
       Self::claim(declared, &name, span)?;
+
+      if form != CoreForm::Struct {
+        self.symbol_global(
+          &name,
+          span,
+          if signature.is_some() {
+            SymbolKind::Function
+          } else {
+            SymbolKind::Variable
+          },
+          signature,
+        );
+      }
 
       let index = match self.namespace.bindings.get(&name) {
         Some(Binding::Global {
@@ -779,7 +869,15 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return Self::malformed(CoreForm::DefineOnce, span);
     }
 
+    let symbols = self.index.symbols.len();
+
     let variables = self.create(names.clone(), false)?;
+
+    self.index.symbols.truncate(symbols);
+
+    for (name, variable) in &variables {
+      variable.symbol.set(self.globals.get(name).copied());
+    }
 
     self.scopes.push(variables.clone());
 
@@ -848,7 +946,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return Self::malformed(CoreForm::Define, span);
     };
 
-    let mut value = self.expression(value)?;
+    let mut value = self.expression(value);
 
     if let (DatumKind::Symbol(name), ExpressionKind::Lambda(lambda)) =
       (&target.kind, &mut value.kind)
@@ -872,12 +970,12 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             Key::Symbol(name) => {
               self.label_value(name, *label, value.as_deref())?
             }
-            _ => self.expression(value.as_deref().unwrap())?,
+            _ => self.expression(value.as_deref().unwrap()),
           };
 
           Ok((Some(Self::key(key)), value))
         }
-        DatumKind::Spread(datum) => Ok((None, self.expression(datum)?)),
+        DatumKind::Spread(datum) => Ok((None, self.expression(datum))),
         _ => Self::malformed(form, datum.span),
       })
       .collect()
@@ -899,6 +997,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           datum.span,
         );
       }
+
+      self.occurrence(name, datum.span, false);
 
       self.namespace.exports.insert(name.clone());
     }
@@ -930,7 +1030,29 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn expression(&mut self, datum: &Datum) -> Result<Expression> {
+  fn expression(&mut self, datum: &Datum) -> Expression {
+    let functions = self.functions.len();
+
+    let scopes = self.scopes.len();
+
+    let outer = mem::replace(&mut self.scope, datum.span);
+
+    let kind = self.expression_kind(datum).unwrap_or_else(|error| {
+      self.errors.push(error);
+      self.functions.truncate(functions);
+      self.scopes.truncate(scopes);
+      ExpressionKind::Constant(Literal::Nil)
+    });
+
+    self.scope = outer;
+
+    Expression {
+      kind,
+      span: datum.span,
+    }
+  }
+
+  fn expression_kind(&mut self, datum: &Datum) -> Result<ExpressionKind> {
     let span = datum.span;
 
     let kind = match &datum.kind {
@@ -1030,21 +1152,24 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             .iter()
             .map(|segment| match segment {
               Segment::Hole(datum) => self.expression(datum),
-              Segment::Text(text) => Ok(Expression {
+              Segment::Text(text) => Expression {
                 kind: ExpressionKind::Constant(Literal::String(text.clone())),
                 span,
-              }),
+              },
             })
-            .collect::<Result<Vec<Expression>>>()?,
+            .collect::<Vec<Expression>>(),
         ),
       },
-      DatumKind::Symbol(name) => self.symbol(name, span)?,
+      DatumKind::Symbol(name) => {
+        self.occurrence(name, span, false);
+        self.symbol(name, span)?
+      }
     };
 
-    Ok(Expression { kind, span })
+    Ok(kind)
   }
 
-  fn expressions(&mut self, data: &[Datum]) -> Result<Vec<Expression>> {
+  fn expressions(&mut self, data: &[Datum]) -> Vec<Expression> {
     data.iter().map(|datum| self.expression(datum)).collect()
   }
 
@@ -1074,7 +1199,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return Self::malformed(CoreForm::For, span);
     };
 
-    let list = self.expression(list)?;
+    let list = self.expression(list);
 
     let variables = self.variables(iter::once(name), false)?;
 
@@ -1100,18 +1225,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     })
   }
 
-  fn import(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<Vec<Import>, Failure<E::Error>> {
+  fn import(&mut self, items: &[Datum], span: Span) -> Result<Vec<Import>> {
     let malformed = |span| {
-      Failure::Compile(vec![Self::error(
+      Self::error(
         CompileErrorKind::Malformed {
           usage: CoreForm::Import.usage(),
         },
         span,
-      )])
+      )
     };
 
     let Some((
@@ -1154,14 +1275,23 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         index: self.environment.host(host),
       };
 
-      return Ok(vec![((name, *path_span), binding)]);
+      return Ok(vec![((name, *path_span), binding, SymbolKind::Variable)]);
     }
 
-    let Namespace { bindings, exports } =
-      self.environment.import(path).map_err(Failure::Import)?;
+    let namespace = match self.environment.import(path) {
+      Ok(namespace) => Some(namespace),
+      Err(failure) => {
+        self.failures.push((*path_span, failure));
+        None
+      }
+    };
 
     let Some(only) = only else {
-      return Ok(vec![((name, *path_span), Binding::Module(path.clone()))]);
+      return Ok(vec![(
+        (name, *path_span),
+        Binding::Module(path.clone()),
+        SymbolKind::Module { path: path.clone() },
+      )]);
     };
 
     only
@@ -1171,17 +1301,32 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Err(malformed(datum.span));
         };
 
-        if !exports.contains(name) {
-          return Err(Failure::Compile(vec![Self::error(
-            CompileErrorKind::NotExported {
-              module: path.clone(),
-              name: name.clone(),
-            },
-            datum.span,
-          )]));
-        }
+        let binding = match &namespace {
+          Some(namespace) if namespace.exports.contains(name) => {
+            Self::imported(&namespace.bindings[name])
+          }
+          Some(_) => {
+            return Err(Self::error(
+              CompileErrorKind::NotExported {
+                module: path.clone(),
+                name: name.clone(),
+              },
+              datum.span,
+            ));
+          }
+          None => Binding::Global {
+            assignable: false,
+            index: self.environment.global(name),
+          },
+        };
 
-        Ok(((name.clone(), datum.span), Self::imported(&bindings[name])))
+        Ok((
+          (name.clone(), datum.span),
+          binding,
+          SymbolKind::Imported {
+            module: path.clone(),
+          },
+        ))
       })
       .collect()
   }
@@ -1230,7 +1375,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           );
         };
 
-        fields.push((field, self.pair_pattern(key, value.as_deref())?));
+        fields.push((field, self.pair_pattern(key, *label, value.as_deref())?));
       } else {
         fields.push((positional, self.pattern(item)?));
 
@@ -1289,12 +1434,15 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     label: Span,
     value: Option<&Datum>,
   ) -> Result<Expression> {
-    match value {
-      Some(value) => self.expression(value),
-      None => Ok(Expression {
+    if let Some(value) = value {
+      Ok(self.expression(value))
+    } else {
+      self.occurrence(name, label, true);
+
+      Ok(Expression {
         kind: self.symbol(name, label)?,
         span: label,
-      }),
+      })
     }
   }
 
@@ -1337,15 +1485,18 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           value,
           ..
         } => {
-          let default = value
-            .as_deref()
-            .map(|value| self.expression(value))
-            .transpose()?;
+          let default = value.as_deref().map(|value| self.expression(value));
+
+          let variable = self.scopes.last().unwrap()[name].clone();
+
+          if let Some(symbol) = variable.symbol.get() {
+            self.index.symbols[symbol].kind = SymbolKind::Label;
+          }
 
           labels.push(LabelParameter {
             default,
             name: self.environment.intern(name),
-            variable: self.scopes.last().unwrap()[name].clone(),
+            variable,
           });
         }
         DatumKind::Spread(datum) if rest.is_none() && labels.is_empty() => {
@@ -1390,7 +1541,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Self::malformed(CoreForm::Let, binding[0].span);
         };
 
-        let value = self.expression(value)?;
+        let value = self.expression(value);
 
         let variables = self.variables(iter::once(name), false)?;
 
@@ -1411,7 +1562,11 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   }
 
   fn local(&mut self, items: &[Datum], span: Span) -> Result<Expression> {
+    let outer = mem::replace(&mut self.scope, span);
+
     let (target, value) = self.definition(items, span)?;
+
+    self.scope = outer;
 
     let names = Self::target_names(target)?;
 
@@ -1461,6 +1616,19 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     )
   }
 
+  fn member(&mut self, module: &str, name: &str, object: Span) {
+    let start = object.end + 1;
+
+    self.index.occurrences.push(Occurrence {
+      referent: Referent::Member {
+        module: module.into(),
+        name: name.into(),
+      },
+      shorthand: false,
+      span: Span::new(start, start + name.len()),
+    });
+  }
+
   fn named_let(
     &mut self,
     (name, name_span): (&str, Span),
@@ -1479,12 +1647,16 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
       parameters.push(name.clone());
 
-      arguments.push(self.expression(value)?);
+      arguments.push(self.expression(value));
     }
 
     let variables = self.create(vec![(name.into(), name_span)], true)?;
 
     let variable = variables[name].clone();
+
+    if let Some(symbol) = variable.symbol.get() {
+      self.index.symbols[symbol].kind = SymbolKind::Function;
+    }
 
     self.scopes.push(variables);
 
@@ -1569,13 +1741,23 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  pub(crate) fn new(environment: &'a mut E, namespace: Namespace) -> Self {
+  pub(crate) fn new(
+    environment: &'a mut E,
+    namespace: Namespace,
+    tolerant: bool,
+  ) -> Self {
     Self {
       environment,
+      errors: Vec::new(),
+      failures: Vec::new(),
       functions: Vec::new(),
+      globals: BTreeMap::new(),
+      index: Index::default(),
       namespace,
       pending: BTreeSet::new(),
+      scope: Span::default(),
       scopes: Vec::new(),
+      tolerant,
     }
   }
 
@@ -1586,14 +1768,41 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
+  fn occurrence(&mut self, name: &str, span: Span, shorthand: bool) {
+    let referent = match self.lookup(name) {
+      Some(Reference::Binding(_)) => match self.globals.get(name) {
+        Some(symbol) => Referent::Symbol(*symbol),
+        None => Referent::Builtin(name.into()),
+      },
+      Some(Reference::Variable(variable)) => match variable.symbol.get() {
+        Some(symbol) => Referent::Symbol(symbol),
+        None => return,
+      },
+      None => return,
+    };
+
+    let length = match referent {
+      Referent::Symbol(symbol) => self.index.symbols[symbol].name.len(),
+      _ => name.len(),
+    };
+
+    self.index.occurrences.push(Occurrence {
+      referent,
+      shorthand,
+      span: Span::new(span.start, span.start + length),
+    });
+  }
+
   fn pair_pattern(
     &mut self,
     key: &Key,
+    label: Span,
     value: Option<&Datum>,
   ) -> Result<Pattern> {
     match (key, value) {
       (_, Some(value)) => self.pattern(value),
       (Key::Symbol(name), None) => {
+        self.occurrence(name, label, true);
         Ok(Pattern::Variable(self.scopes.last().unwrap()[name].clone()))
       }
       _ => unreachable!("only names can stand for their own values"),
@@ -1610,6 +1819,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       && let Some(Reference::Binding(Binding::Module(module))) =
         self.lookup(name)
     {
+      self.occurrence(name, object.span, false);
+
+      self.member(&module, &fields[0], object.span);
+
       let binding = self.exported(&module, &fields[0], span)?;
 
       return Ok((
@@ -1621,7 +1834,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       ));
     }
 
-    Ok((self.expression(object)?, fields))
+    Ok((self.expression(object), fields))
   }
 
   fn path_name(datum: &Datum) -> String {
@@ -1661,7 +1874,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
             Pattern::Guard {
               pattern: self.pattern(pattern)?.into(),
-              test: self.expression(test)?.into(),
+              test: self.expression(test).into(),
             }
           }
           _ => {
@@ -1691,11 +1904,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         let entries = items
           .iter()
           .map(|item| {
-            let DatumKind::Pair { key, value, .. } = &item.kind else {
+            let DatumKind::Pair { key, label, value } = &item.kind else {
               return Self::fail(CompileErrorKind::Pattern, item.span);
             };
 
-            Ok((Self::key(key), self.pair_pattern(key, value.as_deref())?))
+            Ok((
+              Self::key(key),
+              self.pair_pattern(key, *label, value.as_deref())?,
+            ))
           })
           .collect::<Result<Vec<(Literal, Pattern)>>>()?;
 
@@ -1720,6 +1936,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       },
       DatumKind::Symbol(name) if name == "_" => Pattern::Any,
       DatumKind::Symbol(name) if !Self::is_capitalized(name) => {
+        self.occurrence(name, span, false);
         Pattern::Variable(self.scopes.last().unwrap()[name].clone())
       }
       DatumKind::Path { .. } | DatumKind::Symbol(_) => {
@@ -1757,22 +1974,27 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             && let Some(Reference::Binding(Binding::Module(module))) =
               self.lookup(name) =>
         {
+          self.occurrence(name, object.span, false);
+          self.member(&module, &fields[0], object.span);
           self.exported(&module, &fields[0], datum.span)?
         }
         _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
       },
-      DatumKind::Symbol(name) => match self.lookup(name) {
-        Some(Reference::Binding(binding)) => binding,
-        Some(Reference::Variable(_)) => {
-          return Self::fail(CompileErrorKind::Pattern, datum.span);
+      DatumKind::Symbol(name) => {
+        self.occurrence(name, datum.span, false);
+        match self.lookup(name) {
+          Some(Reference::Binding(binding)) => binding,
+          Some(Reference::Variable(_)) => {
+            return Self::fail(CompileErrorKind::Pattern, datum.span);
+          }
+          None => {
+            return Self::fail(
+              CompileErrorKind::Undefined { name: name.clone() },
+              datum.span,
+            );
+          }
         }
-        None => {
-          return Self::fail(
-            CompileErrorKind::Undefined { name: name.clone() },
-            datum.span,
-          );
-        }
-      },
+      }
       _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
     };
 
@@ -1792,7 +2014,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
               DatumKind::Prefixed {
                 datum,
                 prefix: Prefix::Splice,
-              } => Ok((Argument::Spread, self.expression(datum)?)),
+              } => Ok((Argument::Spread, self.expression(datum))),
               _ => Ok((
                 Argument::Positional,
                 Expression {
@@ -1807,7 +2029,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       DatumKind::Prefixed {
         datum,
         prefix: Prefix::Unquote,
-      } => Ok(self.expression(datum)?.kind),
+      } => Ok(self.expression(datum).kind),
       _ => Ok(ExpressionKind::Constant(self.quote(datum)?)),
     }
   }
@@ -1935,6 +2157,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   fn statement(&mut self, datum: &Datum) -> Result<Expression> {
     let span = datum.span;
 
+    self.scope = span;
+
     let kind = match self.core(datum) {
       Some((CoreForm::Define, items)) => self.define(items, false, span)?,
       Some((CoreForm::DefineOnce, items)) => self.define(items, true, span)?,
@@ -1943,7 +2167,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       Some((CoreForm::Struct, items)) => {
         self.structure_definition(items, span)?
       }
-      _ => return self.expression(datum),
+      _ => return Ok(self.expression(datum)),
     };
 
     Ok(Expression { kind, span })
@@ -2065,6 +2289,13 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       )
       .collect::<Vec<Rc<Variable>>>();
 
+    for symbol in variables
+      .iter()
+      .filter_map(|variable| variable.symbol.get())
+    {
+      self.index.symbols[symbol].kind = SymbolKind::Field;
+    }
+
     constructor.names = variables[..constructor.positional.len()]
       .iter()
       .map(|variable| variable.name)
@@ -2185,6 +2416,25 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         span,
       ),
     }
+  }
+
+  fn symbol_global(
+    &mut self,
+    name: &str,
+    span: Span,
+    kind: SymbolKind,
+    signature: Option<Span>,
+  ) {
+    self.globals.insert(name.into(), self.index.symbols.len());
+
+    self.index.symbols.push(Symbol {
+      definition: span,
+      exported: false,
+      kind,
+      name: name.into(),
+      scope: None,
+      signature,
+    });
   }
 
   fn target_names(target: &Datum) -> Result<Names> {
@@ -2478,6 +2728,96 @@ mod tests {
       "(import foo bar)",
       "bar",
       "expected ~(import path/name as: name only: [name ...])~",
+    );
+  }
+
+  #[test]
+  fn index() {
+    #[track_caller]
+    fn case(source: &str, expected: &[(&str, SymbolKind, &[usize])]) {
+      let module = fy_syntax::parse("foo", source).unwrap();
+
+      let index = analyze(&module, &mut Foo::default()).index;
+
+      assert_eq!(
+        index
+          .symbols
+          .iter()
+          .enumerate()
+          .map(|(i, symbol)| {
+            let spans = index
+              .occurrences
+              .iter()
+              .filter(|occurrence| occurrence.referent == Referent::Symbol(i))
+              .map(|occurrence| occurrence.span)
+              .inspect(|span| assert_eq!(span.text(source), symbol.name))
+              .map(|span| span.start)
+              .collect::<Vec<usize>>();
+
+            (symbol.name.as_str(), symbol.kind.clone(), spans)
+          })
+          .collect::<Vec<(&str, SymbolKind, Vec<usize>)>>(),
+        expected
+          .iter()
+          .map(|(name, kind, spans)| (*name, kind.clone(), spans.to_vec()))
+          .collect::<Vec<(&str, SymbolKind, Vec<usize>)>>(),
+        "{source}"
+      );
+    }
+
+    case(
+      "(define (f x) (+ x bar)) (f 1)",
+      &[
+        ("f", SymbolKind::Function, &[26]),
+        ("x", SymbolKind::Variable, &[11, 17]),
+      ],
+    );
+    case(
+      "(let (x 1) (let (x x) x))",
+      &[
+        ("x", SymbolKind::Variable, &[6, 19]),
+        ("x", SymbolKind::Variable, &[17, 22]),
+      ],
+    );
+    case(
+      "(define [a] [1]) (set! a a)",
+      &[("a", SymbolKind::Variable, &[9, 23, 25])],
+    );
+    case(
+      "(struct Foo a) (Foo? Foo)",
+      &[
+        ("Foo", SymbolKind::Structure, &[16, 21]),
+        ("a", SymbolKind::Field, &[12]),
+      ],
+    );
+    case(
+      "(import foo) foo.bar",
+      &[("foo", SymbolKind::Module { path: "foo".into() }, &[13])],
+    );
+    case(
+      "(fn (a b: 1) (a b:))",
+      &[
+        ("a", SymbolKind::Variable, &[5, 14]),
+        ("b", SymbolKind::Label, &[16]),
+      ],
+    );
+  }
+
+  #[test]
+  fn recovery() {
+    let module = fy_syntax::parse("foo", "(fn (x) (+ a (if x)) x b)").unwrap();
+
+    assert_eq!(
+      analyze(&module, &mut Foo::default())
+        .errors
+        .into_iter()
+        .map(|error| error.kind.to_string())
+        .collect::<Vec<String>>(),
+      [
+        "`a` is not defined",
+        "expected `(if test then else)`",
+        "`b` is not defined",
+      ]
     );
   }
 }

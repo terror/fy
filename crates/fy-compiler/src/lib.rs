@@ -24,15 +24,36 @@ use {
 };
 
 pub use {
-  argument::Argument, binding::Binding, call_shape::CallShape,
-  capture::Capture, compile_error::CompileError,
-  compile_error_kind::CompileErrorKind, environment::Environment,
-  failure::Failure, functions::compile, instruction::Instruction,
-  intrinsic::Intrinsic, literal::Literal, map_entry::MapEntry,
-  namespace::Namespace, operand::Operand, operator::Operator, program::Program,
-  prototype::Prototype, script::Script, structure::Structure, target::Target,
+  analysis::Analysis,
+  argument::Argument,
+  binding::Binding,
+  call_shape::CallShape,
+  capture::Capture,
+  compile_error::CompileError,
+  compile_error_kind::CompileErrorKind,
+  environment::Environment,
+  failure::Failure,
+  functions::{analyze, compile, usage},
+  index::Index,
+  instruction::Instruction,
+  intrinsic::Intrinsic,
+  literal::Literal,
+  map_entry::MapEntry,
+  namespace::Namespace,
+  occurrence::Occurrence,
+  operand::Operand,
+  operator::Operator,
+  program::Program,
+  prototype::Prototype,
+  referent::Referent,
+  script::Script,
+  structure::Structure,
+  symbol::Symbol,
+  symbol_kind::SymbolKind,
+  target::Target,
 };
 
+mod analysis;
 mod analyzer;
 mod argument;
 mod binding;
@@ -48,6 +69,7 @@ mod expression_kind;
 mod failure;
 mod functions;
 mod generator;
+mod index;
 mod instruction;
 mod intrinsic;
 mod label_parameter;
@@ -56,13 +78,17 @@ mod literal;
 mod map_entry;
 mod named_loop;
 mod namespace;
+mod occurrence;
 mod operand;
 mod operator;
 mod pattern;
 mod program;
 mod prototype;
 mod reference;
+mod referent;
 mod script;
 mod structure;
+mod symbol;
+mod symbol_kind;
 mod target;
 mod variable;

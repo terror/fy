@@ -10,6 +10,7 @@ pub(crate) struct Variable {
   pub(crate) hoisted: bool,
   pub(crate) name: usize,
   pub(crate) slot: Cell<usize>,
+  pub(crate) symbol: Cell<Option<usize>>,
   pub(crate) uses: Cell<usize>,
 }
 
@@ -28,6 +29,7 @@ impl Variable {
       hoisted,
       name,
       slot: Cell::new(0),
+      symbol: Cell::new(None),
       uses: Cell::new(0),
     })
   }
