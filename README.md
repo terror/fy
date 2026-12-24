@@ -1,3 +1,3 @@
 ## fy
 
-**fy** is a lisp implementation in Rust
+**fy** is a lisp that lives inside your Rust programs.

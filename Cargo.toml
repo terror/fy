@@ -2,6 +2,7 @@
 name = "fy"
 version = "0.1.0"
 edition = "2024"
+description = "A lisp that lives inside your Rust programs"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }
