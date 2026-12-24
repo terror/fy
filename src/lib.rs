@@ -58,7 +58,10 @@ use {
   arguments::Arguments,
   ariadne::{Color, IndexType, Label, Report, ReportKind, Source},
   camino::{Utf8Path, Utf8PathBuf},
-  snafu::ResultExt,
+  document::Document,
+  lsp_types as lsp,
+  server::Server,
+  snafu::{IntoError, ResultExt},
   std::{
     backtrace::BacktraceStatus, env, fs, io::IsTerminal, process::ExitCode,
   },
@@ -108,6 +111,8 @@ mod count;
 mod datum;
 mod datum_kind;
 mod diagnostic;
+#[cfg(feature = "cli")]
+mod document;
 mod edit;
 mod error;
 #[cfg(feature = "cli")]
@@ -142,6 +147,8 @@ mod projection;
 mod root;
 mod scope;
 mod segment;
+#[cfg(feature = "cli")]
+mod server;
 mod span;
 #[cfg(feature = "cli")]
 mod subcommand;

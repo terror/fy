@@ -71,6 +71,12 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     name: String,
   },
+  #[cfg(feature = "cli")]
+  #[snafu(display("language server failed"))]
+  Server {
+    backtrace: Option<Backtrace>,
+    source: Box<dyn std::error::Error + Send + Sync>,
+  },
   #[snafu(display("{}", diagnostics.iter().map(Diagnostic::to_string).collect::<Vec<String>>().join("\n")))]
   Syntax {
     backtrace: Option<Backtrace>,

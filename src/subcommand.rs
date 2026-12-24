@@ -6,12 +6,17 @@ mod fmt;
 pub(crate) enum Subcommand {
   #[command(about = "Format source files")]
   Fmt(fmt::Fmt),
+  #[command(about = "Run language server over stdio")]
+  Server,
 }
 
 impl Subcommand {
   pub(crate) fn run(self) -> Result {
     match self {
       Self::Fmt(fmt) => fmt.run(),
+      Self::Server => {
+        Server::run().map_err(|source| error::Server.into_error(source))
+      }
     }
   }
 }
