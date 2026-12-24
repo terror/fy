@@ -23,11 +23,11 @@ impl Vm {
 
           return Ok(fields[index]);
         }
-        Object::Map(entries) => {
+        Object::Map(_) | Object::Trie { .. } => {
           let name = self.name(name);
 
           return self
-            .entry(entries, name)
+            .map_get_text(object, name)
             .context(error::MissingKey { key: name });
         }
         _ => {}
@@ -474,7 +474,7 @@ impl Vm {
           let key = self.pop();
           let map = self.pop();
 
-          match self.find(self.map_entries(map)?, key) {
+          match self.map_get(map, key)? {
             Some(value) => self.roots.push(value),
             None => position = target,
           }
@@ -642,13 +642,11 @@ impl Vm {
 
           let start = self.roots.len() - entries.len();
 
-          self.reserve(1 + self.entry_words(entries, start));
+          self.reserve(Self::MAP_WORDS + self.entry_words(entries, start));
 
-          let mut values = Vec::new();
+          let map = self.heap.allocate(Object::Map(&[]));
 
-          self.extend(&mut values, entries, start)?;
-
-          let map = self.heap.allocate(Object::Map(&values));
+          let map = self.merge(map, entries, start)?;
 
           self.roots.truncate(start);
           self.roots.push(map);
@@ -785,27 +783,19 @@ impl Vm {
         Instruction::Without(entries) => {
           let map = *self.roots.last().unwrap();
 
-          self.reserve(1 + 2 * self.length(map).unwrap_or_default());
+          self.map_kind(map)?;
+
+          self.reserve(Self::MAP_WORDS);
 
           let map = self.pop();
 
-          let values = self
-            .map_entries(map)?
-            .chunks(2)
-            .filter(|entry| {
-              !prototype.entries[entries].iter().any(|key| {
-                matches!(
-                  key,
-                  MapEntry::Key(key)
-                    if self.equal(self.constants[*key], entry[0])
-                )
-              })
-            })
-            .flatten()
-            .copied()
-            .collect::<Vec<Value>>();
-
-          let map = self.heap.allocate(Object::Map(&values));
+          let map = prototype.entries[entries].iter().fold(
+            map,
+            |map, entry| match entry {
+              MapEntry::Key(key) => self.map_remove(map, self.constants[*key]),
+              MapEntry::Spread => map,
+            },
+          );
 
           self.roots.push(map);
         }
@@ -858,13 +848,6 @@ impl Vm {
       position: 0,
       prototype: index,
     }))
-  }
-
-  fn entry(&self, entries: &[Value], name: &str) -> Option<Value> {
-    entries
-      .chunks(2)
-      .find(|entry| self.string_value(entry[0]) == Some(name))
-      .map(|entry| entry[1])
   }
 
   fn entry_words(&self, entries: &[MapEntry], start: usize) -> usize {
@@ -994,7 +977,7 @@ impl Vm {
         Argument::Spread => match self.kind(value) {
           Kind::List => positional.extend(self.items(value)?),
           Kind::Map => {
-            for entry in self.map_entries(value)?.to_vec().chunks(2) {
+            for entry in self.map_entries(value)?.into_owned().chunks(2) {
               let name = self
                 .string_value(entry[0])
                 .map(str::to_string)
@@ -1205,7 +1188,7 @@ impl Vm {
     key: Value,
   ) -> Result<Option<Value>> {
     if self.kind(collection) != Kind::List {
-      return Ok(self.find(self.map_entries(collection)?, key));
+      return self.map_get(collection, key);
     }
 
     let Some(Number::Integer(index)) = self.number(key) else {
@@ -1239,6 +1222,48 @@ impl Vm {
         unreachable!("only ordering operators compare")
       }
     })
+  }
+
+  fn merge(
+    &mut self,
+    map: Value,
+    entries: &[MapEntry],
+    start: usize,
+  ) -> Result<Value> {
+    let words = 2 * self.length(map)? + self.entry_words(entries, start);
+
+    if words <= Self::MAP_WORDS {
+      let mut values = self.map_entries(map)?.into_owned();
+
+      self.extend(&mut values, entries, start)?;
+
+      return Ok(self.allocate_map(&values));
+    }
+
+    let mut map = map;
+
+    for (index, entry) in entries.iter().enumerate() {
+      let value = self.roots[start + index];
+
+      map = match entry {
+        MapEntry::Key(key) => self.map_put(map, self.constants[*key], value),
+        MapEntry::Spread => {
+          self.map_kind(value)?;
+
+          if self.length(map)? == 0 {
+            value
+          } else {
+            self
+              .map_entries(value)?
+              .into_owned()
+              .chunks(2)
+              .fold(map, |map, entry| self.map_put(map, entry[0], entry[1]))
+          }
+        }
+      };
+    }
+
+    Ok(map)
   }
 
   fn operand(&mut self, operand: Operand, base: usize) -> Value {
@@ -1432,16 +1457,12 @@ impl Vm {
       kind => return Err(error::With { kind }.build()),
     };
 
-    self.reserve(1 + words + self.entry_words(entries, start));
+    self.reserve(Self::MAP_WORDS + words + self.entry_words(entries, start));
 
     let object = self.roots[start - 1];
 
     let value = if self.kind(object) == Kind::Map {
-      let mut values = self.map_entries(object)?.to_vec();
-
-      self.extend(&mut values, entries, start)?;
-
-      self.heap.allocate(Object::Map(&values))
+      self.merge(object, entries, start)?
     } else {
       let mut changes = Vec::new();
 
@@ -1848,6 +1869,40 @@ mod tests {
 
       assert_eq!(scope.display(lines), r#"["foo" "" "bar" nil]"#);
     });
+  }
+
+  #[test]
+  fn large_maps() {
+    for key in ["i", "\"k{i}\"", "[i {a: i}]", "(append (range 0 32) [i])"] {
+      let case = |body: &str, expected: &str| {
+        case(
+          &format!(
+            "(define (key i) {key}) (define m (fold (range 0 40) {{}} (fn (m i) (put m (key i) i)))) {body}"
+          ),
+          expected,
+        );
+      };
+
+      case("(= (values m) (range 0 40))", "true");
+      case("(map [0 39 40] (fn (i) (get m (key i) nil)))", "[0 39 nil]");
+      case("(take (values (put m (key 1) 9)) 3)", "[0 9 2]");
+      case("(length (put (put m (key 1) 9) (key 40) 9))", "41");
+      case("(length (remove (remove m (key 1)) (key 40)))", "39");
+      case(
+        "(values (fold (range 2 40) m (fn (m i) (remove m (key i)))))",
+        "[0 1]",
+      );
+      case(
+        "(= m (fold (range 0 40) m (fn (n i) (put (remove n (key i)) (key i) i))))",
+        "true",
+      );
+      case("(= m (put m (key 1) 9))", "false");
+    }
+
+    case(
+      "(define m (fold (range 0 40) {} (fn (m i) (put m i i)))) [(get m 1.0) (get m 1.5 nil) (length {& m & m a: 1})]",
+      "[1 nil 41]",
+    );
   }
 
   #[test]

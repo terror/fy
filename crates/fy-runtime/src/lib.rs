@@ -23,10 +23,12 @@ use {
   snafu::{Backtrace, OptionExt, ResultExt, Snafu, ensure},
   std::{
     any::{Any, TypeId, type_name},
+    borrow::Cow,
     cell::Cell,
     cmp::Ordering,
     collections::BTreeMap,
     fmt::{self, Display, Formatter},
+    hash::{BuildHasher, Hasher, RandomState},
     io::{self, BufRead, Write},
     iter,
     marker::PhantomData,
@@ -79,6 +81,7 @@ mod kind;
 mod loan;
 mod location;
 mod machine;
+mod maps;
 mod member;
 mod method;
 mod native;

@@ -149,7 +149,7 @@ impl Vm {
       let vm = &scope.vm;
 
       let contains = match vm.kind(collection) {
-        Kind::Map => vm.find(vm.map_entries(collection)?, item).is_some(),
+        Kind::Map => vm.map_get(collection, item)?.is_some(),
         Kind::String => {
           let item = vm
             .string_value(item)
@@ -173,7 +173,7 @@ impl Vm {
 
       scope.vm.reserve(3 * count * Header::Pair.size());
 
-      let entries = scope.vm.map_entries(scope.resolve(map))?.to_vec();
+      let entries = scope.vm.map_entries(scope.resolve(map))?.into_owned();
 
       let entries = entries
         .chunks(2)
@@ -225,17 +225,15 @@ impl Vm {
     self.builtin("put", |scope, arguments| {
       let [map, key, value] = crate::arguments(arguments)?;
 
-      let count = scope.vm.map_entries(scope.resolve(map))?.len();
+      scope.vm.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(3 + count);
+      scope.vm.reserve(Self::MAP_WORDS);
 
-      let mut entries = scope.vm.map_entries(scope.resolve(map))?.to_vec();
-
-      scope
-        .vm
-        .insert(&mut entries, scope.resolve(key), scope.resolve(value));
-
-      let map = scope.vm.heap.allocate(Object::Map(&entries));
+      let map = scope.vm.map_put(
+        scope.resolve(map),
+        scope.resolve(key),
+        scope.resolve(value),
+      );
 
       Ok(scope.push(map))
     });
@@ -243,24 +241,55 @@ impl Vm {
     self.builtin("remove", |scope, arguments| {
       let [map, key] = crate::arguments(arguments)?;
 
-      let count = scope.vm.map_entries(scope.resolve(map))?.len();
+      scope.vm.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(1 + count);
+      scope.vm.reserve(Self::MAP_WORDS);
 
-      let key = scope.resolve(key);
+      let map = scope.vm.map_remove(scope.resolve(map), scope.resolve(key));
+
+      Ok(scope.push(map))
+    });
+
+    self.builtin("reverse", |scope, arguments| {
+      let [list] = crate::arguments(arguments)?;
+
+      let count = scope.vm.matched_items(scope.resolve(list))?.len();
+
+      scope.vm.reserve(count * Header::Pair.size());
+
+      let mut items = scope.vm.items(scope.resolve(list))?;
+
+      items.reverse();
+
+      let list = scope.vm.list(&items);
+
+      Ok(scope.push(list))
+    });
+
+    self.builtin("sort-items", |scope, arguments| {
+      let [keys, items] = crate::arguments(arguments)?;
+
+      let count = scope.vm.matched_items(scope.resolve(items))?.len();
+
+      scope.vm.reserve(count * Header::Pair.size());
 
       let entries = scope
         .vm
-        .map_entries(scope.resolve(map))?
-        .chunks(2)
-        .filter(|entry| !scope.vm.equal(entry[0], key))
-        .flatten()
-        .copied()
+        .items(scope.resolve(keys))?
+        .into_iter()
+        .zip(scope.vm.items(scope.resolve(items))?)
+        .collect::<Vec<(Value, Value)>>();
+
+      let items = scope
+        .vm
+        .sort(entries)?
+        .into_iter()
+        .map(|(_, item)| item)
         .collect::<Vec<Value>>();
 
-      let map = scope.vm.heap.allocate(Object::Map(&entries));
+      let list = scope.vm.list(&items);
 
-      Ok(scope.push(map))
+      Ok(scope.push(list))
     });
 
     self.builtin("values", |scope, arguments| {

@@ -46,32 +46,11 @@
   (let loop (n end list [])
     (if (<= n start) list (loop (- n 1) (cons (- n 1) list)))))
 
-(define (reverse list)
-  (fold list [] (fn (reversed item) (cons item reversed))))
-
 (define (sort list)
-  (sort-by list (fn (item) item)))
+  (sort-items list list))
 
 (define (sort-by list key)
-  (define (merge left right merged)
-    (match [left right]
-      [[] right] => (append (reverse merged) right)
-      [left []] => (append (reverse merged) left)
-      [[a & as] [b & bs]] =>
-        (if (< (first b) (first a))
-          (merge left bs (cons b merged))
-          (merge as right (cons a merged)))))
-  (define (sort-pairs pairs count)
-    (if (< count 2)
-      pairs
-      (let (half (div count 2))
-        (merge
-          (sort-pairs (take pairs half) half)
-          (sort-pairs (drop pairs half) (- count half))
-          []))))
-  (map
-    (sort-pairs (map list (fn (item) [(key item) item])) (length list))
-    (fn ([_ item]) item)))
+  (sort-items (map list key) list))
 
 (define (take list count)
   (let loop (list list count count taken [])

@@ -25,9 +25,17 @@ impl Heap {
         captures: values, ..
       }
       | Object::Instance { fields: values, .. }
-      | Object::Map(values) => {
+      | Object::Map(values)
+      | Object::Node {
+        children: values, ..
+      } => {
         self.words.extend_from_slice(bytemuck::cast_slice(values));
       }
+      Object::Entry {
+        key,
+        sequence,
+        value,
+      } => self.words.extend([key.bits(), value.bits(), sequence]),
       Object::Integer(value) => self.words.push(value.cast_unsigned()),
       Object::Pair { first, rest } => {
         self.words.extend([first.bits(), rest.bits()]);
@@ -43,6 +51,11 @@ impl Heap {
         bytemuck::cast_slice_mut::<u64, u8>(&mut self.words[start + 1..])
           [..string.len()]
           .copy_from_slice(string.as_bytes());
+      }
+      Object::Trie { length, next, root } => {
+        self
+          .words
+          .extend([root.bits(), u64::try_from(length).unwrap(), next]);
       }
     }
 
@@ -125,6 +138,11 @@ impl Heap {
         captures: bytemuck::cast_slice(body),
         prototype,
       },
+      Header::Entry => Object::Entry {
+        key: Value::from_bits(body[0]),
+        sequence: body[2],
+        value: Value::from_bits(body[1]),
+      },
       Header::Forward(_) => {
         unreachable!("forwarded objects only exist during collection")
       }
@@ -134,6 +152,10 @@ impl Heap {
       },
       Header::Integer => Object::Integer(body[0].cast_signed()),
       Header::Map(_) => Object::Map(bytemuck::cast_slice(body)),
+      Header::Node { bitmap, .. } => Object::Node {
+        bitmap,
+        children: bytemuck::cast_slice(body),
+      },
       Header::Pair => Object::Pair {
         first: Value::from_bits(body[0]),
         rest: Value::from_bits(body[1]),
@@ -145,6 +167,11 @@ impl Heap {
       Header::String(length) => Object::String(
         str::from_utf8(&bytemuck::cast_slice(body)[..length]).unwrap(),
       ),
+      Header::Trie => Object::Trie {
+        length: usize::try_from(body[1]).unwrap(),
+        next: body[2],
+        root: Value::from_bits(body[0]),
+      },
     }
   }
 

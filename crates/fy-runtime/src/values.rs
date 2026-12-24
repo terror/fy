@@ -29,6 +29,12 @@ impl Vm {
       return true;
     }
 
+    if let (Some(left), Some(right)) =
+      (self.string_value(left), self.string_value(right))
+    {
+      return left == right;
+    }
+
     let mut pending = vec![(left, right)];
 
     while let Some((left, right)) = pending.pop() {
@@ -45,13 +51,11 @@ impl Vm {
         continue;
       }
 
-      let (Unpacked::Object(left), Unpacked::Object(right)) =
-        (left.unpack(), right.unpack())
-      else {
+      let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
         return false;
       };
 
-      match (self.heap.get(left), self.heap.get(right)) {
+      match (self.heap.get(a), self.heap.get(b)) {
         (
           Object::Instance {
             fields: left,
@@ -64,11 +68,12 @@ impl Vm {
         ) if a == b => {
           pending.extend(left.iter().copied().zip(right.iter().copied()));
         }
-        (Object::Map(left), Object::Map(right))
-          if left.len() == right.len() =>
-        {
-          for entry in left.chunks(2) {
-            let Some(value) = self.find(right, entry[0]) else {
+        (
+          Object::Map(_) | Object::Trie { .. },
+          Object::Map(_) | Object::Trie { .. },
+        ) if self.length(left).unwrap() == self.length(right).unwrap() => {
+          for entry in self.map_entries(left).unwrap().chunks(2) {
+            let Some(value) = self.map_get(right, entry[0]).unwrap() else {
               return false;
             };
 
@@ -89,13 +94,6 @@ impl Vm {
     }
 
     true
-  }
-
-  pub(crate) fn find(&self, entries: &[Value], key: Value) -> Option<Value> {
-    entries
-      .chunks(2)
-      .find(|entry| self.equal(entry[0], key))
-      .map(|entry| entry[1])
   }
 
   pub(crate) fn insert(
@@ -162,13 +160,16 @@ impl Vm {
       Unpacked::Integer(_) => Kind::Integer,
       Unpacked::Nil => Kind::Nil,
       Unpacked::Object(address) => match self.heap.header(address) {
-        Header::Cell | Header::Forward(_) => {
-          unreachable!("cells and forwarded objects are never values")
+        Header::Cell
+        | Header::Entry
+        | Header::Forward(_)
+        | Header::Node { .. } => {
+          unreachable!("internal objects are never values")
         }
         Header::Closure { .. } => Kind::Function,
         Header::Instance { .. } => Kind::Struct,
         Header::Integer => Kind::Integer,
-        Header::Map(_) => Kind::Map,
+        Header::Map(_) | Header::Trie => Kind::Map,
         Header::Pair => Kind::List,
         Header::Place => Kind::Host,
         Header::String(_) => Kind::String,
@@ -202,6 +203,7 @@ impl Vm {
     if let Unpacked::Object(address) = value.unpack() {
       match self.heap.get(address) {
         Object::Map(entries) => return Ok(entries.len() / 2),
+        Object::Trie { length, .. } => return Ok(length),
         Object::Pair { .. } => {
           let mut length = 0;
 
@@ -265,7 +267,7 @@ impl Vm {
 
         let values = self.roots.split_off(start);
 
-        self.heap.allocate(Object::Map(&values))
+        self.allocate_map(&values)
       }
       Literal::Nil => Value::NIL,
       Literal::String(text) => self.string(text),
@@ -274,14 +276,13 @@ impl Vm {
     }
   }
 
-  pub(crate) fn map_entries(&self, map: Value) -> Result<&[Value]> {
-    if let Unpacked::Object(address) = map.unpack()
-      && let Object::Map(entries) = self.heap.get(address)
-    {
-      Ok(entries)
-    } else {
-      Err(self.kind_error(Kind::Map, map))
+  pub(crate) fn matched_items(&self, list: Value) -> Result<Vec<Value>> {
+    ensure! {
+      self.kind(list) == Kind::List,
+      error::NoMatch { value: self.display(list, true) },
     }
+
+    self.items(list)
   }
 
   pub(crate) fn number(&self, value: Value) -> Option<Number> {
@@ -317,8 +318,11 @@ impl Vm {
       }
       Unpacked::Nil => pieces.push(Piece::Text("nil")),
       Unpacked::Object(address) => match self.heap.get(address) {
-        Object::Cell(_) | Object::Integer(_) => {
-          unreachable!("cells are never displayed and numbers come first")
+        Object::Cell(_)
+        | Object::Entry { .. }
+        | Object::Integer(_)
+        | Object::Node { .. } => {
+          unreachable!("internal objects aren't displayed, numbers come first")
         }
         Object::Closure { prototype, .. } => {
           let name = &self.prototypes[prototype].name;
@@ -351,7 +355,9 @@ impl Vm {
 
           pieces.push(Piece::Text(")"));
         }
-        Object::Map(entries) => {
+        Object::Map(_) | Object::Trie { .. } => {
+          let entries = self.map_entries(value).unwrap();
+
           pieces.push(Piece::Text("{"));
 
           for (index, entry) in entries.chunks(2).enumerate() {
@@ -439,6 +445,37 @@ impl Vm {
     quoted.push('"');
 
     quoted
+  }
+
+  pub(crate) fn sort(
+    &mut self,
+    mut entries: Vec<(Value, Value)>,
+  ) -> Result<Vec<(Value, Value)>> {
+    if entries.len() < 2 {
+      return Ok(entries);
+    }
+
+    let right = entries.split_off(entries.len() / 2);
+
+    let mut merged = Vec::with_capacity(entries.len() + right.len());
+
+    let mut left = self.sort(entries)?.into_iter().peekable();
+    let mut right = self.sort(right)?.into_iter().peekable();
+
+    while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+      let entry = if self.binary(Operator::Less, b.0, a.0)? == Value::TRUE {
+        right.next()
+      } else {
+        left.next()
+      };
+
+      merged.extend(entry);
+    }
+
+    merged.extend(left);
+    merged.extend(right);
+
+    Ok(merged)
   }
 
   pub(crate) fn split(&self, list: Value) -> Option<(Value, Value)> {

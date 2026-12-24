@@ -34,7 +34,13 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn boolean(&mut self, depth: usize) -> String {
-    match self.choose(8) {
+    match self.choose(9) {
+      7 => {
+        let map = self.expression(Kind::Map, depth);
+        let index = self.choose(41).to_string();
+        let key = self.map_key(&index);
+        format!("(contains? {map} {key})")
+      }
       0 => ["false", "true"][self.choose(2)].into(),
       1 => {
         let operator = ["<", "<=", ">", ">="][self.choose(4)];
@@ -213,7 +219,8 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn integer(&mut self, depth: usize) -> String {
-    match self.choose(11) {
+    match self.choose(12) {
+      10 => self.call("length", &[Kind::Map], depth),
       0 => self.call("+", &[Kind::Integer, Kind::Integer], depth),
       1 => self.call("-", &[Kind::Integer, Kind::Integer], depth),
       2 => self.call("*", &[Kind::Integer, Kind::Integer], depth),
@@ -334,7 +341,24 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn map(&mut self, depth: usize) -> String {
-    match self.choose(5) {
+    match self.choose(8) {
+      5 => {
+        let map = self.expression(Kind::Map, depth);
+        let count = self.choose(41);
+        let key = self.map_key("i");
+        format!("(fold (range 0 {count}) {map} (fn (m i) (put m {key} i)))")
+      }
+      6 => {
+        let map = self.expression(Kind::Map, depth);
+        let count = self.choose(41);
+        let key = self.map_key("i");
+        format!("(fold (range 0 {count}) {map} (fn (m i) (remove m {key})))")
+      }
+      7 => {
+        let first = self.expression(Kind::Map, depth);
+        let second = self.expression(Kind::Map, depth);
+        format!("{{& {first} & {second}}}")
+      }
       0 => {
         let first = self.expression(Kind::Integer, depth);
         let second = self.expression(Kind::Integer, depth);
@@ -363,6 +387,18 @@ impl<'a, 'b> Generator<'a, 'b> {
         let value = self.expression(Kind::Integer, depth);
         format!("(with {map} {key}: {value})")
       }
+    }
+  }
+
+  fn map_key(&mut self, name: &str) -> String {
+    match self.choose(7) {
+      0 => name.into(),
+      1 => format!("(* {name} 1.0)"),
+      2 => format!("(* {name} 0.5)"),
+      3 => format!("[{name} {{a: {name}}}]"),
+      4 => format!("(mod {name} 7)"),
+      5 => format!("(append (range 0 32) [{name}])"),
+      _ => format!("(string \"k\" {name})"),
     }
   }
 

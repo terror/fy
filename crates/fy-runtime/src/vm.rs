@@ -12,6 +12,7 @@ pub struct Vm {
   pub(crate) global_names: Vec<usize>,
   pub(crate) globals: Vec<Value>,
   pub(crate) handlers: Vec<Handler>,
+  pub(crate) hasher: RandomState,
   pub(crate) heap: Heap,
   pub(crate) host: BTreeMap<String, usize>,
   pub(crate) id: u64,
@@ -137,6 +138,8 @@ impl Vm {
         (name, binding)
       },
     ));
+
+    self.builtins.remove("sort-items");
   }
 
   pub fn loader(&mut self, loader: impl Fn(&str) -> Result<String> + 'static) {
@@ -279,6 +282,7 @@ impl Vm {
       global_names: Vec::new(),
       globals: Vec::new(),
       handlers: Vec::new(),
+      hasher: RandomState::new(),
       heap: Heap::new(),
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
