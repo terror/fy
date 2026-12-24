@@ -22,23 +22,33 @@ pub fn check_source(source: &str) -> Result<Ts<Execution>, JsError> {
   )
 }
 
-#[must_use]
-#[wasm_bindgen]
-pub fn format(source: &str) -> Option<String> {
-  fy_syntax::format("playground", source).ok()
-}
-
-#[must_use]
-pub fn run(source: &str, input: &str) -> Execution {
+fn execute(
+  source: &str,
+  input: &str,
+  fuel: Option<u64>,
+  sleep: impl Fn(&str, Duration) + 'static,
+) -> Execution {
   let mut vm = Vm::new();
 
   let output = Output::default();
+
+  vm.fuel(fuel);
 
   vm.input(io::Cursor::new(input.to_owned()));
 
   vm.output(output.clone());
 
-  vm.fuel(Some(FUEL));
+  let screen = output.clone();
+
+  vm.function("clear", move || screen.clear()).unwrap();
+
+  let screen = output.clone();
+
+  vm.function("sleep", move |seconds: f64| {
+    Duration::try_from_secs_f64(seconds)
+      .map(|duration| sleep(&screen.text(), duration))
+  })
+  .unwrap();
 
   let result = vm.scope(|scope| {
     scope
@@ -62,9 +72,39 @@ pub fn run(source: &str, input: &str) -> Execution {
   }
 }
 
+#[must_use]
+#[wasm_bindgen]
+pub fn format(source: &str) -> Option<String> {
+  fy_syntax::format("playground", source).ok()
+}
+
+#[must_use]
+pub fn run(source: &str, input: &str) -> Execution {
+  execute(source, input, Some(FUEL), |_, _| {})
+}
+
 #[wasm_bindgen(js_name = run)]
 pub fn run_source(source: &str, input: &str) -> Result<Ts<Execution>, JsError> {
   Ok(run(source, input).into_ts()?)
+}
+
+#[wasm_bindgen]
+pub fn stream(
+  source: &str,
+  input: &str,
+  sleep: Function,
+) -> Result<Ts<Execution>, JsError> {
+  let execution = execute(source, input, None, move |output, duration| {
+    sleep
+      .call2(
+        &JsValue::NULL,
+        &output.into(),
+        &duration.as_secs_f64().into(),
+      )
+      .unwrap();
+  });
+
+  Ok(execution.into_ts()?)
 }
 
 #[cfg(test)]
@@ -72,10 +112,45 @@ mod tests {
   use super::*;
 
   #[test]
+  fn game_of_life_runs_forever() {
+    let execution = execute(
+      include_str!("../../../examples/game-of-life.fy"),
+      "",
+      Some(100_000),
+      |_, _| {},
+    );
+
+    assert_eq!(execution.problems[0].message, "out of fuel");
+  }
+
+  #[test]
   fn output_is_limited() {
     assert_eq!(
       run("(while true (print \"foo\"))", "").problems[0].message,
       "failed to write output"
+    );
+  }
+
+  #[test]
+  fn sleep_shows_output_since_clear() {
+    let screens = Rc::new(RefCell::new(Vec::new()));
+
+    let recorder = screens.clone();
+
+    let execution = execute(
+      "(print \"foo\") (clear) (print \"bar\") (sleep 1) (print \"baz\")",
+      "",
+      None,
+      move |output, duration| {
+        recorder.borrow_mut().push((output.to_owned(), duration));
+      },
+    );
+
+    assert_eq!(execution.output, "bar\nbaz\n");
+
+    assert_eq!(
+      *screens.borrow(),
+      [("bar\n".to_owned(), Duration::from_secs(1))]
     );
   }
 

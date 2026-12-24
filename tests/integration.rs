@@ -105,6 +105,15 @@ impl Test {
 }
 
 #[test]
+fn clear_and_sleep() {
+  Test::new()
+    .write("foo.fy", "(clear) (sleep 0) (print \"foo\")")
+    .argument("foo.fy")
+    .stdout("foo\n")
+    .success();
+}
+
+#[test]
 fn documentation_runs() {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
 

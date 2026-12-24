@@ -1,10 +1,18 @@
-(define glider
-  [".#......"
-   "..#....."
-   "###....."
-   "........"
-   "........"
-   "........"])
+(define start
+  ["...................."
+   "...................."
+   "...................."
+   "...................."
+   "...................."
+   ".......#..#........."
+   ".......##..#........"
+   ".......#.##........."
+   ".......#...##......."
+   "...................."
+   "...................."
+   "...................."
+   "...................."
+   "...................."])
 
 (define offsets [[-1 -1] [0 -1] [1 -1] [-1 0] [1 0] [-1 1] [0 1] [1 1]])
 
@@ -35,9 +43,9 @@
   (for (row world)
     (print (join (map row (fn (alive) (if alive "#" "."))) " "))))
 
-(let loop (world (parse glider) generation 0)
+(let loop (world (parse start) generation 0)
+  (clear)
   (print "generation {generation}")
   (show world)
-  (when (< generation 4)
-    (print)
-    (loop (step world) (+ generation 1))))
+  (sleep 0.1)
+  (loop (step world) (+ generation 1)))

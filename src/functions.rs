@@ -73,6 +73,18 @@ pub fn run() -> ExitCode {
 pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   let mut vm = Vm::new();
 
+  vm.function("clear", || {
+    if io::stdout().is_terminal() {
+      print!("\x1b[2J\x1b[H");
+    }
+  })
+  .unwrap();
+
+  vm.function("sleep", |seconds: f64| {
+    Duration::try_from_secs_f64(seconds).map(thread::sleep)
+  })
+  .unwrap();
+
   let directory = directory.to_owned();
 
   vm.loader(move |module| {

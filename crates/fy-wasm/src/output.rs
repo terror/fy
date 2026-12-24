@@ -6,6 +6,10 @@ pub(crate) struct Output(Rc<RefCell<Vec<u8>>>);
 impl Output {
   const LIMIT: usize = 1 << 18;
 
+  pub(crate) fn clear(&self) {
+    self.0.borrow_mut().clear();
+  }
+
   pub(crate) fn text(&self) -> String {
     str::from_utf8(&self.0.borrow()).unwrap().into()
   }

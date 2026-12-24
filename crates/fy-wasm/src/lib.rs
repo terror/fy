@@ -1,5 +1,6 @@
 use {
   fy_runtime::{Diagnostic, Error, HostType, Vm},
+  js_sys::Function,
   output::Output,
   serde::Serialize,
   std::{
@@ -7,6 +8,7 @@ use {
     io::{self, Write},
     rc::Rc,
     str,
+    time::Duration,
   },
   tsify::{Ts, Tsify},
   wasm_bindgen::prelude::*,
@@ -15,7 +17,7 @@ use {
 
 pub use {
   execution::Execution,
-  functions::{check, check_source, format, run, run_source},
+  functions::{check, check_source, format, run, run_source, stream},
   loan::Loan,
   problem::Problem,
   view::View,

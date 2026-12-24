@@ -18,6 +18,8 @@ use {
     env, fs,
     io::{self, IsTerminal},
     process::ExitCode,
+    thread,
+    time::Duration,
   },
   subcommand::Subcommand,
 };

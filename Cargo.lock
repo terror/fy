@@ -344,6 +344,7 @@ version = "0.1.0"
 dependencies = [
  "fy-runtime",
  "fy-syntax",
+ "js-sys",
  "serde",
  "tsify",
  "wasm-bindgen",

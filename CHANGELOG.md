@@ -11,6 +11,7 @@
   scope
 - A limit on how long a script may run
 - `(read-line)`, to read input
+- `(sleep seconds)` and `(clear)`, for programs you run yourself
 - `fy <file>` to run a program, and `fy` on its own for a REPL
 - `fy fmt`, a formatter with no options
 - `fy server`, a language server with errors, formatting, an outline and folding
