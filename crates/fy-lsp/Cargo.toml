@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+fy-compiler = { version = "0.1.0", path = "../fy-compiler" }
 fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"
@@ -18,4 +19,5 @@ serde = "1.0.230"
 serde_json = "1.0.157"
 
 [dev-dependencies]
+fy-runtime = { path = "../fy-runtime" }
 pretty_assertions = "1.4.1"

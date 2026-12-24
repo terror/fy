@@ -2,11 +2,38 @@ use super::*;
 
 pub(crate) struct Document {
   parse: Parse,
+  program: Option<Program>,
   source: String,
   version: i32,
 }
 
 impl Document {
+  const TOKENS: &[lsp::SemanticTokenType] = &[
+    lsp::SemanticTokenType::COMMENT,
+    lsp::SemanticTokenType::FUNCTION,
+    lsp::SemanticTokenType::KEYWORD,
+    lsp::SemanticTokenType::NAMESPACE,
+    lsp::SemanticTokenType::NUMBER,
+    lsp::SemanticTokenType::PARAMETER,
+    lsp::SemanticTokenType::PROPERTY,
+    lsp::SemanticTokenType::STRING,
+    lsp::SemanticTokenType::STRUCT,
+    lsp::SemanticTokenType::VARIABLE,
+  ];
+
+  pub(crate) fn analyze(
+    &self,
+    path: Option<&Path>,
+    documents: &BTreeMap<String, Self>,
+  ) -> Option<Program> {
+    Some(Program::new(
+      &self.parse.module()?,
+      self.source.clone(),
+      path,
+      documents,
+    ))
+  }
+
   pub(crate) fn change(
     &mut self,
     change: lsp::TextDocumentContentChangeEvent,
@@ -26,22 +53,72 @@ impl Document {
       self.source = edit.apply(&self.source);
       self.version = version;
     } else {
-      *self = Self::new(text, version);
+      self.parse = Parse::new(&text);
+      self.source = text;
+      self.version = version;
     }
   }
 
+  pub(crate) fn completions(
+    &self,
+    position: lsp::Position,
+  ) -> Vec<lsp::CompletionItem> {
+    let offset = self.offset(position);
+
+    let is_text = self
+      .token(offset, |kind| kind == SyntaxKind::Whitespace)
+      .is_some_and(|token| {
+        matches!(
+          token.kind(),
+          SyntaxKind::Comment
+            | SyntaxKind::Escape
+            | SyntaxKind::RawString
+            | SyntaxKind::StringText
+        ) && usize::from(token.text_range().start()) < offset
+      });
+
+    if is_text {
+      return Vec::new();
+    }
+
+    self
+      .program
+      .as_ref()
+      .map_or_default(|program| program.completions(&self.source, offset))
+  }
+
+  pub(crate) fn current(&self) -> Option<&Program> {
+    self
+      .program
+      .as_ref()
+      .filter(|_| self.parse.errors.is_empty())
+  }
+
   pub(crate) fn diagnostics(&self) -> Vec<lsp::Diagnostic> {
+    let diagnostic = |span, message, severity| lsp::Diagnostic {
+      message,
+      range: self.range(span),
+      severity: Some(severity),
+      source: Some("fy".into()),
+      ..lsp::Diagnostic::default()
+    };
+
     self
       .parse
       .errors
       .iter()
-      .map(|error| lsp::Diagnostic {
-        message: error.kind.to_string(),
-        range: self.range(error.span),
-        severity: Some(lsp::DiagnosticSeverity::ERROR),
-        source: Some("fy".into()),
-        ..lsp::Diagnostic::default()
+      .map(|error| {
+        diagnostic(
+          error.span,
+          error.kind.to_string(),
+          lsp::DiagnosticSeverity::ERROR,
+        )
       })
+      .chain(self.current().into_iter().flat_map(Program::errors).map(
+        |(span, message, severity)| {
+          diagnostic(*span, message.clone(), *severity)
+        },
+      ))
       .collect()
   }
 
@@ -83,15 +160,59 @@ impl Document {
     }])
   }
 
+  pub(crate) fn hover(&self, position: lsp::Position) -> Option<lsp::Hover> {
+    let offset = self.offset(position);
+
+    let program = self.current()?;
+
+    let (value, span) = program.hover(offset).or_else(|| {
+      let token = self.token(offset, SyntaxKind::is_trivia)?;
+
+      let usage = fy_compiler::usage(token.text())?;
+
+      Self::is_head(&token).then(|| {
+        (
+          functions::markdown(&functions::usage(usage), ""),
+          token.text_range().into(),
+        )
+      })
+    })?;
+
+    Some(lsp::Hover {
+      contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+        kind: lsp::MarkupKind::Markdown,
+        value,
+      }),
+      range: Some(self.range(span)),
+    })
+  }
+
+  fn is_head(token: &SyntaxToken) -> bool {
+    token.parent().is_some_and(|parent| {
+      parent.kind() == SyntaxKind::Form
+        && Self::elements(&parent)
+          .next()
+          .is_some_and(|element| element.text_range() == token.text_range())
+    })
+  }
+
+  pub(crate) fn legend() -> lsp::SemanticTokensLegend {
+    lsp::SemanticTokensLegend {
+      token_modifiers: Vec::new(),
+      token_types: Self::TOKENS.to_vec(),
+    }
+  }
+
   pub(crate) fn new(source: String, version: i32) -> Self {
     Self {
       parse: Parse::new(&source),
+      program: None,
       source,
       version,
     }
   }
 
-  fn offset(&self, position: lsp::Position) -> usize {
+  pub(crate) fn offset(&self, position: lsp::Position) -> usize {
     let mut start = 0;
 
     for _ in 0..position.line {
@@ -125,11 +246,42 @@ impl Document {
     }
   }
 
-  fn range(&self, span: Span) -> lsp::Range {
+  pub(crate) fn range(&self, span: Span) -> lsp::Range {
     lsp::Range {
       end: self.position(span.end),
       start: self.position(span.start),
     }
+  }
+
+  pub(crate) fn rename(
+    &self,
+    position: lsp::Position,
+    name: &str,
+  ) -> Result<Vec<lsp::TextEdit>, String> {
+    Ok(
+      self
+        .current()
+        .ok_or("fix the errors in this file first")?
+        .rename(self.offset(position), name)?
+        .into_iter()
+        .map(|edit| lsp::TextEdit {
+          new_text: edit.text,
+          range: self.range(edit.span),
+        })
+        .collect(),
+    )
+  }
+
+  pub(crate) fn renameable(
+    &self,
+    position: lsp::Position,
+  ) -> Result<lsp::Range, String> {
+    let (_, span) = self
+      .current()
+      .ok_or("fix the errors in this file first")?
+      .renameable(self.offset(position))?;
+
+    Ok(self.range(span))
   }
 
   pub(crate) fn selection_range(
@@ -170,6 +322,123 @@ impl Document {
         })
       })
       .unwrap()
+  }
+
+  pub(crate) fn semantic_tokens(&self) -> Vec<lsp::SemanticToken> {
+    let mut tokens = Vec::new();
+
+    let mut last = lsp::Position::default();
+
+    let mut position = lsp::Position::default();
+
+    for token in self
+      .parse
+      .root()
+      .descendants_with_tokens()
+      .filter_map(SyntaxElement::into_token)
+    {
+      let kind = self.token_type(&token);
+
+      for (i, line) in token.text().split('\n').enumerate() {
+        if i > 0 {
+          position.line += 1;
+          position.character = 0;
+        }
+
+        let length = u32::try_from(line.encode_utf16().count()).unwrap();
+
+        if let Some(kind) = &kind
+          && length > 0
+        {
+          let index =
+            Self::TOKENS.iter().position(|other| other == kind).unwrap();
+
+          tokens.push(lsp::SemanticToken {
+            delta_line: position.line - last.line,
+            delta_start: if position.line == last.line {
+              position.character - last.character
+            } else {
+              position.character
+            },
+            length,
+            token_modifiers_bitset: 0,
+            token_type: u32::try_from(index).unwrap(),
+          });
+
+          last = position;
+        }
+
+        position.character += length;
+      }
+    }
+
+    tokens
+  }
+
+  pub(crate) fn set_program(&mut self, program: Option<Program>) {
+    if program.is_some() {
+      self.program = program;
+    }
+  }
+
+  pub(crate) fn signature_help(
+    &self,
+    position: lsp::Position,
+  ) -> Option<lsp::SignatureHelp> {
+    let offset = self.offset(position);
+
+    let form =
+      self
+        .token(offset, |_| false)?
+        .parent_ancestors()
+        .find(|node| {
+          let span = Span::from(node.text_range());
+
+          node.kind() == SyntaxKind::Form
+            && span.start < offset
+            && offset < span.end
+        })?;
+
+    let mut elements = Self::elements(&form)
+      .filter(|element| element.kind() != SyntaxKind::Closer);
+
+    let head = Span::from(elements.next()?.text_range());
+
+    if offset <= head.end {
+      return None;
+    }
+
+    let (label, description) = self.current()?.signature_at(head.end)?;
+
+    let parameters = Self::elements(&Parse::new(&label).root().first_child()?)
+      .filter(|element| element.kind() != SyntaxKind::Closer)
+      .skip(1)
+      .map(|element| lsp::ParameterInformation {
+        documentation: None,
+        label: lsp::ParameterLabel::Simple(element.to_string()),
+      })
+      .collect::<Vec<lsp::ParameterInformation>>();
+
+    let active = elements
+      .filter(|element| usize::from(element.text_range().end()) < offset)
+      .count()
+      .min(parameters.len().saturating_sub(1));
+
+    Some(lsp::SignatureHelp {
+      active_parameter: Some(u32::try_from(active).unwrap()),
+      active_signature: Some(0),
+      signatures: vec![lsp::SignatureInformation {
+        active_parameter: None,
+        documentation: (!description.is_empty())
+          .then_some(lsp::Documentation::String(description)),
+        label,
+        parameters: Some(parameters),
+      }],
+    })
+  }
+
+  pub(crate) fn source(&self) -> &str {
+    &self.source
   }
 
   fn symbol(&self, node: &SyntaxNode) -> Option<lsp::DocumentSymbol> {
@@ -223,6 +492,83 @@ impl Document {
       .children()
       .filter_map(|node| self.symbol(&node))
       .collect()
+  }
+
+  fn token(
+    &self,
+    offset: usize,
+    skip: impl Fn(SyntaxKind) -> bool,
+  ) -> Option<SyntaxToken> {
+    self
+      .parse
+      .root()
+      .token_at_offset(u32::try_from(offset).unwrap().into())
+      .max_by_key(|token| !skip(token.kind()))
+  }
+
+  fn token_type(&self, token: &SyntaxToken) -> Option<lsp::SemanticTokenType> {
+    if token
+      .parent_ancestors()
+      .any(|node| node.kind() == SyntaxKind::DatumComment)
+    {
+      return (token.kind() != SyntaxKind::Whitespace)
+        .then_some(lsp::SemanticTokenType::COMMENT);
+    }
+
+    match token.kind() {
+      SyntaxKind::Boolean | SyntaxKind::Nil => {
+        Some(lsp::SemanticTokenType::KEYWORD)
+      }
+      SyntaxKind::Comment => Some(lsp::SemanticTokenType::COMMENT),
+      SyntaxKind::Escape
+      | SyntaxKind::RawString
+      | SyntaxKind::StringClose
+      | SyntaxKind::StringOpen
+      | SyntaxKind::StringText => Some(lsp::SemanticTokenType::STRING),
+      SyntaxKind::Float | SyntaxKind::Integer => {
+        Some(lsp::SemanticTokenType::NUMBER)
+      }
+      SyntaxKind::Symbol => {
+        let parent = token.parent()?.kind();
+
+        if parent == SyntaxKind::Label {
+          return Some(lsp::SemanticTokenType::PROPERTY);
+        }
+
+        let span = Span::from(token.text_range());
+
+        let referent = self
+          .current()
+          .and_then(|program| program.referent(span.end))
+          .filter(|(_, other)| other.start == span.start)
+          .map(|(referent, _)| referent);
+
+        match referent {
+          Some(Referent::Builtin(_) | Referent::Member { .. }) => {
+            Some(lsp::SemanticTokenType::FUNCTION)
+          }
+          Some(Referent::Symbol(_)) => {
+            Some(match self.current()?.kind(span.end)? {
+              SymbolKind::Field => lsp::SemanticTokenType::PROPERTY,
+              SymbolKind::Function => lsp::SemanticTokenType::FUNCTION,
+              SymbolKind::Imported { .. } | SymbolKind::Variable => {
+                lsp::SemanticTokenType::VARIABLE
+              }
+              SymbolKind::Label => lsp::SemanticTokenType::PARAMETER,
+              SymbolKind::Module { .. } => lsp::SemanticTokenType::NAMESPACE,
+              SymbolKind::Structure => lsp::SemanticTokenType::STRUCT,
+            })
+          }
+          None if matches!(parent, SyntaxKind::Accessor | SyntaxKind::Path) => {
+            Some(lsp::SemanticTokenType::PROPERTY)
+          }
+          None => (fy_compiler::usage(token.text()).is_some()
+            && Self::is_head(token))
+          .then_some(lsp::SemanticTokenType::KEYWORD),
+        }
+      }
+      _ => None,
+    }
   }
 
   pub(crate) fn version(&self) -> i32 {

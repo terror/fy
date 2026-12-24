@@ -16,14 +16,38 @@ pub(crate) struct Server {
 impl Server {
   fn capabilities() -> lsp::ServerCapabilities {
     lsp::ServerCapabilities {
+      completion_provider: Some(lsp::CompletionOptions {
+        trigger_characters: Some(vec!["(".into(), ".".into()]),
+        ..lsp::CompletionOptions::default()
+      }),
+      definition_provider: Some(lsp::OneOf::Left(true)),
       document_formatting_provider: Some(lsp::OneOf::Left(true)),
+      document_highlight_provider: Some(lsp::OneOf::Left(true)),
       document_symbol_provider: Some(lsp::OneOf::Left(true)),
       folding_range_provider: Some(
         lsp::FoldingRangeProviderCapability::Simple(true),
       ),
+      hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+      references_provider: Some(lsp::OneOf::Left(true)),
+      rename_provider: Some(lsp::OneOf::Right(lsp::RenameOptions {
+        prepare_provider: Some(true),
+        work_done_progress_options: lsp::WorkDoneProgressOptions::default(),
+      })),
       selection_range_provider: Some(
         lsp::SelectionRangeProviderCapability::Simple(true),
       ),
+      semantic_tokens_provider: Some(
+        lsp::SemanticTokensOptions {
+          full: Some(lsp::SemanticTokensFullOptions::Bool(true)),
+          legend: Document::legend(),
+          ..lsp::SemanticTokensOptions::default()
+        }
+        .into(),
+      ),
+      signature_help_provider: Some(lsp::SignatureHelpOptions {
+        trigger_characters: Some(vec![" ".into()]),
+        ..lsp::SignatureHelpOptions::default()
+      }),
       text_document_sync: Some(lsp::TextDocumentSyncCapability::Kind(
         lsp::TextDocumentSyncKind::INCREMENTAL,
       )),
@@ -31,15 +55,53 @@ impl Server {
     }
   }
 
+  fn definition(&self, params: serde_json::Value) -> Result<serde_json::Value> {
+    let Some((path, span)) = self.target(&params)? else {
+      return Ok(serde_json::Value::Null);
+    };
+
+    let source = self
+      .documents
+      .iter()
+      .find(|(uri, _)| Self::document_path(uri) == path)
+      .map_or_else(
+        || fs::read_to_string(&path),
+        |(_, document)| Ok(document.source().to_string()),
+      )?;
+
+    Ok(serde_json::to_value(lsp::Location {
+      range: Document::new(source, 0).range(span),
+      uri: self.uri(&path)?,
+    })?)
+  }
+
   fn dispatch(&self, request: lsp_server::Request) -> Result {
     let lsp_server::Request { id, method, params } = request;
 
     let result = match method.as_str() {
+      request::Completion::METHOD => {
+        self.read(params, |document, params: lsp::CompletionParams| {
+          document.completions(params.text_document_position.position)
+        })
+      }
+      request::DocumentHighlightRequest::METHOD => {
+        self.locate(params, |uri, locations| {
+          locations
+            .into_iter()
+            .filter(|location| location.uri.as_str() == uri)
+            .map(|location| lsp::DocumentHighlight {
+              kind: None,
+              range: location.range,
+            })
+            .collect::<Vec<lsp::DocumentHighlight>>()
+        })
+      }
       request::DocumentSymbolRequest::METHOD => {
         self.read(params, |document, _: lsp::DocumentSymbolParams| {
           lsp::DocumentSymbolResponse::Nested(document.symbols())
         })
       }
+      request::GotoDefinition::METHOD => self.definition(params),
       request::FoldingRangeRequest::METHOD => self
         .read(params, |document, _: lsp::FoldingRangeParams| {
           document.folding_ranges()
@@ -48,6 +110,21 @@ impl Server {
         .read(params, |document, _: lsp::DocumentFormattingParams| {
           document.formatting()
         }),
+      request::HoverRequest::METHOD => {
+        self.read(params, |document, params: lsp::HoverParams| {
+          document.hover(params.text_document_position_params.position)
+        })
+      }
+      request::PrepareRenameRequest::METHOD => self.read(
+        params,
+        |document, params: lsp::TextDocumentPositionParams| {
+          document.renameable(params.position).ok()
+        },
+      ),
+      request::References::METHOD => {
+        self.locate(params, |_, locations| locations)
+      }
+      request::Rename::METHOD => self.rename(params),
       request::SelectionRangeRequest::METHOD => {
         self.read(params, |document, params: lsp::SelectionRangeParams| {
           params
@@ -55,6 +132,19 @@ impl Server {
             .into_iter()
             .map(|position| document.selection_range(position))
             .collect::<Vec<lsp::SelectionRange>>()
+        })
+      }
+      request::SemanticTokensFullRequest::METHOD => {
+        self.read(params, |document, _: lsp::SemanticTokensParams| {
+          lsp::SemanticTokens {
+            data: document.semantic_tokens(),
+            result_id: None,
+          }
+        })
+      }
+      request::SignatureHelpRequest::METHOD => {
+        self.read(params, |document, params: lsp::SignatureHelpParams| {
+          document.signature_help(params.text_document_position_params.position)
         })
       }
       _ => {
@@ -85,6 +175,53 @@ impl Server {
     Ok(())
   }
 
+  fn document<'a>(
+    &'a self,
+    params: &'a serde_json::Value,
+  ) -> Result<(&'a str, &'a Document)> {
+    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
+
+    let document = self
+      .documents
+      .get(uri)
+      .ok_or_else(|| format!("`{uri}` is not open"))?;
+
+    Ok((uri, document))
+  }
+
+  fn document_path(uri: &str) -> PathBuf {
+    functions::path(uri).unwrap_or_else(|| uri.into())
+  }
+
+  fn locate<T: Serialize>(
+    &self,
+    params: serde_json::Value,
+    f: impl FnOnce(&str, Vec<lsp::Location>) -> T,
+  ) -> Result<serde_json::Value> {
+    let (uri, _) = self.document(&params)?;
+
+    let Some((path, span)) = self.target(&params)? else {
+      return Ok(serde_json::to_value(f(uri, Vec::new()))?);
+    };
+
+    let mut locations = Vec::new();
+
+    for (uri, document) in &self.documents {
+      let Some(program) = document.current() else {
+        continue;
+      };
+
+      for span in program.uses(&Self::document_path(uri), (&path, span)) {
+        locations.push(lsp::Location {
+          range: document.range(span),
+          uri: uri.parse::<lsp::Uri>()?,
+        });
+      }
+    }
+
+    Ok(serde_json::to_value(f(uri, locations))?)
+  }
+
   fn notify(&mut self, notification: lsp_server::Notification) -> Result {
     let lsp_server::Notification { method, params } = notification;
 
@@ -100,7 +237,7 @@ impl Server {
             document.change(change, params.text_document.version);
           }
 
-          self.publish(uri)?;
+          self.refresh(uri)?;
         }
       }
       notification::DidCloseTextDocument::METHOD => {
@@ -111,7 +248,7 @@ impl Server {
 
         self.documents.remove(uri.as_str());
 
-        self.publish(uri)?;
+        self.refresh(uri)?;
       }
       notification::DidOpenTextDocument::METHOD => {
         let lsp::TextDocumentItem {
@@ -123,7 +260,7 @@ impl Server {
           .documents
           .insert(uri.as_str().into(), Document::new(text, version));
 
-        self.publish(uri)?;
+        self.refresh(uri)?;
       }
       _ => {}
     }
@@ -156,17 +293,56 @@ impl Server {
     params: serde_json::Value,
     f: impl FnOnce(&Document, P) -> T,
   ) -> Result<serde_json::Value> {
-    let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
-
-    let document = self
-      .documents
-      .get(uri)
-      .ok_or_else(|| format!("`{uri}` is not open"))?;
+    let (_, document) = self.document(&params)?;
 
     Ok(serde_json::to_value(f(
       document,
       serde_json::from_value::<P>(params.clone())?,
     ))?)
+  }
+
+  fn refresh(&mut self, uri: lsp::Uri) -> Result {
+    let mut stale = self
+      .documents
+      .iter()
+      .filter(|(other, document)| {
+        *other != uri.as_str()
+          && document.current().is_some_and(Program::has_imports)
+      })
+      .map(|(other, _)| other.clone())
+      .collect::<Vec<String>>();
+
+    stale.insert(0, uri.as_str().into());
+
+    for uri in stale {
+      let program = self.documents.get(&uri).and_then(|document| {
+        document.analyze(functions::path(&uri).as_deref(), &self.documents)
+      });
+
+      if let Some(document) = self.documents.get_mut(&uri) {
+        document.set_program(program);
+      }
+
+      self.publish(uri.parse::<lsp::Uri>()?)?;
+    }
+
+    Ok(())
+  }
+
+  fn rename(&self, params: serde_json::Value) -> Result<serde_json::Value> {
+    let (uri, document) = self.document(&params)?;
+
+    let uri = uri.parse::<lsp::Uri>()?;
+
+    let lsp::RenameParams {
+      new_name,
+      text_document_position,
+      ..
+    } = serde_json::from_value::<lsp::RenameParams>(params.clone())?;
+
+    let edits = document.rename(text_document_position.position, &new_name)?;
+
+    Ok(serde_json::json!({ "changes": { uri.as_str(): edits } }))
   }
 
   pub(crate) fn run() -> Result {
@@ -202,6 +378,38 @@ impl Server {
     }
 
     Ok(())
+  }
+
+  fn target(
+    &self,
+    params: &serde_json::Value,
+  ) -> Result<Option<(PathBuf, Span)>> {
+    let (uri, document) = self.document(params)?;
+
+    let position =
+      serde_json::from_value::<lsp::Position>(params["position"].clone())?;
+
+    let path = Self::document_path(uri);
+
+    Ok(document.current().and_then(|program| {
+      let (referent, _) = program.referent(document.offset(position))?;
+
+      let (path, span) = program.target(&referent, &path)?;
+
+      Some((path.to_path_buf(), span))
+    }))
+  }
+
+  fn uri(&self, path: &Path) -> Result<lsp::Uri> {
+    if let Some(uri) = self
+      .documents
+      .keys()
+      .find(|uri| Self::document_path(uri) == path)
+    {
+      return Ok(uri.parse::<lsp::Uri>()?);
+    }
+
+    Ok(functions::uri(path).ok_or("path is not a valid location")?)
   }
 }
 
@@ -255,13 +463,17 @@ mod tests {
     }
 
     fn open(&self, text: &str) -> serde_json::Value {
+      self.open_file("file:///foo.fy", text)
+    }
+
+    fn open_file(&self, uri: &str, text: &str) -> serde_json::Value {
       self.notify(
         "textDocument/didOpen",
         json!({
           "textDocument": {
             "languageId": "fy",
             "text": text,
-            "uri": "file:///foo.fy",
+            "uri": uri,
             "version": 1,
           },
         }),
@@ -300,6 +512,19 @@ mod tests {
     }
   }
 
+  impl Client {
+    fn result(
+      &mut self,
+      method: &str,
+      params: &serde_json::Value,
+    ) -> serde_json::Value {
+      self
+        .request(method, params.clone())
+        .response_result
+        .unwrap()
+    }
+  }
+
   fn range(start: (u32, u32), end: (u32, u32)) -> serde_json::Value {
     json!({
       "end": { "character": end.1, "line": end.0 },
@@ -312,7 +537,7 @@ mod tests {
     let client = Client::new();
 
     assert_eq!(
-      client.open("(foo \"𝒳\"\n  bar)"),
+      client.open("(print \"𝒳\"\n  nil)"),
       json!({ "diagnostics": [], "uri": "file:///foo.fy", "version": 1 })
     );
 
@@ -320,8 +545,8 @@ mod tests {
       "textDocument/didChange",
       json!({
         "contentChanges": [
-          { "range": range((0, 9), (1, 1)), "text": " " },
-          { "range": range((0, 11), (0, 14)), "text": "1x" },
+          { "range": range((0, 11), (1, 1)), "text": " " },
+          { "range": range((0, 13), (0, 16)), "text": "1x" },
         ],
         "textDocument": { "uri": "file:///foo.fy", "version": 2 },
       }),
@@ -332,7 +557,7 @@ mod tests {
       json!({
         "diagnostics": [{
           "message": "invalid number `1x`",
-          "range": range((0, 11), (0, 13)),
+          "range": range((0, 13), (0, 15)),
           "severity": 1,
           "source": "fy",
         }],
@@ -432,6 +657,292 @@ mod tests {
         .unwrap_err()
         .message,
       "unknown method `foo`"
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn modules() {
+    let mut client = Client::new();
+
+    client.open_file(
+      "file:///lib/bar.fy",
+      "(export baz)\n; adds one\n(define (baz x) (+ x 1))",
+    );
+
+    assert_eq!(
+      client.open("(import lib/bar)\n(import nope)\n(bar.baz 1)\n(bar.bob)"),
+      json!({
+        "diagnostics": [
+          {
+            "message": "module `nope` not found",
+            "range": range((1, 8), (1, 12)),
+            "severity": 1,
+            "source": "fy",
+          },
+          {
+            "message": "`lib/bar` does not export `bob`",
+            "range": range((3, 1), (3, 8)),
+            "severity": 1,
+            "source": "fy",
+          },
+        ],
+        "uri": "file:///foo.fy",
+        "version": 1,
+      })
+    );
+
+    let position = json!({
+      "position": { "character": 6, "line": 2 },
+      "textDocument": { "uri": "file:///foo.fy" },
+    });
+
+    let definition = json!({
+      "range": range((2, 9), (2, 12)),
+      "uri": "file:///lib/bar.fy",
+    });
+
+    assert_eq!(
+      client.result("textDocument/definition", &position),
+      definition
+    );
+
+    assert_eq!(
+      client.result("textDocument/hover", &position),
+      json!({
+        "contents": {
+          "kind": "markdown",
+          "value": "```fy\n(baz x)\n```\n\nadds one",
+        },
+        "range": range((2, 5), (2, 8)),
+      })
+    );
+
+    assert_eq!(
+      client.result(
+        "textDocument/references",
+        &json!({
+          "context": { "includeDeclaration": true },
+          "position": { "character": 6, "line": 2 },
+          "textDocument": { "uri": "file:///foo.fy" },
+        })
+      ),
+      json!([
+        { "range": range((2, 5), (2, 8)), "uri": "file:///foo.fy" },
+        { "range": range((0, 8), (0, 11)), "uri": "file:///lib/bar.fy" },
+        definition,
+      ])
+    );
+
+    assert_eq!(
+      client.result(
+        "textDocument/completion",
+        &json!({
+          "position": { "character": 5, "line": 2 },
+          "textDocument": { "uri": "file:///foo.fy" },
+        })
+      ),
+      json!([{
+        "detail": "(baz x)",
+        "documentation": "adds one",
+        "kind": 3,
+        "label": "baz",
+      }])
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn names() {
+    let mut client = Client::new();
+
+    client.open(
+      "(define (foo a b: 1) (+ a b))\n(let (x 2) (foo x b: 3) {x:})\n(if x 1 2)",
+    );
+
+    let position = |line: u32, character: u32| {
+      json!({
+        "position": { "character": character, "line": line },
+        "textDocument": { "uri": "file:///foo.fy" },
+      })
+    };
+
+    assert_eq!(
+      client.result("textDocument/definition", &position(1, 12)),
+      json!({ "range": range((0, 9), (0, 12)), "uri": "file:///foo.fy" })
+    );
+
+    assert_eq!(
+      client.result("textDocument/documentHighlight", &position(1, 6)),
+      json!([
+        { "range": range((1, 6), (1, 7)) },
+        { "range": range((1, 16), (1, 17)) },
+        { "range": range((1, 25), (1, 26)) },
+      ])
+    );
+
+    assert_eq!(
+      client.result("textDocument/hover", &position(2, 2))["contents"]["value"],
+      "```fy\n(if test then else)\n```"
+    );
+
+    assert_eq!(
+      client.result("textDocument/prepareRename", &position(1, 6)),
+      range((1, 6), (1, 7))
+    );
+
+    assert_eq!(
+      client.result("textDocument/prepareRename", &position(0, 15)),
+      json!(null)
+    );
+
+    let help = client.result("textDocument/signatureHelp", &position(1, 18));
+
+    assert_eq!(help["activeParameter"], 1);
+    assert_eq!(help["signatures"][0]["label"], "(foo a b: 1)");
+    assert_eq!(
+      help["signatures"][0]["parameters"],
+      json!([{ "label": "a" }, { "label": "b: 1" }])
+    );
+
+    let mut rename = |line, character, name: &str| {
+      let mut params = position(line, character);
+
+      params["newName"] = name.into();
+
+      client
+        .request("textDocument/rename", params)
+        .response_result
+        .map(|result| result["changes"]["file:///foo.fy"].clone())
+        .map_err(|error| error.message)
+    };
+
+    assert_eq!(
+      rename(1, 6, "y"),
+      Ok(json!([
+        { "newText": "y", "range": range((1, 6), (1, 7)) },
+        { "newText": "y", "range": range((1, 16), (1, 17)) },
+        { "newText": " y", "range": range((1, 27), (1, 27)) },
+      ]))
+    );
+
+    assert_eq!(
+      rename(1, 6, "foo"),
+      Err("`foo` would clash with another name".into())
+    );
+    assert_eq!(
+      rename(1, 6, "1y"),
+      Err("`1y` can't be used as a name".into())
+    );
+    assert_eq!(
+      rename(0, 23, "y"),
+      Err("only names from this file can be renamed".into())
+    );
+    assert_eq!(
+      rename(0, 26, "y"),
+      Err("labels can't be renamed, calls spell them out".into())
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn completions() {
+    let mut client = Client::new();
+
+    client.open("(define foo 1)\n(let (bar 2) b)\n(let (bob 3) 1)\n; b");
+
+    let mut labels = |line: u32, character: u32| {
+      client
+        .result(
+          "textDocument/completion",
+          &json!({
+            "position": { "character": character, "line": line },
+            "textDocument": { "uri": "file:///foo.fy" },
+          }),
+        )
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap().to_string())
+        .filter(|label| {
+          ["bar", "bob", "foo", "let", "map"].contains(&label.as_str())
+        })
+        .collect::<Vec<String>>()
+    };
+
+    assert_eq!(labels(1, 14), ["bar", "foo", "let", "map"]);
+    assert_eq!(labels(3, 3), Vec::<String>::new());
+
+    client.finish();
+  }
+
+  #[test]
+  fn semantic_tokens() {
+    let mut client = Client::new();
+
+    client.open("(define (f x)\n  (+ x 1)) ; a\n\"\"\"\nb\n\"\"\"");
+
+    assert_eq!(
+      client.result(
+        "textDocument/semanticTokens/full",
+        &json!({ "textDocument": { "uri": "file:///foo.fy" } })
+      ),
+      json!({ "data": [
+        0, 1, 6, 2, 0,
+        0, 8, 1, 1, 0,
+        0, 2, 1, 9, 0,
+        1, 3, 1, 1, 0,
+        0, 2, 1, 9, 0,
+        0, 2, 1, 4, 0,
+        0, 4, 3, 0, 0,
+        1, 0, 3, 7, 0,
+        1, 0, 1, 7, 0,
+        1, 0, 3, 7, 0,
+      ] })
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn completions_survive_syntax_errors() {
+    let mut client = Client::new();
+
+    client.open("; bar\n(define (foo a) a)");
+
+    client.notify(
+      "textDocument/didChange",
+      json!({
+        "contentChanges": [{ "text": "(ō" }],
+        "textDocument": { "uri": "file:///foo.fy", "version": 2 },
+      }),
+    );
+
+    client.published();
+
+    let items = client.result(
+      "textDocument/completion",
+      &json!({
+        "position": { "character": 2, "line": 0 },
+        "textDocument": { "uri": "file:///foo.fy" },
+      }),
+    );
+
+    assert_eq!(
+      items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["label"] == "foo"),
+      Some(&json!({
+        "detail": "(foo a)",
+        "documentation": "bar",
+        "kind": 3,
+        "label": "foo",
+      }))
     );
 
     client.finish();

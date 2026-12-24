@@ -14,5 +14,6 @@
 - `(sleep seconds)` and `(clear)`, for programs you run yourself
 - `fy <file>` to run a program, and `fy` on its own for a REPL
 - `fy fmt`, a formatter with no options
-- `fy server`, a language server with errors, formatting, an outline and folding
+- `fy server`, a language server with errors, completion, hover, go to
+  definition, references, rename, formatting, an outline and folding
 - A website with documentation and a playground that runs in your browser

@@ -21,8 +21,13 @@ Together they make animations. Try `examples/game-of-life.fy`.
 
 `fy server` speaks the language server protocol over standard input and output. It gives you:
 
-- errors as you type
+- errors as you type, with names it doesn't know shown as warnings, since your program may add them
+- completion, for your names, exported names after `module.`, and everything built in
+- the parameters of a function as you call it, and its comment when you hover
+- go to definition, and every use of a name, across files
+- renaming inside a file, which refuses when the new name would clash
 - formatting
+- colors that know a function from a variable
 - an outline of the file
 - folding, and growing the selection bracket by bracket
 

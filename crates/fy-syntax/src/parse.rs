@@ -15,6 +15,10 @@ impl Parse {
       .unwrap_or_else(|| Self::new(&edit.apply(&self.green.to_string())))
   }
 
+  pub fn module(&self) -> Option<Module> {
+    self.errors.is_empty().then(|| Lowerer::lower(&self.root()))
+  }
+
   pub fn new(source: &str) -> Self {
     let parse = Parser::new(source, false, Vec::new()).parse();
 

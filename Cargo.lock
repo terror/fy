@@ -406,6 +406,8 @@ dependencies = [
 name = "fy-lsp"
 version = "0.1.0"
 dependencies = [
+ "fy-compiler",
+ "fy-runtime",
  "fy-syntax",
  "lsp-server",
  "lsp-types",

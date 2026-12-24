@@ -33,7 +33,7 @@ pub use {
   compile_error_kind::CompileErrorKind,
   environment::Environment,
   failure::Failure,
-  functions::{analyze, compile, usage},
+  functions::{analyze, compile, forms, usage},
   index::Index,
   instruction::Instruction,
   intrinsic::Intrinsic,

@@ -39,6 +39,10 @@ pub fn compile<E: Environment>(
   })
 }
 
+pub fn forms() -> impl Iterator<Item = &'static str> {
+  CoreForm::ALL.iter().map(|form| form.name())
+}
+
 pub fn usage(name: &str) -> Option<&'static str> {
   CoreForm::from_name(name).map(CoreForm::usage)
 }
