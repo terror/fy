@@ -21,24 +21,24 @@ const lit = ({ kind, text }: Token, matches: RegExp) =>
   kind !== 'string' && matches.test(text);
 
 export function Marks() {
-  const [current, setCurrent] = useState(MARKS[0]);
+  const [current, setCurrent] = useState(0);
 
   return (
     <Section
       title='A small, consistent syntax'
       text='There are seven marks, and each has one meaning. The label that names an argument also names a map key, a struct field and a pattern.'
     >
-      <div className='grid grid-cols-[minmax(0,1fr)] items-start gap-10 lg:grid-cols-[370px_minmax(0,1fr)] lg:gap-10'>
-        <ul>
-          {MARKS.map((item) => (
+      <div className='grid grid-cols-[minmax(0,1fr)] items-start gap-6 md:grid-cols-[minmax(0,370px)_minmax(0,1fr)] lg:gap-10'>
+        <ul className='-mx-3 max-md:order-last md:mr-0'>
+          {MARKS.map((item, index) => (
             <li key={item.mark}>
               <button
                 type='button'
-                aria-pressed={item === current}
-                onClick={() => setCurrent(item)}
-                onFocus={() => setCurrent(item)}
-                onPointerEnter={() => setCurrent(item)}
-                className='group text-haze aria-pressed:text-cream flex min-h-12 w-full cursor-pointer items-baseline gap-4 py-2 text-left text-[17px]'
+                aria-pressed={index === current}
+                onClick={() => setCurrent(index)}
+                onFocus={() => setCurrent(index)}
+                onPointerEnter={() => setCurrent(index)}
+                className='group text-haze aria-pressed:text-cream aria-pressed:bg-raised flex min-h-11 w-full cursor-pointer items-baseline gap-4 rounded-[8px] px-3 py-2 text-left text-[17px]'
               >
                 <span className='mono group-aria-pressed:text-glow w-[4.5ch] shrink-0 text-[20px] font-bold'>
                   {item.mark}
@@ -55,7 +55,7 @@ export function Marks() {
                 <span
                   key={index}
                   className={
-                    lit(token, current.matches)
+                    lit(token, MARKS[current].matches)
                       ? 'text-glow font-bold'
                       : 'text-dim'
                   }
