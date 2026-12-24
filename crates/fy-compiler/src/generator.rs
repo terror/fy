@@ -10,12 +10,14 @@ pub(crate) struct Generator<'a, E> {
   code: Table<Address, Instruction>,
   entries: Table<EntriesId, Vec<MapEntry>>,
   environment: &'a mut E,
+  live: Vec<(Rc<Variable>, Address)>,
   locals: usize,
   loops: Vec<(Rc<Variable>, Address, Vec<Slot>)>,
   next: Slot,
   script: Rc<Script>,
   span: Span,
   spans: Table<Address, Span>,
+  variables: Vec<Local>,
 }
 
 impl<'a, E: Environment> Generator<'a, E> {
@@ -92,6 +94,7 @@ impl<'a, E: Environment> Generator<'a, E> {
           && !variable.is_boxed()
         {
           self.assign(*value, variable.slot());
+          self.live(variable);
           return;
         }
 
@@ -380,6 +383,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
               this.assign(value, slot);
               this.declare(slice::from_ref(variable));
+              this.live(variable);
 
               continue;
             }
@@ -551,6 +555,16 @@ impl<'a, E: Environment> Generator<'a, E> {
     )
   }
 
+  fn live(&mut self, variable: &Rc<Variable>) {
+    if !self
+      .live
+      .iter()
+      .any(|(other, _)| Rc::ptr_eq(other, variable))
+    {
+      self.live.push((variable.clone(), self.code.next()));
+    }
+  }
+
   fn load(&mut self, variable: &Rc<Variable>) {
     let instruction = match self.captured(variable) {
       Some(capture) => Instruction::Capture(capture),
@@ -584,18 +598,22 @@ impl<'a, E: Environment> Generator<'a, E> {
     let parameters =
       positional.len() + usize::from(rest.is_some()) + labels.len();
 
+    let free = variables.iter().map(|variable| variable.name).collect();
+
     let mut generator = Generator {
       calls: Table::default(),
       captures: variables.into(),
       code: Table::default(),
       entries: Table::default(),
       environment,
+      live: Vec::new(),
       locals: parameters,
       loops: Vec::new(),
       next: Slot::new(parameters),
       script: script.clone(),
       span: body.span,
       spans: Table::default(),
+      variables: Vec::new(),
     };
 
     let mut prototype = Prototype {
@@ -603,6 +621,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       captures,
       code: Table::default(),
       entries: Table::default(),
+      free,
       labels: labels
         .iter()
         .map(|label| (label.name, label.default.is_none()))
@@ -614,6 +633,8 @@ impl<'a, E: Environment> Generator<'a, E> {
       rest: rest.is_some(),
       script: script.clone(),
       spans: Table::default(),
+      toplevel: position == Position::Value,
+      variables: Vec::new(),
     };
 
     let mut slots = (0..).map(Slot::new);
@@ -645,6 +666,8 @@ impl<'a, E: Environment> Generator<'a, E> {
       generator.emit(Instruction::Return(Operand::Stack));
     }
 
+    generator.release(Slot::FIRST);
+
     let Generator {
       calls,
       code,
@@ -652,6 +675,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       environment,
       locals,
       spans,
+      variables,
       ..
     } = generator;
 
@@ -660,6 +684,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     prototype.entries = entries;
     prototype.locals = locals;
     prototype.spans = spans;
+    prototype.variables = variables;
 
     debug_assert_eq!(Verifier::verify(&*environment, &prototype), Ok(()));
 
@@ -669,6 +694,22 @@ impl<'a, E: Environment> Generator<'a, E> {
   fn push(&mut self, instruction: Instruction) -> Address {
     self.spans.push(self.span);
     self.code.push(instruction)
+  }
+
+  fn release(&mut self, next: Slot) {
+    let end = self.code.next();
+
+    self.variables.extend(
+      self
+        .live
+        .extract_if(.., |(variable, _)| variable.slot().index() >= next.index())
+        .map(|(variable, start)| Local {
+          end,
+          name: variable.name,
+          slot: variable.slot(),
+          start,
+        }),
+    );
   }
 
   fn sequence(&mut self, expressions: Vec<Expression>, position: Position) {
@@ -708,11 +749,12 @@ impl<'a, E: Environment> Generator<'a, E> {
     value
   }
 
-  fn store(&mut self, variable: &Variable) {
+  fn store(&mut self, variable: &Rc<Variable>) {
     let slot = variable.slot();
 
     if variable.is_boxed() && variable.hoisted {
       self.emit(Instruction::StoreCell(slot));
+      self.live(variable);
       return;
     }
 
@@ -721,12 +763,16 @@ impl<'a, E: Environment> Generator<'a, E> {
     if variable.is_boxed() {
       self.emit(Instruction::Cell(slot));
     }
+
+    self.live(variable);
   }
 
   fn temporary<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
     let next = self.next;
 
     let value = f(self);
+
+    self.release(next);
 
     self.next = next;
 

@@ -5,7 +5,7 @@ use {
   function_id::FunctionId,
   fy_compiler::{
     Address, Argument, Binding, CallShape, Capture, CaptureId, ConstantId,
-    Environment, Failure, GlobalId, Id, Instruction, Intrinsic, Literal,
+    Environment, Failure, GlobalId, Id, Instruction, Intrinsic, Literal, Local,
     MapEntry, NameId, Namespace, Operand, Operator, Origin, Program, Prototype,
     PrototypeId, Script, Structure, StructureId, Table, Target, id,
   },
@@ -22,14 +22,16 @@ use {
   number::Number,
   object::Object,
   piece::Piece,
+  place::Place,
   projection::Projection,
+  resumption::Resumption,
   snafu::{Backtrace, OptionExt, ResultExt, Snafu, ensure},
   std::{
     any::{Any, TypeId, type_name},
     borrow::Cow,
     cell::Cell,
-    cmp::Ordering,
-    collections::BTreeMap,
+    cmp::{self, Ordering},
+    collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
     hash::{BuildHasher, Hasher, RandomState},
     io::{self, BufRead, Write},
@@ -39,7 +41,10 @@ use {
     rc::{Rc, Weak},
     slice,
     str::FromStr,
-    sync::atomic::{self, AtomicU64},
+    sync::{
+      Arc,
+      atomic::{self, AtomicBool, AtomicU64},
+    },
   },
   unpacked::Unpacked,
   value::Value,
@@ -51,10 +56,12 @@ use std::panic::{self, AssertUnwindSafe};
 pub use fy_syntax::{Diagnostic, Note, Span};
 
 pub use {
-  config::Config, error::Error, from_value::FromValue, function::Function,
-  functions::arguments, handle::Handle, host_type::HostType,
-  into_value::IntoValue, kind::Kind, method::Method, present::Present,
-  root::Root, scope::Scope, vm::Vm,
+  call::Call, config::Config, context::Context, error::Error,
+  from_value::FromValue, function::Function, functions::arguments,
+  handle::Handle, host_type::HostType, interrupt::Interrupt,
+  into_value::IntoValue, kind::Kind, method::Method, monitor::Monitor,
+  present::Present, restart::Restart, root::Root, scope::Scope,
+  variable::Variable, vm::Vm,
 };
 
 type Loader = Rc<dyn Fn(&str) -> Result<String>>;
@@ -62,8 +69,10 @@ type Loader = Rc<dyn Fn(&str) -> Result<String>>;
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
 mod builtins;
+mod call;
 mod class;
 mod config;
+mod context;
 mod count;
 mod environment;
 mod error;
@@ -77,6 +86,7 @@ mod handler;
 mod header;
 mod heap;
 mod host_type;
+mod interrupt;
 mod into_value;
 mod kind;
 mod loan;
@@ -86,15 +96,20 @@ mod maps;
 mod member;
 mod method;
 mod module_state;
+mod monitor;
 mod native;
 mod number;
 mod object;
 mod piece;
+mod place;
 mod present;
 mod projection;
+mod restart;
+mod resumption;
 mod root;
 mod scope;
 mod unpacked;
 mod value;
 mod values;
+mod variable;
 mod vm;

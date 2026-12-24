@@ -1,18 +1,19 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct Diagnostic {
   pub message: String,
   pub name: String,
   pub notes: Vec<Note>,
-  pub source: Rc<str>,
+  pub source: Arc<str>,
   pub span: Span,
 }
 
 impl Diagnostic {
   pub fn new(
     name: &str,
-    source: &Rc<str>,
+    source: &Arc<str>,
     span: Span,
     message: impl Display,
   ) -> Self {

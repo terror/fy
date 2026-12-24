@@ -6,7 +6,7 @@ pub fn analyze<E: Environment>(
   environment: &mut E,
 ) -> Analysis<E::Error> {
   Analyzer::new(environment, Namespace::default(), origin, true)
-    .analyze(module)
+    .analyze(module, &[])
     .1
 }
 
@@ -14,7 +14,7 @@ pub fn compile<E: Environment>(
   script: &Rc<Script>,
   module: &Module,
   namespace: Namespace,
-  origin: Origin,
+  locals: &[String],
   environment: &mut E,
 ) -> Result<Program, Failure<E::Error>> {
   let (
@@ -25,7 +25,8 @@ pub fn compile<E: Environment>(
       namespace,
       ..
     },
-  ) = Analyzer::new(environment, namespace, origin, false).analyze(module);
+  ) = Analyzer::new(environment, namespace, script.origin.clone(), false)
+    .analyze(module, locals);
 
   if let Some((_, failure)) = failures.into_iter().next() {
     return Err(Failure::Import(failure));

@@ -1,11 +1,12 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub enum Note {
   Call {
     function: String,
     name: String,
-    source: Rc<str>,
+    source: Arc<str>,
     span: Span,
   },
   Expansion {

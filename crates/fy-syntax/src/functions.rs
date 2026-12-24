@@ -11,7 +11,7 @@ pub fn parse(name: &str, source: &str) -> Result<Module, Vec<Diagnostic>> {
     return Ok(Lowerer::lower(&parse.root()));
   }
 
-  let source = Rc::<str>::from(source);
+  let source = Arc::<str>::from(source);
 
   Err(
     parse

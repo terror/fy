@@ -2,11 +2,12 @@ use {
   arbitrary::Unstructured,
   closure::Closure,
   frame::Frame,
-  fy_runtime::{Config, Error, Vm},
+  fy_runtime::{Call, Config, Context, Error, Monitor, Restart, Scope, Vm},
   fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Segment, Span},
   generator::Generator,
   interpreter::Interpreter,
   kind::Kind,
+  observer::Observer,
   output::Output,
   raised::Raised,
   rewriter::Rewriter,
@@ -23,7 +24,7 @@ use {
 };
 
 pub use functions::{
-  agree, collect, edit, expand, format, generate, run, syntax,
+  agree, collect, edit, expand, format, generate, observe, run, syntax,
 };
 
 mod closure;
@@ -32,6 +33,7 @@ mod functions;
 mod generator;
 mod interpreter;
 mod kind;
+mod observer;
 mod output;
 mod raised;
 mod rewriter;

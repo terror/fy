@@ -84,6 +84,8 @@ pub enum Error {
     target: &'static str,
     value: i128,
   },
+  #[snafu(display("interrupted"))]
+  Interrupted { backtrace: Option<Backtrace> },
   #[snafu(display("`{text}` is not a number"))]
   InvalidNumber {
     backtrace: Option<Backtrace>,
@@ -126,6 +128,10 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     name: String,
   },
+  #[snafu(display(
+    "only a call to a function can be retried or returned from"
+  ))]
+  NotRestartable { backtrace: Option<Backtrace> },
   #[snafu(display("out of fuel"))]
   OutOfFuel { backtrace: Option<Backtrace> },
   #[snafu(display("out of memory"))]
@@ -237,7 +243,12 @@ impl Error {
   }
 
   pub(crate) fn is_fatal(&self) -> bool {
-    matches!(self, Self::OutOfFuel { .. } | Self::OutOfMemory { .. })
+    matches!(
+      self,
+      Self::Interrupted { .. }
+        | Self::OutOfFuel { .. }
+        | Self::OutOfMemory { .. }
+    )
   }
 
   pub fn undefined_module(module: &str) -> Self {

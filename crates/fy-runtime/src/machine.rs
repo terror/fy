@@ -4,6 +4,7 @@ mod arithmetic;
 mod calls;
 mod collections;
 mod failures;
+mod restarts;
 
 type Arguments = (Vec<Value>, Vec<(NameId, Value)>);
 
@@ -13,6 +14,8 @@ impl Vm {
   const MAX_FRAMES: usize = 1 << 18;
   const MAX_ROOTS: usize = 1 << 22;
 
+  const POLL: u64 = 1 << 10;
+
   fn assign(&mut self, to: Target, base: usize, value: Value) {
     match to {
       Target::Local(slot) => self.roots[base + slot.widen().index()] = value,
@@ -21,11 +24,7 @@ impl Vm {
   }
 
   fn burn(&mut self) -> Result {
-    if let Some(fuel) = &mut self.fuel {
-      *fuel = fuel.checked_sub(1).context(error::OutOfFuel)?;
-    }
-
-    Ok(())
+    if self.metered { self.tick() } else { Ok(()) }
   }
 
   fn captured(&self, frame: &Frame, capture: CaptureId) -> Value {
@@ -539,9 +538,18 @@ impl Vm {
       let error = self.locate(error, &frame);
 
       if self.handlers.len() == handlers || error.is_fatal() {
-        self.frames.truncate(depth);
-        self.handlers.truncate(handlers);
-        break Err(error);
+        match self.pause(&error, &frame, depth) {
+          Resumption::Abort => {
+            self.frames.truncate(depth);
+            self.handlers.truncate(handlers);
+            break Err(error);
+          }
+          Resumption::Continue(next) => {
+            frame = next;
+            continue;
+          }
+          Resumption::Finish => break Ok(()),
+        }
       }
 
       let Handler {
@@ -568,6 +576,21 @@ impl Vm {
     self.depth -= 1;
 
     result
+  }
+
+  #[cold]
+  fn tick(&mut self) -> Result {
+    if let Some(fuel) = &mut self.fuel {
+      *fuel = fuel.checked_sub(1).context(error::OutOfFuel)?;
+    }
+
+    self.ticks = self.ticks.wrapping_add(1);
+
+    if !self.ticks.is_multiple_of(Self::POLL) {
+      return Ok(());
+    }
+
+    self.checkpoint()
   }
 }
 

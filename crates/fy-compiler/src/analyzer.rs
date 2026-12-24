@@ -39,7 +39,12 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   pub(crate) fn analyze(
     mut self,
     module: &Module,
+    locals: &[String],
   ) -> (Lambda, Analysis<E::Error>) {
+    self.functions.push(Vec::new());
+
+    let positional = self.locals(locals);
+
     let mut level = Level::Top(BTreeSet::new());
 
     let statements = self.unfold(
@@ -69,8 +74,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         !matches!(self.core(datum), Some((CoreForm::Struct, _)))
       });
     }
-
-    self.functions.push(Vec::new());
 
     let mut expressions = Vec::new();
 
@@ -121,7 +124,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         labels: Vec::new(),
         name: String::new(),
         names: Vec::new(),
-        positional: Vec::new(),
+        positional,
         rest: None,
       },
       Analysis {
@@ -468,6 +471,29 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
+  fn locals(&mut self, names: &[String]) -> Vec<Pattern> {
+    let function = self.functions.len() - 1;
+
+    let variables = names
+      .iter()
+      .map(|name| {
+        let variable =
+          Variable::new(self.environment.intern(name), function, false);
+
+        (Name::from(name.as_str()), variable)
+      })
+      .collect::<Vec<(Name, Rc<Variable>)>>();
+
+    let patterns = variables
+      .iter()
+      .map(|(_, variable)| Pattern::Variable(variable.clone()))
+      .collect();
+
+    self.scopes.push(variables.into_iter().collect());
+
+    patterns
+  }
+
   fn malformed<T>(form: CoreForm, span: Span) -> Result<T> {
     Self::fail(
       CompileErrorKind::Malformed {
@@ -551,8 +577,8 @@ mod tests {
       let module = fy_syntax::parse("foo", source).unwrap();
 
       let script = Rc::new(Script {
-        internal: false,
         name: "foo".into(),
+        origin: Origin::Main,
         text: source.into(),
       });
 
@@ -560,7 +586,7 @@ mod tests {
         &script,
         &module,
         Namespace::default(),
-        Origin::Main,
+        &[],
         &mut TestEnvironment::default(),
       ) else {
         panic!("{source} compiled");

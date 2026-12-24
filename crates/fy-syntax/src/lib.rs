@@ -13,8 +13,8 @@ use {
     fmt::{self, Display, Formatter},
     iter, mem,
     num::IntErrorKind,
-    rc::Rc,
     str::FromStr,
+    sync::Arc,
   },
   tag::Tag,
 };

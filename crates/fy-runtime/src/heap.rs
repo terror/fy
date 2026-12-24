@@ -4,6 +4,7 @@ use super::*;
 pub(crate) struct Heap {
   base: u64,
   capacity: usize,
+  stress: bool,
   words: Vec<u64>,
 }
 
@@ -74,6 +75,7 @@ impl Heap {
     let mut target = Self {
       base,
       capacity: self.capacity,
+      stress: self.stress,
       words: Vec::with_capacity(self.words.len()),
     };
 
@@ -185,13 +187,14 @@ impl Heap {
   }
 
   pub(crate) fn is_full(&self, additional: usize) -> bool {
-    self.words.len() + additional > self.capacity
+    self.stress || self.words.len() + additional > self.capacity
   }
 
-  pub(crate) fn new() -> Self {
+  pub(crate) fn new(stress: bool) -> Self {
     Self {
       base: 0,
       capacity: Self::INITIAL_CAPACITY,
+      stress,
       words: Vec::new(),
     }
   }
@@ -238,7 +241,7 @@ mod tests {
 
   #[test]
   fn addresses_wrap() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     heap.base = Value::PAYLOAD_MAX / 2;
 
@@ -252,7 +255,7 @@ mod tests {
 
   #[test]
   fn capacity_fits_live_and_additional_words() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     assert!(heap.is_full(Heap::INITIAL_CAPACITY + 1));
 
@@ -263,7 +266,7 @@ mod tests {
 
   #[test]
   fn cells_and_aggregates_are_traced() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     let string = heap.allocate(Object::String("foo"));
 
@@ -313,7 +316,7 @@ mod tests {
 
   #[test]
   fn garbage_is_dropped() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     heap.allocate(Object::String("foo"));
 
@@ -327,7 +330,7 @@ mod tests {
 
   #[test]
   fn shared_objects_are_copied_once() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     let string = heap.allocate(Object::String("foo bar baz"));
 
@@ -350,7 +353,7 @@ mod tests {
   #[test]
   #[should_panic(expected = "stale value")]
   fn stale_values_are_detected() {
-    let mut heap = Heap::new();
+    let mut heap = Heap::new(false);
 
     let value = heap.allocate(Object::String("foo"));
 

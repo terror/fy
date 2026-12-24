@@ -32,6 +32,7 @@ use {
     mem, ops,
     rc::Rc,
     slice,
+    sync::Arc,
   },
   variable::Variable,
   verifier::Verifier,
@@ -66,6 +67,7 @@ pub use {
   instruction::Instruction,
   intrinsic::Intrinsic,
   literal::Literal,
+  local::Local,
   map_entry::MapEntry,
   namespace::Namespace,
   occurrence::Occurrence,
@@ -116,6 +118,7 @@ mod label_parameter;
 mod lambda;
 mod level;
 mod literal;
+mod local;
 mod map_entry;
 mod named_loop;
 mod namespace;

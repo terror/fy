@@ -1,5 +1,23 @@
 use super::*;
 
+impl Vm {
+  pub(crate) fn namespace_of(
+    &mut self,
+    origin: &Origin,
+  ) -> Result<&mut Namespace> {
+    match origin {
+      Origin::Main => Ok(&mut self.main),
+      Origin::Module(module) => match self.modules.get_mut(module) {
+        Some(ModuleState::Loaded(namespace)) => Ok(namespace),
+        Some(ModuleState::Loading) | None => {
+          Err(error::UndefinedModule { module }.build())
+        }
+      },
+      Origin::Prelude => unreachable!("the prelude is never evaluated again"),
+    }
+  }
+}
+
 impl Environment for Vm {
   type Error = Error;
 
@@ -61,13 +79,14 @@ impl Environment for Vm {
         &source,
         Namespace::default(),
         Origin::Module(module.into()),
+        &[],
       )
       .and_then(
         |Program {
            namespace,
            prototype,
          }| {
-          self.execute(prototype)?;
+          self.execute(prototype, &[])?;
           self.roots.pop();
           Ok(namespace)
         },

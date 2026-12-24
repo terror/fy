@@ -1,7 +1,9 @@
 use super::*;
 
 pub struct Vm {
+  pub(crate) aborted: bool,
   pub(crate) builtins: BTreeMap<String, Binding>,
+  pub(crate) busy: bool,
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
   pub(crate) constants: Table<ConstantId, Value>,
@@ -18,19 +20,22 @@ pub struct Vm {
   pub(crate) id: u64,
   pub(crate) input: Box<dyn BufRead>,
   pub(crate) interned: usize,
+  pub(crate) interrupt: Option<Interrupt>,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
   pub(crate) memory: usize,
+  pub(crate) metered: bool,
   pub(crate) modules: BTreeMap<String, ModuleState>,
+  pub(crate) monitor: Option<Rc<dyn Monitor>>,
   pub(crate) names: IndexSet<String>,
   pub(crate) origins: Vec<Origin>,
   pub(crate) output: Box<dyn Write>,
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
   pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
   pub(crate) roots: Vec<Value>,
-  stress: bool,
   pub(crate) structures: Table<StructureId, Structure>,
+  pub(crate) ticks: u64,
 }
 
 impl Default for Vm {
@@ -42,8 +47,24 @@ impl Default for Vm {
 impl Vm {
   pub(crate) const ERROR: StructureId = StructureId::FIRST;
 
+  pub fn attach(&mut self, monitor: impl Monitor + 'static) {
+    self.monitor = Some(Rc::new(monitor));
+    self.meter();
+  }
+
+  pub(crate) fn checkpoint(&mut self) -> Result {
+    ensure! {
+      !self.interrupt.as_ref().is_some_and(Interrupt::is_triggered),
+      error::Interrupted,
+    }
+
+    self.poll();
+
+    Ok(())
+  }
+
   pub(crate) fn collect(&mut self, words: usize) {
-    if !self.stress && !self.heap.is_full(words) {
+    if !self.heap.is_full(words) {
       return;
     }
 
@@ -78,17 +99,18 @@ impl Vm {
     source: &str,
     namespace: Namespace,
     origin: Origin,
+    locals: &[String],
   ) -> Result<Program> {
     let module = fy_syntax::parse(name, source)
       .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
 
     let script = Rc::new(Script {
-      internal: origin == Origin::Prelude,
       name: name.into(),
+      origin,
       text: source.into(),
     });
 
-    fy_compiler::compile(&script, &module, namespace, origin, self).map_err(
+    fy_compiler::compile(&script, &module, namespace, locals, self).map_err(
       |failure| match failure {
         Failure::Compile(errors) => error::Syntax {
           diagnostics: errors
@@ -120,8 +142,14 @@ impl Vm {
     Ok(())
   }
 
+  pub fn detach(&mut self) {
+    self.monitor = None;
+    self.meter();
+  }
+
   pub fn fuel(&mut self, fuel: Option<u64>) {
     self.fuel = fuel;
+    self.meter();
   }
 
   pub fn function<Signature>(
@@ -152,10 +180,11 @@ impl Vm {
         include_str!("prelude.fy"),
         Namespace::default(),
         Origin::Prelude,
+        &[],
       )
       .unwrap();
 
-    self.execute(prototype).unwrap();
+    self.execute(prototype, &[]).unwrap();
 
     self.roots.pop();
 
@@ -184,12 +213,23 @@ impl Vm {
     self.memory = bytes.map_or(usize::MAX, |bytes| bytes / size_of::<u64>());
   }
 
+  pub(crate) fn meter(&mut self) {
+    self.metered =
+      self.fuel.is_some() || self.interrupt.is_some() || self.monitor.is_some();
+  }
+
   pub fn new() -> Self {
     Self::with_config(Config::default())
   }
 
   pub fn output(&mut self, output: impl Write + 'static) {
     self.output = Box::new(output);
+  }
+
+  pub fn poll(&mut self) {
+    if !self.busy {
+      self.monitored(|monitor, scope| monitor.poll(scope));
+    }
   }
 
   pub fn raw_function(
@@ -250,7 +290,7 @@ impl Vm {
   pub(crate) fn reserve(&mut self, words: usize) -> Result {
     ensure!(words <= self.memory, error::OutOfMemory);
 
-    if !self.stress && !self.heap.is_full(words) {
+    if !self.heap.is_full(words) {
       return Ok(());
     }
 
@@ -298,7 +338,9 @@ impl Vm {
     let Config { stress } = config;
 
     let mut vm = Self {
+      aborted: false,
       builtins: BTreeMap::new(),
+      busy: false,
       caught: None,
       classes: BTreeMap::new(),
       constants: Table::default(),
@@ -310,24 +352,27 @@ impl Vm {
       globals: Table::default(),
       handlers: Vec::new(),
       hasher: RandomState::new(),
-      heap: Heap::new(),
+      heap: Heap::new(stress),
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
       input: Box::new(io::empty()),
       interned: 0,
+      interrupt: None,
       loader: None,
       loans: Vec::new(),
       main: Namespace::default(),
       memory: usize::MAX,
+      metered: false,
       modules: BTreeMap::new(),
+      monitor: None,
       names: IndexSet::new(),
       origins: Vec::new(),
       output: Box::new(io::stdout()),
       persistent: Vec::new(),
       prototypes: Table::default(),
       roots: Vec::new(),
-      stress,
       structures: Table::default(),
+      ticks: 0,
     };
 
     vm.load_builtins();

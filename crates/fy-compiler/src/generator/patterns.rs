@@ -74,6 +74,8 @@ impl<E: Environment> Generator<'_, E> {
         self.emit(Instruction::Cell(slot));
       }
 
+      self.live(&variable);
+
       return;
     }
 
@@ -151,9 +153,11 @@ impl<E: Environment> Generator<'_, E> {
             target: Address::UNPATCHED,
           }));
 
-          if !matches!(&item, Pattern::Variable(variable) if !variable.is_boxed())
-          {
-            self.pattern(item, first, failures);
+          match item {
+            Pattern::Variable(variable) if !variable.is_boxed() => {
+              self.live(&variable);
+            }
+            item => self.pattern(item, first, failures),
           }
         }
 

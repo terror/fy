@@ -186,7 +186,11 @@ impl Vm {
     }))
   }
 
-  pub(crate) fn execute(&mut self, prototype: PrototypeId) -> Result {
+  pub(crate) fn execute(
+    &mut self,
+    prototype: PrototypeId,
+    places: &[Place],
+  ) -> Result {
     self.collect(1);
 
     let closure = self.heap.allocate(Object::Closure {
@@ -196,7 +200,13 @@ impl Vm {
 
     self.roots.push(closure);
 
-    self.apply(self.roots.len())
+    let start = self.roots.len();
+
+    for place in places {
+      self.roots.push(self.read(*place));
+    }
+
+    self.apply(start)
   }
 
   pub(super) fn gather(

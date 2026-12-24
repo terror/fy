@@ -15,7 +15,7 @@ pub fn agree(input: &[u8]) {
   let formatted = fy_syntax::format("foo", &source).unwrap();
 
   for source in [&source, &formatted] {
-    let (actual, output) = evaluate(source, Config::default());
+    let (actual, output) = evaluate(source, Vm::new());
 
     let actual = match actual {
       Err(Error::OutOfFuel { .. }) => return,
@@ -53,9 +53,7 @@ pub fn edit(source: &str, start: usize, end: usize, text: &str) {
   );
 }
 
-fn evaluate(source: &str, config: Config) -> (Result<String, Error>, String) {
-  let mut vm = Vm::with_config(config);
-
+fn evaluate(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
   let output = Output::default();
 
   vm.fuel(Some(FUEL));
@@ -72,8 +70,8 @@ pub fn collect(input: &[u8]) {
   let source = generate(input);
 
   same(
-    evaluate(&source, Config::default()),
-    evaluate(&source, Config { stress: true }),
+    evaluate(&source, Vm::new()),
+    evaluate(&source, Vm::with_config(Config { stress: true })),
     &source,
   );
 }
@@ -85,8 +83,8 @@ pub fn expand(input: &[u8]) {
     Rewriter::rewrite(&source, &fy_syntax::parse("foo", &source).unwrap().data);
 
   same(
-    evaluate(&source, Config::default()),
-    evaluate(&rewritten, Config::default()),
+    evaluate(&source, Vm::new()),
+    evaluate(&rewritten, Vm::new()),
     &rewritten,
   );
 }
@@ -116,6 +114,16 @@ pub fn format(source: &str) {
 
 pub fn generate(input: &[u8]) -> String {
   Generator::new(&mut Unstructured::new(input)).program()
+}
+
+pub fn observe(input: &[u8]) {
+  let source = generate(input);
+
+  let mut vm = Vm::with_config(Config { stress: true });
+
+  vm.attach(Observer);
+
+  same(evaluate(&source, Vm::new()), evaluate(&source, vm), &source);
 }
 
 pub fn run(source: &str) {
@@ -228,6 +236,13 @@ mod tests {
       input in prop::collection::vec(any::<u8>(), 0..2000),
     ) {
       expand(&input);
+    }
+
+    #[test]
+    fn observing_changes_nothing(
+      input in prop::collection::vec(any::<u8>(), 0..500),
+    ) {
+      observe(&input);
     }
 
     #[test]

@@ -145,6 +145,46 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     Ok(self.push(value))
   }
 
+  pub fn evaluate(
+    &mut self,
+    context: Context,
+    name: &str,
+    source: &str,
+  ) -> Result<Handle<'scope>> {
+    self.vm.load_prelude();
+
+    let (origin, variables) = match context {
+      Context::Call(Call {
+        frame, variables, ..
+      }) => (
+        self.vm.prototypes[frame.prototype].script.origin.clone(),
+        variables.as_slice(),
+      ),
+      Context::Main => (Origin::Main, [].as_slice()),
+      Context::Module(module) => (Origin::Module(module.into()), [].as_slice()),
+    };
+
+    let (names, places): (Vec<String>, Vec<Place>) = variables
+      .iter()
+      .map(|variable| (variable.name.clone(), variable.place))
+      .unzip();
+
+    let namespace = self.vm.namespace_of(&origin)?.clone();
+
+    let program =
+      self
+        .vm
+        .compile(name, source, namespace, origin.clone(), &names)?;
+
+    *self.vm.namespace_of(&origin)? = program.namespace;
+
+    self.vm.execute(program.prototype, &places)?;
+
+    let value = self.vm.roots.pop().unwrap();
+
+    Ok(self.push(value))
+  }
+
   pub fn extract<T: FromValue>(&mut self, handle: Handle) -> Result<T> {
     T::from_value(handle, self)
   }
@@ -226,6 +266,23 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         vm: self.vm.id,
       })
       .collect()
+  }
+
+  pub fn interruptible<T>(
+    &mut self,
+    interrupt: &Interrupt,
+    f: impl FnOnce(&mut Self) -> T,
+  ) -> T {
+    let outer = self.vm.interrupt.replace(interrupt.clone());
+
+    self.vm.meter();
+
+    let value = f(self);
+
+    self.vm.interrupt = outer;
+    self.vm.meter();
+
+    value
   }
 
   pub fn invoke(
@@ -389,6 +446,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     }
   }
 
+  pub fn poll(&mut self) -> Result {
+    self.vm.checkpoint()
+  }
+
   pub(crate) fn push(&mut self, value: Value) -> Handle<'scope> {
     self.vm.roots.push(value);
 
@@ -397,6 +458,20 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       marker: PhantomData,
       vm: self.vm.id,
     }
+  }
+
+  pub fn redirect<T>(
+    &mut self,
+    output: impl Write + 'static,
+    f: impl FnOnce(&mut Self) -> T,
+  ) -> T {
+    let outer = mem::replace(&mut self.vm.output, Box::new(output));
+
+    let value = f(self);
+
+    self.vm.output = outer;
+
+    value
   }
 
   pub(crate) fn replace(&mut self, handle: Handle, value: Value) {
@@ -420,22 +495,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn run(&mut self, name: &str, source: &str) -> Result<Handle<'scope>> {
-    self.vm.load_prelude();
-
-    let Program {
-      namespace,
-      prototype,
-    } = self
-      .vm
-      .compile(name, source, self.vm.main.clone(), Origin::Main)?;
-
-    self.vm.main = namespace;
-
-    self.vm.execute(prototype)?;
-
-    let value = self.vm.roots.pop().unwrap();
-
-    Ok(self.push(value))
+    self.evaluate(Context::Main, name, source)
   }
 
   pub fn scope<'inner, T>(

@@ -6,6 +6,7 @@ pub struct Prototype {
   pub captures: Table<CaptureId, Capture>,
   pub code: Table<Address, Instruction>,
   pub entries: Table<EntriesId, Vec<MapEntry>>,
+  pub free: Vec<NameId>,
   pub labels: Vec<(NameId, bool)>,
   pub locals: usize,
   pub name: String,
@@ -14,4 +15,6 @@ pub struct Prototype {
   pub rest: bool,
   pub script: Rc<Script>,
   pub spans: Table<Address, Span>,
+  pub toplevel: bool,
+  pub variables: Vec<Local>,
 }

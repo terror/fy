@@ -362,6 +362,7 @@ mod tests {
         captures: Table::default(),
         code: code.to_vec().into(),
         entries: Table::default(),
+        free: Vec::new(),
         labels: Vec::new(),
         locals: 1,
         name: String::new(),
@@ -369,11 +370,13 @@ mod tests {
         positional: 0,
         rest: false,
         script: Rc::new(Script {
-          internal: false,
           name: "foo".into(),
+          origin: Origin::Main,
           text: "".into(),
         }),
         spans: Table::default(),
+        toplevel: true,
+        variables: Vec::new(),
       };
 
       assert_eq!(

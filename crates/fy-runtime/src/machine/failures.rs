@@ -3,10 +3,12 @@ use super::*;
 impl Vm {
   const MAX_CALLS: usize = 8;
 
-  fn calls(&self, frame: &Frame) -> impl Iterator<Item = Frame> {
+  fn callers(&self, frame: &Frame) -> impl Iterator<Item = Frame> {
     iter::once(*frame)
       .chain(self.frames.iter().rev().copied())
-      .filter(|frame| !self.prototypes[frame.prototype].script.internal)
+      .filter(|frame| {
+        self.prototypes[frame.prototype].script.origin != Origin::Prelude
+      })
   }
 
   pub(super) fn error_value(&mut self, error: &Error) -> Value {
@@ -46,6 +48,8 @@ impl Vm {
       return error;
     }
 
+    self.aborted = false;
+
     let value = self.error_value(&error);
 
     let message = match error {
@@ -53,7 +57,7 @@ impl Vm {
       error => error.to_string(),
     };
 
-    let origin = self.calls(frame).next().unwrap_or(*frame);
+    let origin = self.callers(frame).next().unwrap_or(*frame);
 
     let prototype = &self.prototypes[origin.prototype];
 
@@ -95,7 +99,7 @@ impl Vm {
   }
 
   fn trace(&self, frame: &Frame) -> Vec<Note> {
-    let mut calls = self.calls(frame).zip(self.calls(frame).skip(1)).map(
+    let mut calls = self.callers(frame).zip(self.callers(frame).skip(1)).map(
       |(callee, caller)| {
         (
           callee.prototype,
