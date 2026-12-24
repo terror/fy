@@ -17,10 +17,9 @@ export function Nav({ current }: Props) {
       <a
         href={BASE}
         aria-label='fy home'
-        className='flex min-h-11 items-center gap-2 text-[20px] font-bold'
+        className='flex min-h-11 items-center'
       >
-        <Logo size={20} />
-        fy
+        <Logo className='h-7 w-auto' />
       </a>
       <div className='text-haze flex items-center gap-1 text-[15px] sm:gap-3'>
         {LINKS.map(([path, name]) => (

@@ -125,21 +125,6 @@ kbd,
   color: var(--color-glow);
 }
 
-.logo {
-  display: inline-flex;
-  align-items: center;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.logo-light {
-  width: 0.34em;
-  height: 0.34em;
-  margin: 0 0.08em;
-  border-radius: 50%;
-  background: var(--color-glow);
-}
-
 .tok-bracket {
   color: var(--color-dim);
 }
