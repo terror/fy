@@ -1,9 +1,12 @@
 use super::*;
 
+mod attach;
 mod fmt;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Subcommand {
+  #[command(about = "Attach to a running program")]
+  Attach(attach::Attach),
   #[command(about = "Format source files")]
   Fmt(fmt::Fmt),
   #[command(about = "Run language server over stdio")]
@@ -13,6 +16,7 @@ pub(crate) enum Subcommand {
 impl Subcommand {
   pub(crate) fn run(self) -> Result {
     match self {
+      Self::Attach(attach) => attach.run(),
       Self::Fmt(fmt) => fmt.run(),
       Self::Server => {
         fy_lsp::run().map_err(|source| error::Server.into_error(source))

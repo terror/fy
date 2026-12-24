@@ -7,7 +7,8 @@ use {
     fs::{self, File},
     path::Path,
     process::{Command, Stdio},
-    str,
+    str, thread,
+    time::Duration,
   },
   tempfile::TempDir,
 };
@@ -102,6 +103,48 @@ impl Test {
     fs::write(self.tempdir.path().join(path), contents).unwrap();
     self
   }
+}
+
+#[test]
+fn attach() {
+  let tempdir = TempDir::new().unwrap();
+
+  let path = tempdir.path().join("foo");
+
+  let stdin = tempdir.path().join("stdin");
+
+  fs::write(
+    tempdir.path().join("foo.fy"),
+    "(define go true) (while go (sleep 0.01)) (print \"foo\")",
+  )
+  .unwrap();
+
+  fs::write(&stdin, "go\n(set! go false)\n").unwrap();
+
+  let program = Command::new(executable_path("fy"))
+    .args(["foo.fy", "--live", "foo"])
+    .current_dir(tempdir.path())
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+
+  while !fs::read_to_string(&path).is_ok_and(|text| text.ends_with('\n')) {
+    thread::sleep(Duration::from_millis(10));
+  }
+
+  Test::with_tempdir(tempdir)
+    .argument("attach")
+    .argument("foo")
+    .stdin(File::open(stdin).unwrap())
+    .stdout("true\n")
+    .success();
+
+  let output = program.wait_with_output().unwrap();
+
+  assert_eq!(str::from_utf8(&output.stdout).unwrap(), "foo\n");
+  assert!(output.status.success());
+  assert!(!path.exists());
 }
 
 #[test]
@@ -267,6 +310,92 @@ fn macro_errors() {
       ───╯
     "})
     .failure();
+}
+
+#[test]
+fn repl() {
+  let tempdir = TempDir::new().unwrap();
+
+  let stdin = tempdir.path().join("stdin");
+
+  fs::write(
+    &stdin,
+    indoc! {"
+      (define y nil)
+      (define (f x)
+        (print \"foo\")
+        (+ x y))
+      (+ 1 (f 2))
+      x
+      :stack
+      :frame 1
+      :frame 9
+      :load foo.fy
+      :retry 0
+      (set! y nil)
+      (f 1)
+      :return (* x 7)
+      (f 1)
+      :abort
+      :retry
+      :foo
+      :quit
+      1
+    "},
+  )
+  .unwrap();
+
+  Test::with_tempdir(tempdir)
+    .write("foo.fy", "(define y 4)")
+    .stdin(File::open(stdin).unwrap())
+    .stdout(indoc! {"
+      foo
+      paused in `f` at repl:3:3, try `:help`
+      2
+      * 0 `f` at repl:3:3
+            x = 2
+        1 top level at repl:1:6
+      foo
+      7
+      foo
+      paused in `f` at repl:3:3, try `:help`
+      7
+      foo
+      paused in `f` at repl:3:3, try `:help`
+    "})
+    .stderr(indoc! {"
+      error: expected number, found nil
+         ╭─[ repl:3:3 ]
+         │
+       3 │   (+ x y))
+         │   ───┬───  
+         │      ╰───── expected number, found nil
+         │ 
+         │ note: in `f`, reached from repl:1:6
+      ───╯
+      error: there is no call 9
+      error: expected number, found nil
+         ╭─[ repl:3:3 ]
+         │
+       3 │   (+ x y))
+         │   ───┬───  
+         │      ╰───── expected number, found nil
+         │ 
+         │ note: in `f`, reached from repl:1:1
+      ───╯
+      error: expected number, found nil
+         ╭─[ repl:3:3 ]
+         │
+       3 │   (+ x y))
+         │   ───┬───  
+         │      ╰───── expected number, found nil
+         │ 
+         │ note: in `f`, reached from repl:1:1
+      ───╯
+      error: nothing is paused
+      error: unknown command `:foo`, try `:help`
+    "})
+    .success();
 }
 
 #[test]

@@ -3,6 +3,16 @@ use super::*;
 #[derive(Debug, Snafu)]
 #[snafu(context(suffix(false)), visibility(pub(crate)))]
 pub(crate) enum Error {
+  #[snafu(display("unknown command `{command}`, try `:help`"))]
+  Command {
+    backtrace: Option<Backtrace>,
+    command: String,
+  },
+  #[snafu(display("`{argument}` is not the number of a call"))]
+  CommandCall {
+    argument: String,
+    backtrace: Option<Backtrace>,
+  },
   #[snafu(display("failed to read `{path}`"))]
   FilesystemRead {
     backtrace: Option<Backtrace>,
@@ -14,6 +24,16 @@ pub(crate) enum Error {
     backtrace: Option<Backtrace>,
     path: String,
     source: io::Error,
+  },
+  #[snafu(transparent)]
+  Live {
+    backtrace: Option<Backtrace>,
+    source: fy_live::Error,
+  },
+  #[snafu(display("there is no call {call}"))]
+  MissingCall {
+    backtrace: Option<Backtrace>,
+    call: usize,
   },
   #[snafu(display("failed to read input"))]
   Repl {
@@ -29,6 +49,11 @@ pub(crate) enum Error {
   Server {
     backtrace: Option<Backtrace>,
     source: Box<dyn std::error::Error + Send + Sync>,
+  },
+  #[snafu(display("failed to handle interrupts"))]
+  Signal {
+    backtrace: Option<Backtrace>,
+    source: ctrlc::Error,
   },
   #[snafu(display("{}", diagnostics.iter().map(Diagnostic::to_string).collect::<Vec<String>>().join("\n")))]
   Syntax {

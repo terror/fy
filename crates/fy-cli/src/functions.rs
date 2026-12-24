@@ -3,7 +3,7 @@ use super::*;
 pub(crate) fn print_error(err: &Error) {
   let diagnostics = err.diagnostics();
 
-  let color = io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
+  let color = use_color();
 
   for diagnostic in diagnostics {
     eprint!("{}", report(diagnostic, color));
@@ -76,6 +76,10 @@ pub fn run() -> ExitCode {
   ExitCode::SUCCESS
 }
 
+pub(crate) fn use_color() -> bool {
+  io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none()
+}
+
 pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   let mut vm = Vm::new();
 
@@ -86,8 +90,25 @@ pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   })
   .unwrap();
 
-  vm.function("sleep", |seconds: f64| {
-    Duration::try_from_secs_f64(seconds).map(thread::sleep)
+  vm.raw_function("sleep", |scope, arguments| {
+    let [seconds] = fy_runtime::arguments(arguments)?;
+
+    let seconds = scope.extract::<f64>(seconds)?;
+
+    let duration = match Duration::try_from_secs_f64(seconds) {
+      Err(error) => return scope.value(Err::<(), _>(error)),
+      Ok(duration) => duration,
+    };
+
+    let start = Instant::now();
+
+    while let Some(remaining) = duration.checked_sub(start.elapsed()) {
+      scope.poll()?;
+
+      thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+
+    scope.value(())
   })
   .unwrap();
 

@@ -25,35 +25,191 @@ fn is_incomplete(source: &str) -> bool {
   })
 }
 
-pub(crate) fn run() -> Result {
-  let mut editor =
-    Editor::<ReplHelper, DefaultHistory>::new().context(error::Repl)?;
+pub(crate) struct Repl {
+  calls: Vec<Call>,
+  editor: Editor<ReplHelper, DefaultHistory>,
+  events: Receiver<Event>,
+  frame: usize,
+  requests: Sender<Request>,
+}
 
-  editor.set_helper(Some(ReplHelper));
+impl Repl {
+  fn execute(&mut self, command: Command) -> Result<bool> {
+    let request = match command {
+      Command::Abort => Request::Abort,
+      Command::Evaluate(source) => Request::Evaluate {
+        call: self.calls.get(self.frame).map(|_| self.frame),
+        name: "repl".into(),
+        source,
+      },
+      Command::Frame(call) => {
+        ensure! {
+          call < self.calls.len(),
+          error::MissingCall { call },
+        }
 
-  let mut vm = vm(Utf8Path::new(""));
+        self.frame = call;
 
-  loop {
-    let line = match editor.readline("> ") {
-      Ok(line) => line,
-      Err(ReadlineError::Eof) => return Ok(()),
-      Err(ReadlineError::Interrupted) => continue,
-      Err(source) => return Err(error::Repl.into_error(source)),
+        return Ok(true);
+      }
+      Command::Help => {
+        println!("{}", Command::HELP);
+
+        return Ok(true);
+      }
+      Command::Load(path) => Request::Evaluate {
+        call: None,
+        name: path.to_string(),
+        source: filesystem::read_to_string(&path)?,
+      },
+      Command::Quit => return Ok(false),
+      Command::Retry(call) => Request::Retry(call.unwrap_or(self.frame)),
+      Command::Return(source) => Request::Return {
+        call: self.frame,
+        source,
+      },
+      Command::Stack => {
+        self.stack();
+
+        return Ok(true);
+      }
     };
 
-    if line.trim().is_empty() {
-      continue;
+    Ok(self.requests.send(request).is_ok() && self.wait())
+  }
+
+  pub(crate) fn new(client: Client) -> Result<Self> {
+    let mut editor =
+      Editor::<ReplHelper, DefaultHistory>::new().context(error::Repl)?;
+
+    editor.set_helper(Some(ReplHelper));
+
+    let printer = editor
+      .create_external_printer()
+      .ok()
+      .map(|printer| Box::new(printer) as Box<dyn ExternalPrinter + Send>);
+
+    let mut terminal = Terminal::new(printer);
+
+    let Client { events, requests } = client;
+
+    if io::stdin().is_terminal() {
+      let requests = requests.clone();
+
+      ctrlc::set_handler(move || {
+        requests.send(Request::Interrupt).ok();
+      })
+      .context(error::Signal)?;
     }
 
-    editor
-      .add_history_entry(line.as_str())
-      .context(error::Repl)?;
+    let (sender, receiver) = mpsc::channel();
 
-    vm.scope(|scope| match scope.run("repl", &line) {
-      Err(error) => print_error(&error.into()),
-      Ok(value) if scope.kind(value) == Kind::Nil => {}
-      Ok(value) => println!("{}", scope.display(value)),
+    thread::spawn(move || {
+      for event in events {
+        terminal.show(&event);
+
+        if sender.send(event).is_err() {
+          return;
+        }
+      }
     });
+
+    Ok(Self {
+      calls: Vec::new(),
+      editor,
+      events: receiver,
+      frame: 0,
+      requests,
+    })
+  }
+
+  fn receive(&mut self, event: Event) {
+    match event {
+      Event::Done { paused: false } => self.calls.clear(),
+      Event::Pause { calls, .. } => {
+        self.calls = calls;
+        self.frame = 0;
+      }
+      Event::Begin
+      | Event::Done { paused: true }
+      | Event::Output(_)
+      | Event::Report(_)
+      | Event::Value(_) => {}
+    }
+  }
+
+  pub(crate) fn run(mut self) -> Result {
+    loop {
+      while let Ok(event) = self.events.try_recv() {
+        self.receive(event);
+      }
+
+      let prompt = if self.calls.is_empty() {
+        "> "
+      } else {
+        "paused> "
+      };
+
+      let line = match self.editor.readline(prompt) {
+        Ok(line) => line,
+        Err(ReadlineError::Eof) => return Ok(()),
+        Err(ReadlineError::Interrupted) => continue,
+        Err(source) => return Err(error::Repl.into_error(source)),
+      };
+
+      if line.trim().is_empty() {
+        continue;
+      }
+
+      self
+        .editor
+        .add_history_entry(line.as_str())
+        .context(error::Repl)?;
+
+      while let Ok(event) = self.events.try_recv() {
+        self.receive(event);
+      }
+
+      match line.parse().and_then(|command| self.execute(command)) {
+        Err(error) => print_error(&error),
+        Ok(false) => return Ok(()),
+        Ok(true) => {}
+      }
+    }
+  }
+
+  fn stack(&self) {
+    for (index, call) in self.calls.iter().enumerate() {
+      let marker = if index == self.frame { '*' } else { ' ' };
+
+      println!("{marker} {index} {call}");
+
+      for (name, value) in &call.variables {
+        println!("      {name} = {value}");
+      }
+    }
+  }
+
+  fn wait(&mut self) -> bool {
+    while let Ok(event) = self.events.recv() {
+      if event == Event::Begin {
+        break;
+      }
+
+      self.receive(event);
+    }
+
+    while let Ok(event) = self.events.recv() {
+      let finished = matches!(event, Event::Done { .. } | Event::Pause { .. });
+
+      self.receive(event);
+
+      if finished {
+        return true;
+      }
+    }
+
+    false
   }
 }
 

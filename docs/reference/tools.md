@@ -2,7 +2,13 @@
 
 ## Run
 
-`fy program.fy` runs a file. The program reads your input with `(read-line)`, so you can pipe text into it: `fy program.fy < input.txt`. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D.
+`fy program.fy` runs a file. The program reads your input with `(read-line)`, so you can pipe text into it: `fy program.fy < input.txt`. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D. Ctrl-C stops code that takes too long.
+
+When a function fails in the REPL, it waits for you. Fix it and type `:retry`, or `:abort` to let the error go. `:help` lists the rest.
+
+## Attach
+
+`fy program.fy --live program.live` lets you in while the program runs. `fy attach program.live` opens a REPL inside it. [Live repair](../embedding/live.md) shows what you can do there, and how to add it to your own program.
 
 Two extra functions are there for programs you run yourself, here and in the playground. A script inside your own program doesn't get them unless you add them.
 
