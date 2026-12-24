@@ -1,28 +1,64 @@
-program ::= { form }
+program ::= { datum }
 
-form ::= atom | list
+datum ::= prefix datum | path | accessor | literal | list | map
+prefix ::= "'" | "`" | "," | ",@"
 
-list ::= "[" { form } "]"
+path ::= ( symbol | form ) { "." symbol }
+accessor ::= "." symbol
 
-atom ::= number | string | boolean | symbol
+form ::= "(" { arm | pair | spread | datum | "..." } ")"
+list ::= "[" { spread | datum | "..." } "]"
+map ::= "{" { entry | spread | form | "..." } "}"
 
+arm ::= datum "=>" datum
+pair ::= symbol ":" [ value ]
+entry ::= ( symbol | string | integer ) ":" [ value ]
+spread ::= "&" datum
+value ::= ? datum, always taken when one comes next ? ;
+
+literal ::= boolean | nil | number | string
 boolean ::= "true" | "false"
+nil ::= "nil"
 
-number ::= [ "+" | "-" ] ( integer | float )
-integer ::= digit { digit }
-float ::= digit { digit } "." digit { digit }
+number ::= integer | float | "+inf" | "-inf" | "+nan"
+integer ::= [ "-" ] ( digits | "0x" hex { hex } )
+float ::= [ "-" ] digits ( "." digits [ exponent ] | exponent )
+exponent ::= "e" [ "+" | "-" ] digits
+digits ::= digit { digit | "_" }
 
-string ::= '"' { char | escape } '"'
-escape ::= "\" ( '"' | "\" | "n" | "t" | "r" )
+string ::= plain | block | raw
+plain ::= '"' { char | escape | hole } '"'
+block ::= '"""' newline { char | '"' | newline | escape | hole } '"""'
+raw ::= 'r"' { raw_char } '"' | 'r#"' { raw_hash_char } '"#'
+hole ::= "{" hole_datum "}"
+escape ::= "\" ( '"' | "\" | "{" | "}" | "n" | "r" | "t" | unicode )
+unicode ::= "u{" hex { hex } "}"
 
-symbol ::= symbol_start { symbol_char }
+symbol ::= ? symbol_start { symbol_char }, except reserved ? ;
 symbol_start ::= letter | "_" | "*" | "/" | "?" | "!" | "<" | ">" | "=" | "+" | "-"
-symbol_char ::= symbol_start | digit | "."
+symbol_char ::= symbol_start | digit
+reserved ::= boolean | nil | "=>" | ( "+" | "-" ) digit { symbol_char }
 
-comment ::= ";" { not_newline } ( "\n" | "\r\n" | "\r" )
+trivia ::= whitespace | comment
+whitespace ::= " " | "\t" | newline
+newline ::= "\n" | "\r\n" | "\r"
+comment ::= ";" { not_newline } | "#;" datum
 
 digit ::= "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+hex ::= digit | "A"…"F" | "a"…"f"
 letter ::= "A"…"Z" | "a"…"z"
 
+char ::= ? any character except ", \, { and newline ? ;
+hole_datum ::= ? any datum except a literal, on one line unless in a block ? ;
 not_newline ::= ? any character except newline ? ;
-char ::= ? any character except " and backslash and newline ? ;
+raw_char ::= ? any character except " ? ;
+raw_hash_char ::= ? any character, up to the first "# ? ;
+
+? Trivia may appear between tokens. It may not appear around ".", before ":",
+  after a prefix, or inside a number, symbol or string, except in a hole. ? ;
+
+? Adjacent data must be separated by trivia, so foo(x) and 1"a" are errors. ? ;
+
+? A word is the longest run of characters up to trivia, a bracket, a quote, a
+  comma or ";". It must match one rule in full, so 1x, .5, a..b and x:1 are
+  errors. ? ;
