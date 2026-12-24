@@ -15,6 +15,7 @@ pub struct Vm {
   pub(crate) heap: Heap,
   pub(crate) host: BTreeMap<String, usize>,
   pub(crate) id: u64,
+  pub(crate) input: Box<dyn BufRead>,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
@@ -96,6 +97,10 @@ impl Vm {
     self.raw_function(name, move |scope, arguments| {
       function.call(scope, arguments)
     })
+  }
+
+  pub fn input(&mut self, input: impl BufRead + 'static) {
+    self.input = Box::new(input);
   }
 
   pub(crate) fn load_prelude(&mut self) {
@@ -277,6 +282,7 @@ impl Vm {
       heap: Heap::new(),
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
+      input: Box::new(io::empty()),
       loader: None,
       loans: Vec::new(),
       main: Namespace::default(),
@@ -348,6 +354,21 @@ mod tests {
         scope.call(foo, &[]).unwrap_err().to_string(),
         "expected function, found string"
       );
+    });
+  }
+
+  #[test]
+  fn input() {
+    let mut vm = Vm::stress();
+
+    vm.input(io::Cursor::new("foo\r\n\nbar"));
+
+    vm.scope(|scope| {
+      let lines = scope
+        .run("foo", "[(read-line) (read-line) (read-line) (read-line)]")
+        .unwrap();
+
+      assert_eq!(scope.display(lines), r#"["foo" "" "bar" nil]"#);
     });
   }
 

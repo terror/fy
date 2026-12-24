@@ -2,13 +2,20 @@ use {
   executable_path::executable_path,
   indoc::indoc,
   pretty_assertions::assert_eq,
-  std::{fs, path::Path, process::Command, str},
+  std::{
+    ffi::OsStr,
+    fs::{self, File},
+    path::Path,
+    process::{Command, Stdio},
+    str,
+  },
   tempfile::TempDir,
 };
 
 struct Test {
   arguments: Vec<String>,
   stderr: String,
+  stdin: Stdio,
   stdout: String,
   tempdir: TempDir,
 }
@@ -44,6 +51,7 @@ impl Test {
       .args(&self.arguments)
       .current_dir(self.tempdir.path())
       .env_remove("RUST_BACKTRACE")
+      .stdin(self.stdin)
       .output()
       .unwrap();
 
@@ -57,6 +65,13 @@ impl Test {
   fn stderr(self, stderr: &str) -> Self {
     Self {
       stderr: stderr.into(),
+      ..self
+    }
+  }
+
+  fn stdin(self, stdin: impl Into<Stdio>) -> Self {
+    Self {
+      stdin: stdin.into(),
       ..self
     }
   }
@@ -77,6 +92,7 @@ impl Test {
     Self {
       arguments: Vec::new(),
       stderr: String::new(),
+      stdin: Stdio::null(),
       stdout: String::new(),
       tempdir,
     }
@@ -137,6 +153,10 @@ fn examples_are_formatted() {
   for entry in fs::read_dir(examples).unwrap() {
     let path = entry.unwrap().path();
 
+    if path.extension() != Some(OsStr::new("fy")) {
+      continue;
+    }
+
     let source = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
 
     assert_eq!(
@@ -158,8 +178,12 @@ fn examples_run() {
       .join(path.file_name().unwrap())
       .with_extension("fy");
 
+    let stdin = File::open(example.with_extension("txt"))
+      .map_or_else(|_| Stdio::null(), Stdio::from);
+
     Test::new()
       .argument(example.to_str().unwrap())
+      .stdin(stdin)
       .stdout(&fs::read_to_string(path).unwrap())
       .success();
   }

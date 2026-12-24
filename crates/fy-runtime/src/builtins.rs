@@ -79,6 +79,22 @@ impl Vm {
       Err(scope.vm.raised(value))
     });
 
+    self.builtin("read-line", |scope, arguments| {
+      let [] = crate::arguments(arguments)?;
+
+      let mut line = String::new();
+
+      let count = scope.vm.input.read_line(&mut line).context(error::Input)?;
+
+      if count == 0 {
+        return scope.value(());
+      }
+
+      let line = line.strip_suffix('\n').unwrap_or(&line);
+
+      scope.value(line.strip_suffix('\r').unwrap_or(line))
+    });
+
     let kinds: [(&str, &'static [Kind]); 10] = [
       ("boolean?", &[Kind::Boolean]),
       ("float?", &[Kind::Float]),

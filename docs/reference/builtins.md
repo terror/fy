@@ -66,6 +66,7 @@ The list or string always comes first, so these all fit in a `->` pipeline. The 
 | | |
 | --- | --- |
 | `(print & values)` | writes a line |
+| `(read-line)` | reads the next line of input, or `nil` when there are no more |
 | `(error message)`, `(raise value)` | stops with an error |
 | `(not value)` | `true` for `false` and `nil` |
 | `(symbol text)` | makes a symbol |

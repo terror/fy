@@ -1,0 +1,4 @@
+10 is too high
+3 is too low
+8 is too high
+7 is right, in 4 guesses

@@ -36,6 +36,29 @@ let mut vm = Vm::new();
 vm.output(std::io::sink());
 ```
 
+## Input
+
+`(read-line)` finds nothing until you give it something to read. Anything that implements `BufRead` works.
+
+```rust
+use fy_runtime::Vm;
+
+# fn main() -> fy_runtime::Result {
+let mut vm = Vm::new();
+
+vm.input(std::io::Cursor::new("Ada"));
+
+let name = vm.scope(|scope| {
+  let value = scope.run("name", "(read-line)")?;
+
+  scope.extract::<String>(value)
+})?;
+
+assert_eq!(name, "Ada");
+# Ok(())
+# }
+```
+
 ## Modules
 
 `import` fails until you say where modules come from.

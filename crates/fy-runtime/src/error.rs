@@ -73,6 +73,11 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     value: String,
   },
+  #[snafu(display("failed to read input"))]
+  Input {
+    backtrace: Option<Backtrace>,
+    source: io::Error,
+  },
   #[snafu(display("integer {value} is out of range for `{target}`"))]
   IntegerRange {
     backtrace: Option<Backtrace>,

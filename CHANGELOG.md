@@ -10,6 +10,7 @@
 - Lending: give a script a mutable borrow of your struct for the length of one
   scope
 - A limit on how long a script may run
+- `(read-line)`, to read input
 - `fy <file>` to run a program, and `fy` on its own for a REPL
 - `fy fmt`, a formatter with no options
 - `fy server`, a language server with errors, formatting, an outline and folding

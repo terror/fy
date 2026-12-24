@@ -29,10 +29,12 @@ pub fn format(source: &str) -> Option<String> {
 }
 
 #[must_use]
-pub fn run(source: &str) -> Execution {
+pub fn run(source: &str, input: &str) -> Execution {
   let mut vm = Vm::new();
 
   let output = Output::default();
+
+  vm.input(io::Cursor::new(input.to_owned()));
 
   vm.output(output.clone());
 
@@ -61,8 +63,8 @@ pub fn run(source: &str) -> Execution {
 }
 
 #[wasm_bindgen(js_name = run)]
-pub fn run_source(source: &str) -> Result<Ts<Execution>, JsError> {
-  Ok(run(source).into_ts()?)
+pub fn run_source(source: &str, input: &str) -> Result<Ts<Execution>, JsError> {
+  Ok(run(source, input).into_ts()?)
 }
 
 #[cfg(test)]
@@ -72,7 +74,7 @@ mod tests {
   #[test]
   fn output_is_limited() {
     assert_eq!(
-      run("(while true (print \"foo\"))").problems[0].message,
+      run("(while true (print \"foo\"))", "").problems[0].message,
       "failed to write output"
     );
   }
@@ -84,7 +86,7 @@ mod tests {
       include_str!("../../../www/src/scripts/marks.fy"),
       include_str!("../../../www/src/scripts/shapes.fy"),
     ] {
-      assert_eq!(run(source).problems, []);
+      assert_eq!(run(source, "").problems, []);
       assert_eq!(format(source).unwrap(), source);
     }
   }
@@ -92,7 +94,7 @@ mod tests {
   #[test]
   fn runs() {
     assert_eq!(
-      run("(print \"foo\") (+ 1 2)"),
+      run("(print (read-line)) (+ 1 2)", "foo"),
       Execution {
         output: "foo\n".into(),
         problems: Vec::new(),

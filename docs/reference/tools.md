@@ -2,7 +2,7 @@
 
 ## Run
 
-`fy program.fy` runs a file. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D.
+`fy program.fy` runs a file. The program reads your input with `(read-line)`, so you can pipe text into it: `fy program.fy < input.txt`. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D.
 
 ## Format
 

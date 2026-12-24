@@ -27,7 +27,7 @@ use {
     cmp::Ordering,
     collections::BTreeMap,
     fmt::{self, Display, Formatter},
-    io::{self, Write},
+    io::{self, BufRead, Write},
     iter,
     marker::PhantomData,
     mem,

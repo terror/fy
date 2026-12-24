@@ -27,8 +27,11 @@ impl Arguments {
 
         let directory = path.parent().unwrap_or(Utf8Path::new(""));
 
-        vm(directory)
-          .scope(|scope| scope.run(path.as_str(), &source).map(|_| ()))?;
+        let mut vm = vm(directory);
+
+        vm.input(io::stdin().lock());
+
+        vm.scope(|scope| scope.run(path.as_str(), &source).map(|_| ()))?;
 
         Ok(())
       }
