@@ -20,6 +20,7 @@ import {
 import type { Problem } from 'fy-wasm';
 import { useEffect, useEffectEvent, useRef } from 'react';
 
+import { theme } from '../lib/theme';
 import { tokenize } from '../lib/tokenize';
 
 type Props = {
@@ -106,6 +107,7 @@ export function Editor(props: Props) {
           bracketMatching(),
           drawSelection(),
           highlight,
+          theme,
           numbers ? lineNumbers() : [],
           EditorState.tabSize.of(2),
           EditorView.contentAttributes.of({ 'aria-label': label }),

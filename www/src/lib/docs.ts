@@ -57,7 +57,7 @@ export function parse(files: Record<string, string>): Docs {
     (tokens.find((token) => token.type === type) as Tokens.Paragraph).text;
 
   const entry = (item: Tokens.ListItem): Page => {
-    const [link, detail] = (item.tokens[0] as Tokens.Text).tokens as Token[];
+    const [link, ...detail] = (item.tokens[0] as Tokens.Text).tokens as Token[];
     const { href, text } = link as Tokens.Link;
     const source = files[href];
 
@@ -66,7 +66,11 @@ export function parse(files: Record<string, string>): Docs {
     }
 
     return {
-      detail: detail.raw.replace(/^:\s*/, '').replaceAll('\n', ' '),
+      detail: detail
+        .map((token) => ('text' in token ? token.text : token.raw))
+        .join('')
+        .replace(/^:\s*/, '')
+        .replaceAll('\n', ' '),
       path: href,
       slug: slug(href),
       source,

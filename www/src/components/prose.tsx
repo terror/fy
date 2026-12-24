@@ -43,7 +43,7 @@ const renderer = (page: Page) =>
             )
             .join('')}</tr>`;
 
-        return `<div class="table"><table><thead>${row(token.header, 'th')}</thead><tbody>${token.rows
+        return `<div class="scrollable"><table><thead>${row(token.header, 'th')}</thead><tbody>${token.rows
           .map((cells) => row(cells, 'td'))
           .join('')}</tbody></table></div>`;
       },
@@ -87,7 +87,7 @@ export function Prose({ page }: { page: Page }) {
           return (
             <Code
               key={index}
-              className='text-cream mt-6'
+              className='bg-field border-line text-cream mt-6 rounded-[10px] border p-5'
               language={language}
               source={visible(source)}
             />

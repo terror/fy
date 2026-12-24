@@ -6,10 +6,11 @@ import { execute } from '../lib/execute';
 import { encode } from '../lib/share';
 import { BASE } from '../lib/site';
 import { Code } from './code';
+import { Output } from './output';
+import { Panel } from './panel';
 import { Section } from './section';
-import { Trouble } from './trouble';
 
-const NAMES = ['adventure', 'words', 'json', 'router', 'config'];
+const NAMES = ['adventure', 'game-of-life', 'words', 'json', 'router'];
 
 export function Taste() {
   const [name, setName] = useState(NAMES[0]);
@@ -33,7 +34,7 @@ export function Taste() {
       title='Examples'
       text='Complete programs from the repository. They run as tests on every change.'
     >
-      <div className='-ml-3 flex flex-wrap gap-1'>
+      <div className='flex flex-wrap gap-1'>
         {NAMES.map((option) => (
           <button
             key={option}
@@ -49,9 +50,11 @@ export function Taste() {
           </button>
         ))}
       </div>
-      <div className='mt-7 grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]'>
-        <Code source={source} />
-        <div className='self-start lg:sticky lg:top-8'>
+      <div className='mt-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,350px)]'>
+        <Panel title={`${name}.fy`}>
+          <Code className='p-5' source={source} />
+        </Panel>
+        <div className='self-start lg:sticky lg:top-6'>
           <div className='flex flex-wrap gap-3'>
             <button
               type='button'
@@ -70,10 +73,9 @@ export function Taste() {
             </button>
           </div>
           {execution && (
-            <div className='mt-6'>
-              <pre className='code text-mint'>{execution.output}</pre>
-              <Trouble problems={execution.problems} />
-            </div>
+            <Panel className='mt-4' title='Output'>
+              <Output execution={execution} />
+            </Panel>
           )}
         </div>
       </div>

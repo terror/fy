@@ -5,6 +5,7 @@ import { useWasm } from '../lib/wasm';
 import script from '../scripts/loan.fy?raw';
 import { Code } from './code';
 import { Editor } from './editor';
+import { Panel } from './panel';
 import { Section } from './section';
 import { Trouble } from './trouble';
 
@@ -25,7 +26,7 @@ const START: View = { count: 0, hue: 40, problems: [], title: 'untitled' };
 export function Loan() {
   const ready = useWasm();
   const host = useRef<Host>(null);
-  const [source, setSource] = useState(script);
+  const [source, setSource] = useState(script.trimEnd());
   const [view, setView] = useState(START);
 
   useEffect(() => {
@@ -61,36 +62,39 @@ export function Loan() {
       title='Lend your own data to a script'
       text='A script gets a mutable borrow of your struct for the length of one scope. Afterwards the struct is yours again, and a script that still refers to it gets an error.'
     >
-      <div className='grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'>
-        <div className='space-y-10'>
-          <Code language='rust' source={RUST} />
-          <Editor
-            label='Script that changes the window'
-            onChange={setSource}
-            problems={view.problems}
-            source={source}
-          />
+      <div className='grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'>
+        <div>
+          <Panel title='Rust'>
+            <Code className='p-5' language='rust' source={RUST} />
+          </Panel>
         </div>
         <div>
-          <table className='mono w-full text-[15px]'>
-            <caption className='text-haze pb-3 text-left font-sans'>
-              The Rust struct, after each call
-            </caption>
-            <tbody>
-              {[
-                ['count', view.count],
-                ['hue', view.hue],
-                ['title', JSON.stringify(view.title)],
-              ].map(([name, value]) => (
-                <tr key={name} className='border-line border-t'>
-                  <th className='text-sky w-28 py-3 text-left font-normal'>
-                    {name}
-                  </th>
-                  <td className='py-3'>{value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Panel title='Edit this script'>
+            <Editor
+              label='Script that changes the window'
+              onChange={setSource}
+              problems={view.problems}
+              source={source}
+            />
+          </Panel>
+          <Panel className='mt-4' title='The window struct'>
+            <table className='mono w-full text-[15px]'>
+              <tbody>
+                {[
+                  ['count', view.count],
+                  ['hue', view.hue],
+                  ['title', JSON.stringify(view.title)],
+                ].map(([name, value]) => (
+                  <tr key={name} className='border-line not-first:border-t'>
+                    <th className='text-sky w-32 px-5 py-3 text-left font-normal'>
+                      {name}
+                    </th>
+                    <td className='py-3'>{value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Panel>
           <div className='mt-6 flex flex-wrap gap-3'>
             <button
               type='button'

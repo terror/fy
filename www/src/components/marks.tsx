@@ -2,15 +2,16 @@ import { useState } from 'react';
 
 import { type Token, tokenize } from '../lib/tokenize';
 import source from '../scripts/marks.fy?raw';
+import { Panel } from './panel';
 import { Section } from './section';
 
 const MARKS = [
-  { mark: '( )', matches: /^[()]$/, text: 'does something' },
+  { mark: '( )', matches: /^[()]$/, text: 'calls a function' },
   { mark: '[ ]', matches: /^[[\]]$/, text: 'makes a list, or takes one apart' },
   { mark: '{ }', matches: /^[{}]$/, text: 'makes a map, or takes one apart' },
-  { mark: 'name:', matches: /:$/, text: 'names what comes next' },
-  { mark: '.', matches: /^\.\w/, text: 'reaches inside' },
-  { mark: '&', matches: /^&$/, text: 'is the rest of them' },
+  { mark: 'name:', matches: /:$/, text: 'names the value after it' },
+  { mark: '.', matches: /^\.\w/, text: 'reads a field' },
+  { mark: '&', matches: /^&$/, text: 'stands for the rest' },
   { mark: '=>', matches: /^=>$/, text: 'leads to a result' },
 ];
 
@@ -27,7 +28,7 @@ export function Marks() {
       title='A small, consistent syntax'
       text='There are seven marks, and each has one meaning. The label that names an argument also names a map key, a struct field and a pattern.'
     >
-      <div className='grid grid-cols-[minmax(0,1fr)] items-start gap-10 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-16'>
+      <div className='grid grid-cols-[minmax(0,1fr)] items-start gap-10 lg:grid-cols-[370px_minmax(0,1fr)] lg:gap-10'>
         <ul>
           {MARKS.map((item) => (
             <li key={item.mark}>
@@ -47,22 +48,24 @@ export function Marks() {
             </li>
           ))}
         </ul>
-        <pre className='code'>
-          <code>
-            {TOKENS.map((token, index) => (
-              <span
-                key={index}
-                className={
-                  lit(token, current.matches)
-                    ? 'bg-glow text-plum rounded-[5px] font-bold'
-                    : 'text-haze'
-                }
-              >
-                {token.text}
-              </span>
-            ))}
-          </code>
-        </pre>
+        <Panel title='orders.fy'>
+          <pre className='code p-5'>
+            <code>
+              {TOKENS.map((token, index) => (
+                <span
+                  key={index}
+                  className={
+                    lit(token, current.matches)
+                      ? 'text-glow font-bold'
+                      : 'text-dim'
+                  }
+                >
+                  {token.text}
+                </span>
+              ))}
+            </code>
+          </pre>
+        </Panel>
       </div>
     </Section>
   );

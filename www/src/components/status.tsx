@@ -44,12 +44,18 @@ export function Status() {
           ))}
         </div>
       </Section>
-      <footer className='border-line flex flex-wrap items-center justify-between gap-8 border-t pt-6 text-[15px]'>
+      <footer className='border-line flex flex-wrap items-center gap-x-8 border-t pt-6 text-[15px]'>
         <a
           href={`${BASE}docs/start/install/`}
           className='text-haze hover:text-cream py-3'
         >
           Install fy
+        </a>
+        <a
+          href={`${BASE}changelog/`}
+          className='text-haze hover:text-cream py-3'
+        >
+          Changelog
         </a>
         <a href={REPOSITORY} className='text-haze hover:text-cream py-3'>
           github.com/terror/fy

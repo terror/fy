@@ -21,7 +21,7 @@ export function Nav({ current }: Props) {
       >
         <Logo className='h-7 w-auto' />
       </a>
-      <div className='text-haze flex items-center gap-1 text-[14px] sm:gap-3 sm:text-[15px]'>
+      <div className='text-haze -mr-2 flex items-center gap-1 text-[14px] sm:gap-3 sm:text-[15px]'>
         {LINKS.map(([path, name]) => (
           <a
             key={path}

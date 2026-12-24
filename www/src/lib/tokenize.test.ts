@@ -31,3 +31,11 @@ test('kinds', () => {
     ['bracket', ')'],
   ]);
 });
+
+test('strings hold strings inside holes', () => {
+  expect(kinds('"a {(join b " and ")}" c: "{"')).toEqual([
+    ['string', '"a {(join b " and ")}"'],
+    ['label', 'c:'],
+    ['string', '"{"'],
+  ]);
+});

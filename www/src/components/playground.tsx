@@ -8,6 +8,7 @@ import { useWasm } from '../lib/wasm';
 import { Editor } from './editor';
 import { Menu } from './menu';
 import { Nav } from './nav';
+import { Output } from './output';
 import { Trouble } from './trouble';
 
 const KEY = 'fy-playground';
@@ -96,8 +97,8 @@ export function Playground() {
   return (
     <div className='flex min-h-svh flex-col lg:h-svh'>
       <Nav current='playground' />
-      <main className='mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col px-5 pb-5'>
-        <div className='flex flex-wrap items-center gap-3'>
+      <main className='mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col px-5 pt-3 pb-5'>
+        <div className='flex flex-wrap items-center gap-2 sm:gap-3'>
           <button
             type='button'
             className='button button-glow'
@@ -130,7 +131,7 @@ export function Playground() {
           </p>
         </div>
         <div className='mt-5 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'>
-          <div className='bg-field border-line h-[60svh] min-h-0 overflow-hidden rounded-[10px] border p-5 lg:h-auto'>
+          <div className='bg-field border-line h-[60svh] min-h-0 overflow-hidden rounded-[10px] border lg:h-auto'>
             <Editor
               label='Program'
               numbers
@@ -140,25 +141,16 @@ export function Playground() {
               source={source}
             />
           </div>
-          <div className='bg-field border-line min-h-[200px] overflow-auto rounded-[10px] border p-5'>
+          <div className='bg-field border-line min-h-[200px] overflow-auto rounded-[10px] border'>
             {execution ? (
-              <>
-                <pre className='code text-mint'>{execution.output}</pre>
-                {execution.value && (
-                  <pre className='code text-haze'>{execution.value}</pre>
-                )}
-                <Trouble problems={execution.problems} />
-              </>
+              <Output execution={execution} />
             ) : (
-              <>
-                <p className='text-haze text-[16px] leading-[1.6]'>
-                  Output lands here. Run with the button, or with Ctrl or ⌘ and
-                  Enter.
+              <div className='space-y-4 p-5'>
+                <p className='text-haze text-[15px] leading-[1.6]'>
+                  Output appears here. Press Run, or Ctrl or ⌘ with Enter.
                 </p>
-                <div className='mt-4'>
-                  <Trouble problems={problems} />
-                </div>
-              </>
+                <Trouble problems={problems} />
+              </div>
             )}
           </div>
         </div>

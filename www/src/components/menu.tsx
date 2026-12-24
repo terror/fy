@@ -33,14 +33,14 @@ export function Menu({ items, label, onSelect }: Props) {
       <Portal>
         <Content
           align='start'
-          className='bg-raised border-line text-cream z-50 max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-[max(180px,var(--radix-dropdown-menu-trigger-width))] overflow-y-auto rounded-[10px] border p-1.5 shadow-[0_12px_32px_#00000066]'
+          className='bg-raised border-edge text-cream z-50 max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))] min-w-[max(180px,var(--radix-dropdown-menu-trigger-width))] overflow-y-auto rounded-[10px] border p-1.5 shadow-[0_12px_32px_#00000066]'
           collisionPadding={12}
           sideOffset={6}
         >
           {items.map((item) => (
             <Item
               key={item}
-              className='data-[highlighted]:bg-line flex min-h-10 cursor-pointer items-center rounded-[6px] px-3 text-[15px] outline-none select-none'
+              className='data-[highlighted]:bg-line flex min-h-9 cursor-pointer items-center rounded-[6px] px-3 text-[15px] outline-none select-none'
               onSelect={() => onSelect(item)}
             >
               {item}

@@ -6,11 +6,12 @@ import { useWasm } from '../lib/wasm';
 import shapes from '../scripts/shapes.fy?raw';
 import { Editor } from './editor';
 import { Nav } from './nav';
-import { Trouble } from './trouble';
+import { Output } from './output';
+import { Panel } from './panel';
 
 export function Hero() {
   const ready = useWasm();
-  const [source, setSource] = useState(shapes);
+  const [source, setSource] = useState(shapes.trimEnd());
 
   const execution = useMemo(
     () => (ready ? run(source) : { output: '', problems: [] }),
@@ -43,20 +44,17 @@ export function Hero() {
             in production yet.
           </p>
         </div>
-        <div className='bg-field border-line self-start rounded-[10px] border'>
-          <div className='p-5'>
-            <Editor
-              label='Example program'
-              onChange={setSource}
-              problems={execution.problems}
-              source={source}
-            />
+        <Panel className='self-start' title='Edit this program'>
+          <Editor
+            label='Example program'
+            onChange={setSource}
+            problems={execution.problems}
+            source={source}
+          />
+          <div className='border-line min-h-[92px] border-t'>
+            <Output execution={execution} />
           </div>
-          <div className='border-line min-h-[90px] border-t p-5'>
-            <pre className='code text-haze'>{execution.output}</pre>
-            <Trouble problems={execution.problems} />
-          </div>
-        </div>
+        </Panel>
       </div>
     </header>
   );
