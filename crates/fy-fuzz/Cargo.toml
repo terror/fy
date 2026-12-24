@@ -1,0 +1,20 @@
+[package]
+name = "fy-fuzz"
+version = "0.0.0"
+description = "Generators and checks for testing the fy language"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arbitrary = "1.5.0"
+fy-runtime = { version = "0.1.0", path = "../fy-runtime" }
+fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
+
+[dev-dependencies]
+proptest = "1.12.0"
