@@ -77,7 +77,7 @@ jobs:
         cp dist/index.html dist/404.html
 
     - name: Upload
-      if: &deploy github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.repository.has_pages
+      if: &deploy github.event_name == 'push' && github.ref == 'refs/heads/master'
       uses: actions/upload-pages-artifact@v5.0.0
       with:
         path: www/dist
