@@ -8,25 +8,25 @@ import { Trouble } from './trouble';
 
 const MISTAKES = [
   {
-    name: 'old habits',
+    name: 'call syntax',
     source: '(define (greet name)\n  "hello, {name}")\n\ngreet("Ada")\n',
   },
   {
-    name: 'a missing bracket',
+    name: 'missing bracket',
     source: '(define (double x)\n  (* x 2)\n\n(define (half x)\n  (/ x 2))\n',
   },
   {
-    name: 'the wrong kind',
+    name: 'wrong type',
     source:
       '(define prices [3 "4" 5])\n\n(define (total prices)\n  (fold prices 0 (fn (sum price) (+ sum price))))\n\n(print (total prices))\n',
   },
   {
-    name: 'a key that isn’t there',
+    name: 'missing key',
     source:
       '(define user {name: "Ada" age: 36})\n\n(print "{user.name} lives in {user.city}")\n',
   },
   {
-    name: 'too soon',
+    name: 'used before defined',
     source: '(print total)\n\n(define total (+ 1 2))\n',
   },
 ];
@@ -43,8 +43,8 @@ export function Mistakes() {
 
   return (
     <Section
-      title='Errors that point at the problem.'
-      text='These are real programs with real mistakes in them. Fix one and it runs.'
+      title='Precise errors'
+      text='Mistakes are reported where they happen. Each program below has one, and you can edit it.'
     >
       <div className='-ml-3 flex flex-wrap gap-1'>
         {MISTAKES.map((option) => (

@@ -24,8 +24,8 @@ export function Marks() {
 
   return (
     <Section
-      title='Seven marks. One meaning each.'
-      text='The label that names an argument also names a map key, a struct field and a pattern. Learn a mark once and you can read it everywhere.'
+      title='A small, consistent syntax'
+      text='There are seven marks, and each has one meaning. The label that names an argument also names a map key, a struct field and a pattern.'
     >
       <div className='grid grid-cols-[minmax(0,1fr)] items-start gap-10 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-16'>
         <ul>

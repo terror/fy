@@ -82,6 +82,7 @@ mod tests {
     for source in [
       include_str!("../../../www/src/scripts/loan.fy"),
       include_str!("../../../www/src/scripts/marks.fy"),
+      include_str!("../../../www/src/scripts/shapes.fy"),
     ] {
       assert_eq!(run(source).problems, []);
       assert_eq!(format(source).unwrap(), source);

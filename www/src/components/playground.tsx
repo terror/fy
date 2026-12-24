@@ -6,7 +6,6 @@ import { execute } from '../lib/execute';
 import { decode, encode } from '../lib/share';
 import { useWasm } from '../lib/wasm';
 import { Editor } from './editor';
-import { Logo } from './logo';
 import { Nav } from './nav';
 import { Trouble } from './trouble';
 
@@ -96,7 +95,7 @@ export function Playground() {
   return (
     <div className='flex min-h-svh flex-col lg:h-svh'>
       <Nav current='playground' />
-      <main className='mx-auto flex min-h-0 w-full max-w-[1180px] flex-1 flex-col px-5 pb-5'>
+      <main className='mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col px-5 pb-5'>
         <div className='flex flex-wrap items-center gap-3'>
           <button
             type='button'
@@ -104,8 +103,7 @@ export function Playground() {
             disabled={!ready || busy}
             onClick={run}
           >
-            <Logo busy={busy} size={16} />
-            Run
+            {busy ? 'Running' : 'Run'}
           </button>
           <button
             type='button'
@@ -139,7 +137,7 @@ export function Playground() {
           </p>
         </div>
         <div className='mt-5 grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'>
-          <div className='bg-field h-[60svh] min-h-0 overflow-hidden rounded-[20px] p-5 lg:h-auto'>
+          <div className='bg-field border-line h-[60svh] min-h-0 overflow-hidden rounded-[10px] border p-5 lg:h-auto'>
             <Editor
               label='Program'
               numbers
@@ -149,7 +147,7 @@ export function Playground() {
               source={source}
             />
           </div>
-          <div className='bg-field min-h-[200px] overflow-auto rounded-[20px] p-5'>
+          <div className='bg-field border-line min-h-[200px] overflow-auto rounded-[10px] border p-5'>
             {execution ? (
               <>
                 <pre className='code text-mint'>{execution.output}</pre>

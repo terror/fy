@@ -1,121 +1,60 @@
-import type { Problem } from 'fy-wasm';
-import { useState } from 'react';
+import { run } from 'fy-wasm';
+import { useMemo, useState } from 'react';
 
 import { BASE } from '../lib/site';
-import follow from '../scripts/follow.fy?raw';
-import spell from '../scripts/spell.fy?raw';
-import together from '../scripts/together.fy?raw';
-import wave from '../scripts/wave.fy?raw';
+import { useWasm } from '../lib/wasm';
+import shapes from '../scripts/shapes.fy?raw';
 import { Editor } from './editor';
-import { Meadow } from './meadow';
 import { Nav } from './nav';
 import { Trouble } from './trouble';
 
-const FLIGHTS = [
-  {
-    name: 'together',
-    note: 'A bug that sees a flash hurries towards its own. Wait half a minute and they all fall into step. Nobody is in charge.',
-    source: together,
-  },
-  {
-    name: 'follow',
-    note: 'Move your pointer around the field.',
-    source: follow,
-  },
-  { name: 'wave', note: 'Each bug glows by where it stands.', source: wave },
-  { name: 'spell', note: 'Everyone has a place to be.', source: spell },
-];
-
-const still = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
 export function Hero() {
-  const [flight, setFlight] = useState(FLIGHTS[0]);
-  const [source, setSource] = useState(FLIGHTS[0].source);
-  const [problems, setProblems] = useState<Problem[]>([]);
-  const [flying, setFlying] = useState(() => !still());
-  const [sound, setSound] = useState(false);
+  const ready = useWasm();
+  const [source, setSource] = useState(shapes);
+
+  const execution = useMemo(
+    () => (ready ? run(source) : { output: '', problems: [] }),
+    [ready, source]
+  );
 
   return (
-    <header className='dusk relative min-h-svh overflow-hidden pb-56'>
-      <Meadow
-        flying={flying}
-        onProblems={setProblems}
-        sound={sound}
-        source={source}
-      />
-      <Nav dusk />
-      <div className='relative mx-auto grid max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-12 px-5 pt-8 md:pt-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,500px)] lg:gap-14'>
-        <div className='text-plum'>
-          <h1 className='shout text-[clamp(46px,7.4vw,92px)]'>
-            A lisp that lives inside your Rust programs.
+    <header>
+      <Nav />
+      <div className='mx-auto grid max-w-[1080px] grid-cols-[minmax(0,1fr)] gap-12 px-5 pt-14 md:pt-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,500px)] lg:gap-16'>
+        <div>
+          <h1 className='heading text-[clamp(34px,4.4vw,50px)]'>
+            An embeddable lisp for Rust
           </h1>
-          <p className='mt-6 max-w-[44ch] text-[19px] leading-[1.5] font-medium text-pretty'>
-            Every firefly out there is a Rust struct. Sixty times a second it is
-            lent to the script next door, then taken back. Change the script and
-            see what they do.
+          <p className='text-haze mt-5 max-w-[46ch] text-[18px] leading-[1.6] text-pretty'>
+            fy is a small scripting language for Rust programs. Scripts work
+            directly on your own structs through ordinary mutable borrows,
+            without cloning or wrapping them.
           </p>
-          <div className='mt-7 flex flex-wrap gap-3'>
-            <a href={`${BASE}playground/`} className='button button-glow'>
-              Try it
+          <div className='mt-8 flex flex-wrap gap-3'>
+            <a href={`${BASE}docs/`} className='button button-glow'>
+              Documentation
             </a>
-            <a href={`${BASE}docs/`} className='button button-plain'>
-              Read the docs
+            <a href={`${BASE}playground/`} className='button button-plain'>
+              Playground
             </a>
           </div>
-          <p className='mt-6 max-w-[44ch] text-[15px] leading-[1.5]'>
-            <strong>Early pre-alpha.</strong> Things will change and break, so
-            please don’t use it in production.
+          <p className='text-haze mt-8 max-w-[46ch] text-[15px] leading-[1.6]'>
+            fy is pre-alpha software. Expect breaking changes, and don’t use it
+            in production yet.
           </p>
         </div>
-        <div className='bg-night/92 text-cream self-start rounded-[22px] p-3 shadow-[0_24px_60px_#2a123655]'>
-          <div className='flex flex-wrap items-center gap-1'>
-            {FLIGHTS.map((option) => (
-              <button
-                key={option.name}
-                type='button'
-                aria-pressed={option === flight}
-                className='tab'
-                onClick={() => {
-                  setFlight(option);
-                  setSource(option.source);
-                }}
-              >
-                {option.name}
-              </button>
-            ))}
-          </div>
-          <div className='h-[250px] overflow-auto px-3 py-4'>
+        <div className='bg-field border-line self-start rounded-[10px] border'>
+          <div className='p-5'>
             <Editor
-              label='Script that flies the fireflies'
+              label='Example program'
               onChange={setSource}
-              problems={problems}
+              problems={execution.problems}
               source={source}
             />
           </div>
-          <div className='min-h-[66px] px-3 text-[14px] leading-[1.5]'>
-            {problems.length > 0 ? (
-              <Trouble problems={problems} />
-            ) : (
-              <p className='text-haze'>{flight.note}</p>
-            )}
-          </div>
-          <div className='flex gap-1'>
-            <button
-              type='button'
-              className='tab'
-              onClick={() => setFlying(!flying)}
-            >
-              {flying ? 'Pause' : 'Let them fly'}
-            </button>
-            <button
-              type='button'
-              aria-pressed={sound}
-              className='tab'
-              onClick={() => setSound(!sound)}
-            >
-              Sound {sound ? 'on' : 'off'}
-            </button>
+          <div className='border-line min-h-[90px] border-t p-5'>
+            <pre className='code text-haze'>{execution.output}</pre>
+            <Trouble problems={execution.problems} />
           </div>
         </div>
       </div>

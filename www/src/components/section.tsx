@@ -5,13 +5,11 @@ type Props = { children: ReactNode; text: string; title: string };
 export function Section({ children, text, title }: Props) {
   return (
     <section>
-      <h2 className='shout max-w-[16ch] text-[clamp(38px,6vw,68px)]'>
-        {title}
-      </h2>
-      <p className='text-haze mt-5 max-w-[56ch] text-[18px] leading-[1.6] text-pretty'>
+      <h2 className='heading text-[clamp(26px,3vw,32px)]'>{title}</h2>
+      <p className='text-haze mt-3 max-w-[62ch] text-[17px] leading-[1.6] text-pretty'>
         {text}
       </p>
-      <div className='mt-10'>{children}</div>
+      <div className='mt-8'>{children}</div>
     </section>
   );
 }

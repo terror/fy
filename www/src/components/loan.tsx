@@ -18,7 +18,7 @@ vm.scope(|scope| {
   scope.call(press, &[])
 })?;
 
-window.title = "mine again".into();`;
+window.title = "back in Rust".into();`;
 
 const START: View = { count: 0, hue: 40, problems: [], title: 'untitled' };
 
@@ -58,8 +58,8 @@ export function Loan() {
 
   return (
     <Section
-      title='Lend it. Take it back.'
-      text='Give a script a plain mutable borrow of your own struct: no wrappers, no cloning, no shared ownership. When the scope ends, so does the loan. A script that kept a copy gets an error, not your memory.'
+      title='Lend your own data to a script'
+      text='A script gets a mutable borrow of your struct for the length of one scope. Afterwards the struct is yours again, and a script that still refers to it gets an error.'
     >
       <div className='grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'>
         <div className='space-y-10'>
@@ -72,33 +72,39 @@ export function Loan() {
           />
         </div>
         <div>
-          <div
-            className='rounded-[22px] p-3 transition-colors duration-300'
-            style={{ background: `oklch(0.8 0.13 ${view.hue})` }}
-          >
-            <p className='text-plum px-2 pb-3 text-[15px] font-bold'>
-              {view.title}
-            </p>
-            <div className='bg-night grid h-[230px] place-items-center rounded-[14px]'>
-              <span className='shout text-[110px] tabular-nums'>
-                {view.count}
-              </span>
-            </div>
-          </div>
+          <table className='mono w-full text-[15px]'>
+            <caption className='text-haze pb-3 text-left font-sans'>
+              The Rust struct, after each call
+            </caption>
+            <tbody>
+              {[
+                ['count', view.count],
+                ['hue', view.hue],
+                ['title', JSON.stringify(view.title)],
+              ].map(([name, value]) => (
+                <tr key={name} className='border-line border-t'>
+                  <th className='text-sky w-28 py-3 text-left font-normal'>
+                    {name}
+                  </th>
+                  <td className='py-3'>{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
           <div className='mt-6 flex flex-wrap gap-3'>
             <button
               type='button'
               className='button button-glow'
               onClick={() => press(true)}
             >
-              Call it with the window lent
+              Call while lent
             </button>
             <button
               type='button'
               className='button button-plain'
               onClick={() => press(false)}
             >
-              Call it after
+              Call after the scope
             </button>
           </div>
           <div className='mt-5 min-h-12'>

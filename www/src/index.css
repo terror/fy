@@ -4,18 +4,18 @@
 @theme {
   --font-sans: 'Recursive Variable', ui-rounded, system-ui, sans-serif;
   --font-mono: 'Recursive Variable', ui-monospace, monospace;
-  --color-night: #10132b;
-  --color-field: #181c3d;
-  --color-raised: #22274f;
-  --color-line: #ffffff1c;
-  --color-cream: #fff1dc;
-  --color-haze: #c3bfe0;
-  --color-dim: #9793c2;
-  --color-glow: #ffd257;
-  --color-rose: #ff9db0;
-  --color-mint: #9fe3c5;
-  --color-sky: #a5c8ff;
-  --color-plum: #2a1236;
+  --color-night: #13151b;
+  --color-field: #191c24;
+  --color-raised: #232732;
+  --color-line: #ffffff1a;
+  --color-cream: #eceae5;
+  --color-haze: #b4b7c2;
+  --color-dim: #8d91a0;
+  --color-glow: #e6c06a;
+  --color-rose: #e59aa6;
+  --color-mint: #9ccdb3;
+  --color-sky: #9fbce4;
+  --color-plum: #1d1708;
 }
 
 html {
@@ -28,9 +28,9 @@ body {
   @apply text-cream font-sans antialiased;
   font-variation-settings:
     'MONO' 0,
-    'CASL' 0.6,
+    'CASL' 0,
     'slnt' 0,
-    'CRSV' 0.5;
+    'CRSV' 0;
 }
 
 ::selection {
@@ -43,17 +43,17 @@ body {
   outline-offset: 3px;
 }
 
-.shout,
+.heading,
 .prose h1 {
-  font-weight: 900;
-  letter-spacing: -0.035em;
-  line-height: 0.98;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   text-wrap: balance;
   font-variation-settings:
     'MONO' 0,
-    'CASL' 1,
+    'CASL' 0,
     'slnt' 0,
-    'CRSV' 0.5;
+    'CRSV' 0;
 }
 
 .mono,
@@ -64,9 +64,9 @@ kbd,
   font-family: var(--font-mono);
   font-variation-settings:
     'MONO' 1,
-    'CASL' 0.7,
+    'CASL' 0,
     'slnt' 0,
-    'CRSV' 0.5;
+    'CRSV' 0;
 }
 
 .button {
@@ -76,41 +76,28 @@ kbd,
   gap: 0.5rem;
   min-height: 44px;
   padding: 0 1.15rem;
-  border-radius: 14px;
-  font-weight: 700;
+  border-radius: 8px;
+  font-weight: 600;
   cursor: pointer;
-  transition:
-    translate 120ms ease-out,
-    box-shadow 120ms ease-out;
+  transition: background 120ms ease-out;
 }
 
 .button-glow {
   background: var(--color-glow);
   color: var(--color-plum);
-  box-shadow: 0 4px 0 #b57d1c;
 }
 
 .button-plain {
   background: var(--color-raised);
   color: var(--color-cream);
-  box-shadow: 0 4px 0 #0a0c1f;
-}
-
-.button:hover {
-  translate: 0 -1px;
 }
 
 .button-glow:hover {
-  box-shadow: 0 5px 0 #b57d1c;
+  background: #f0d08a;
 }
 
 .button-plain:hover {
-  box-shadow: 0 5px 0 #0a0c1f;
-}
-
-.button:active {
-  translate: 0 4px;
-  box-shadow: 0 0 0 transparent;
+  background: #2d3240;
 }
 
 .button:disabled {
@@ -138,26 +125,11 @@ kbd,
   color: var(--color-glow);
 }
 
-.dusk {
-  background: linear-gradient(
-    #ffb37c 0%,
-    #f79a80 30%,
-    #e98390 52%,
-    #8d5a9c 70%,
-    #3b3a78 85%,
-    #10132b 100%
-  );
-}
-
 .logo {
   display: inline-flex;
   align-items: center;
   font-weight: 800;
   line-height: 1;
-}
-
-.logo-wing {
-  display: inline-block;
 }
 
 .logo-light {
@@ -166,26 +138,6 @@ kbd,
   margin: 0 0.08em;
   border-radius: 50%;
   background: var(--color-glow);
-  box-shadow: 0 0 0.6em 0.1em #ffd25788;
-}
-
-a:hover > .logo .logo-wing,
-.logo[data-busy] .logo-wing {
-  animation: flap 160ms ease-in-out infinite alternate;
-}
-
-.logo-wing:first-child {
-  transform-origin: 100% 50%;
-}
-
-.logo-wing:last-child {
-  transform-origin: 0% 50%;
-}
-
-@keyframes flap {
-  to {
-    transform: scaleX(0.45) skewY(-8deg);
-  }
 }
 
 .tok-bracket {
@@ -216,7 +168,7 @@ a:hover > .logo .logo-wing,
 }
 
 .tok-type {
-  color: #ffb98a;
+  color: #dfae8a;
 }
 
 .code {
@@ -269,7 +221,7 @@ a:hover > .logo .logo-wing,
 }
 
 .cm-editor .cm-matchingBracket {
-  background: #ffd25733 !important;
+  background: #e6c06a33 !important;
   color: var(--color-glow) !important;
 }
 
@@ -295,19 +247,19 @@ a:hover > .logo .logo-wing,
 
 .prose {
   color: var(--color-haze);
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.7;
 }
 
 .prose h1 {
-  font-size: clamp(38px, 6vw, 56px);
+  font-size: clamp(30px, 4vw, 40px);
 }
 
 .prose h2 {
   margin-top: 3rem;
   color: var(--color-cream);
-  font-size: 26px;
-  font-weight: 800;
+  font-size: 24px;
+  font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
   scroll-margin-top: 5rem;
@@ -398,10 +350,5 @@ a:hover > .logo .logo-wing,
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
-  }
-
-  a:hover > .logo .logo-wing,
-  .logo[data-busy] .logo-wing {
-    animation: none;
   }
 }

@@ -30,8 +30,8 @@ export function Taste() {
 
   return (
     <Section
-      title='Small programs, whole.'
-      text='Nothing here is trimmed to look good. These are the examples from the repository, and they run as tests on every change.'
+      title='Examples'
+      text='Complete programs from the repository. They run as tests on every change.'
     >
       <div className='-ml-3 flex flex-wrap gap-1'>
         {NAMES.map((option) => (

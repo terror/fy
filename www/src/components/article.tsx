@@ -6,7 +6,7 @@ export function Article({ docs, page }: { docs: Docs; page: Page }) {
   const next = docs.pages[docs.pages.indexOf(page) + 1];
 
   return (
-    <div className='mx-auto grid max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-x-20 px-5 pt-8 pb-28 md:grid-cols-[210px_minmax(0,720px)] md:pt-14'>
+    <div className='mx-auto grid max-w-[1080px] grid-cols-[minmax(0,1fr)] gap-x-20 px-5 pt-8 pb-28 md:grid-cols-[210px_minmax(0,720px)] md:pt-14'>
       <nav
         aria-label='Documentation'
         className='sticky top-8 hidden self-start md:block'
@@ -40,10 +40,10 @@ export function Article({ docs, page }: { docs: Docs; page: Page }) {
         <Prose key={page.slug} page={page} />
         <a href={url(next?.slug ?? '')} className='group mt-20 block'>
           <span className='text-haze block text-[16px]'>
-            {next ? 'Next' : 'That’s all of it'}
+            {next ? 'Next' : 'End of the documentation'}
           </span>
-          <span className='shout mt-2 block text-[34px] underline-offset-4 group-hover:underline'>
-            {next?.title ?? 'Back to the start'}
+          <span className='heading mt-1 block text-[22px] underline-offset-4 group-hover:underline'>
+            {next?.title ?? 'All documentation'}
           </span>
         </a>
       </main>

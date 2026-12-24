@@ -9,36 +9,33 @@ const LINKS = [
 
 type Props = {
   current?: (typeof LINKS)[number][0];
-  dusk?: boolean;
 };
 
-export function Nav({ current, dusk }: Props) {
+export function Nav({ current }: Props) {
   return (
-    <nav
-      className={`relative z-20 mx-auto flex h-16 max-w-[1180px] items-center justify-between gap-4 px-5 ${dusk ? 'text-plum' : 'text-cream'}`}
-    >
+    <nav className='mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-4 px-5'>
       <a
         href={BASE}
         aria-label='fy home'
-        className='flex min-h-11 items-center gap-2 text-[22px] font-extrabold'
+        className='flex min-h-11 items-center gap-2 text-[20px] font-bold'
       >
-        <Logo size={24} />
+        <Logo size={20} />
         fy
       </a>
-      <div className='flex items-center gap-1 text-[15px] font-semibold sm:gap-3'>
+      <div className='text-haze flex items-center gap-1 text-[15px] sm:gap-3'>
         {LINKS.map(([path, name]) => (
           <a
             key={path}
             href={`${BASE}${path}/`}
             aria-current={current === path ? 'page' : undefined}
-            className={`flex min-h-11 items-center px-2 underline-offset-8 hover:underline aria-[current]:underline ${path === 'changelog' ? 'max-sm:hidden' : ''}`}
+            className={`hover:text-cream aria-[current]:text-cream flex min-h-11 items-center px-2 ${path === 'changelog' ? 'max-sm:hidden' : ''}`}
           >
             {name}
           </a>
         ))}
         <a
           href={REPOSITORY}
-          className='flex min-h-11 items-center px-2 underline-offset-8 hover:underline'
+          className='hover:text-cream flex min-h-11 items-center px-2'
         >
           GitHub
         </a>

@@ -10,7 +10,7 @@ export function Sample({ output, source }: Props) {
   };
 
   return (
-    <div className='bg-field mt-6 rounded-[16px] px-5 py-4'>
+    <div className='bg-field border-line mt-6 rounded-[10px] border px-5 py-4'>
       <Code source={source} />
       {output && <pre className='code text-dim mt-3'>{output}</pre>}
       <button

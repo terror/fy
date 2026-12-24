@@ -9,7 +9,7 @@ export function App() {
   return (
     <>
       <Hero />
-      <main className='mx-auto max-w-[1180px] space-y-32 px-5 pt-24 pb-28 md:space-y-44'>
+      <main className='mx-auto max-w-[1080px] space-y-20 px-5 pt-24 pb-28 md:space-y-28'>
         <Loan />
         <Marks />
         <Mistakes />
