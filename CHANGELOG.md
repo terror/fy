@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `fy attach`, a REPL inside a program that is running, started with `--live` or
+  with `fy::live` from Rust
+- Errors in the REPL wait for you: fix the function and `:retry`, `:return` a
+  value instead, or look at the `:stack`
+- Ctrl-C stops code in the REPL without leaving it
+- `Vm::attach` and `Monitor`, to build your own debugger
+- `Scope::interruptible`, to stop a script from another thread
+
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
 ### Added

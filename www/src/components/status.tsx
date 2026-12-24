@@ -25,6 +25,11 @@ const GROUPS = [
         text: 'Decide how long a script may run and how much memory it may use.',
       },
       {
+        name: 'Live repair',
+        page: 'embedding/live',
+        text: 'Change a program while it runs, and carry on after an error.',
+      },
+      {
         name: 'Tools',
         page: 'reference/tools',
         text: 'A REPL, a formatter with no options and a language server.',
@@ -39,10 +44,6 @@ const GROUPS = [
   },
   {
     items: [
-      {
-        name: 'Live REPL',
-        text: 'Change a program while it runs.',
-      },
       {
         name: 'Time travel',
         text: 'Record a run and step backwards from a bug.',
