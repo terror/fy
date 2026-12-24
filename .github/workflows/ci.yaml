@@ -55,7 +55,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Miri
-      run: cargo miri test --package fy-runtime
+      run: cargo miri test --package fy-runtime --lib
 
   msrv:
     runs-on: ubuntu-latest

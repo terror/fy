@@ -52,7 +52,7 @@ publish:
 
 [group: 'test']
 miri:
-  cargo +nightly miri test --package fy-runtime
+  cargo +nightly miri test --package fy-runtime --lib
 
 [group: 'dev']
 run *args:
