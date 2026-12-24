@@ -1,0 +1,70 @@
+name: Fuzz
+
+on:
+  push:
+    branches:
+    - master
+  schedule:
+  - cron: '0 4 * * *'
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+        - agree
+        - edit
+        - format
+        - run
+        - syntax
+
+    runs-on: ubuntu-latest
+
+    env:
+      SECONDS_PER_TARGET: ${{ github.event_name == 'schedule' && 3600 || 60 }}
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions-rust-lang/setup-rust-toolchain@v1
+      with:
+        toolchain: nightly
+        rustflags: ''
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-fuzz
+
+    - uses: actions/cache@v4
+      with:
+        path: fuzz/corpus/${{ matrix.target }}
+        key: corpus-${{ matrix.target }}-${{ github.run_id }}
+        restore-keys: corpus-${{ matrix.target }}-
+
+    - name: Seed
+      run: |
+        mkdir -p fuzz/corpus/${{ matrix.target }}
+        cp examples/*.fy fuzz/corpus/${{ matrix.target }}
+
+    - name: Fuzz
+      run: >-
+        cargo fuzz run
+        --sanitizer none
+        --target x86_64-unknown-linux-gnu
+        ${{ matrix.target }}
+        --
+        -max_total_time=$SECONDS_PER_TARGET
+        -rss_limit_mb=4096
+        -timeout=20
+
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: crash-${{ matrix.target }}
+        path: fuzz/artifacts

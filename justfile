@@ -38,6 +38,10 @@ fmt-check:
 forbid:
   ./bin/forbid
 
+[group: 'test']
+fuzz target='agree' *args:
+  cargo +nightly fuzz run --sanitizer none --target `rustc -vV | sed -n 's/host: //p'` {{ target }} {{ args }}
+
 [group: 'misc']
 install:
   cargo install -f fy
