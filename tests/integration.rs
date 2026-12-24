@@ -1,7 +1,7 @@
 use {
   executable_path::executable_path,
   pretty_assertions::assert_eq,
-  std::{fs, process::Command, str},
+  std::{fs, path::Path, process::Command, str},
   tempfile::TempDir,
 };
 
@@ -77,6 +77,19 @@ impl Test {
   fn write(self, path: &str, contents: &str) -> Self {
     fs::write(self.tempdir.path().join(path), contents).unwrap();
     self
+  }
+}
+
+#[test]
+fn examples_are_formatted() {
+  let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+
+  for entry in fs::read_dir(examples).unwrap() {
+    let path = entry.unwrap().path();
+
+    let source = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+
+    assert_eq!(fy::format(path.to_str().unwrap(), &source).unwrap(), source);
   }
 }
 
