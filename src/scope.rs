@@ -2,11 +2,12 @@ use super::*;
 
 pub struct Scope<'scope, 'env: 'scope> {
   pub(crate) environment: PhantomData<fn(&'env ()) -> &'env ()>,
+  pub(crate) loans: usize,
   pub(crate) roots: usize,
   pub(crate) vm: &'scope mut Vm,
 }
 
-impl<'scope> Scope<'scope, '_> {
+impl<'scope, 'env> Scope<'scope, 'env> {
   pub(crate) fn allocate<'a>(
     &mut self,
     header: Header,
@@ -19,6 +20,32 @@ impl<'scope> Scope<'scope, '_> {
     let value = self.vm.heap.allocate(object);
 
     self.push(value)
+  }
+
+  pub(crate) fn borrow<T: 'static, U>(
+    &mut self,
+    receiver: Handle,
+    f: impl FnOnce(&mut T, &mut Self) -> U,
+  ) -> Result<U> {
+    let Location {
+      loan, projections, ..
+    } = self.locate(receiver)?;
+
+    let value = self.vm.loans[loan].value.take();
+
+    let value = value.with_context(|| error::Borrowed {
+      name: self.vm.name(self.vm.loans[loan].name),
+    })?;
+
+    let target = projections
+      .iter()
+      .fold(&mut *value, |value, projection| projection.apply(value));
+
+    let result = f(target.downcast_mut().unwrap(), self);
+
+    self.vm.loans[loan].value = Some(value);
+
+    Ok(result)
   }
 
   pub fn call(
@@ -92,6 +119,31 @@ impl<'scope> Scope<'scope, '_> {
     Ok(self.push(first))
   }
 
+  pub fn get(&mut self, object: Handle, name: &str) -> Result<Handle<'scope>> {
+    let class = self.locate(object)?.class;
+
+    match class.member(name)? {
+      Member::Field { get, .. } => {
+        self.enter(&[object], |scope, arguments| get.call(scope, arguments))
+      }
+      Member::Method(_) => Err(
+        error::UncalledMethod {
+          class: &class.name,
+          name,
+        }
+        .build(),
+      ),
+      Member::Object { .. } => {
+        let name = self.vm.intern(name);
+
+        Ok(self.allocate(Header::Place, |scope| Object::Place {
+          name,
+          parent: scope.resolve(object),
+        }))
+      }
+    }
+  }
+
   pub fn global(&mut self, name: &str) -> Result<Handle<'scope>> {
     let value = *self
       .vm
@@ -108,6 +160,27 @@ impl<'scope> Scope<'scope, '_> {
     self.push(root.value.get())
   }
 
+  pub fn invoke(
+    &mut self,
+    object: Handle,
+    name: &str,
+    arguments: &[Handle],
+  ) -> Result<Handle<'scope>> {
+    let class = self.locate(object)?.class;
+
+    if let Member::Method(method) = class.member(name)? {
+      let arguments = iter::once(object)
+        .chain(arguments.iter().copied())
+        .collect::<Vec<Handle>>();
+
+      self.enter(&arguments, |scope, arguments| method.call(scope, arguments))
+    } else {
+      let function = self.get(object, name)?;
+
+      self.call(function, arguments)
+    }
+  }
+
   pub fn kind(&self, handle: Handle) -> Kind {
     match self.resolve(handle).unpack() {
       Unpacked::Boolean(_) => Kind::Boolean,
@@ -119,9 +192,42 @@ impl<'scope> Scope<'scope, '_> {
       Unpacked::Object(address) => match self.vm.heap.get(address) {
         Object::Integer(_) => Kind::Integer,
         Object::Pair { .. } => Kind::List,
+        Object::Place { .. } => Kind::Host,
         Object::String(_) => Kind::String,
       },
+      Unpacked::Slot(_) => Kind::Host,
     }
+  }
+
+  pub fn lend<T: 'static>(
+    &mut self,
+    name: &str,
+    value: &'env mut T,
+  ) -> Result<Handle<'scope>> {
+    ensure! {
+      self.vm.classes.contains_key(&TypeId::of::<T>()),
+      error::UnregisteredType { name: type_name::<T>() },
+    }
+
+    let index = self.vm.intern(name);
+
+    let slot = Value::slot(index);
+
+    ensure! {
+      self.vm.loans.iter().all(|loan| loan.name != index),
+      error::AlreadyLent { name },
+    }
+
+    if self.vm.globals.get(name) != Some(&slot) {
+      self.vm.define(name, slot)?;
+    }
+
+    #[expect(unsafe_code)]
+    let loan = unsafe { Loan::new(index, value) };
+
+    self.vm.loans.push(loan);
+
+    Ok(self.push(slot))
   }
 
   pub fn list(&mut self, items: &[Handle]) -> Handle<'scope> {
@@ -134,6 +240,67 @@ impl<'scope> Scope<'scope, '_> {
     });
 
     self.push(list)
+  }
+
+  fn locate(&self, object: Handle) -> Result<Location> {
+    let mut path = Vec::new();
+
+    let mut value = self.resolve(object);
+
+    let slot = loop {
+      match value.unpack() {
+        Unpacked::Object(address)
+          if let Object::Place { name, parent } = self.vm.heap.get(address) =>
+        {
+          path.push(name);
+          value = parent;
+        }
+        Unpacked::Slot(slot) => break slot,
+        _ => return Err(self.unexpected_kind(Kind::Host, object)),
+      }
+    };
+
+    let loan = self
+      .vm
+      .loans
+      .iter()
+      .position(|loan| loan.name == slot)
+      .with_context(|| error::NotLent {
+        name: self.vm.name(slot),
+      })?;
+
+    let mut class = &self.vm.classes[&self.vm.loans[loan].type_id];
+
+    let mut projections = Vec::new();
+
+    for name in path.into_iter().rev() {
+      let name = self.vm.name(name);
+
+      let Member::Object {
+        projection,
+        type_id,
+        ..
+      } = class.member(name)?
+      else {
+        return Err(
+          error::UndefinedMember {
+            class: &class.name,
+            name,
+          }
+          .build(),
+        );
+      };
+
+      projections.push(projection.clone());
+
+      class = &self.vm.classes[type_id];
+    }
+
+    Ok(Location {
+      class: class.clone(),
+      loan,
+      projections,
+    })
   }
 
   pub(crate) fn pair(&self, list: Handle) -> Result<Option<(Value, Value)>> {
@@ -192,6 +359,26 @@ impl<'scope> Scope<'scope, '_> {
     self.vm.scope(f)
   }
 
+  pub fn set(&mut self, object: Handle, name: &str, value: Handle) -> Result {
+    let class = self.locate(object)?.class;
+
+    let Member::Field { set, .. } = class.member(name)? else {
+      return Err(
+        error::NotAssignable {
+          class: &class.name,
+          name,
+        }
+        .build(),
+      );
+    };
+
+    self
+      .enter(&[object, value], |scope, arguments| {
+        set.call(scope, arguments)
+      })
+      .map(|_| ())
+  }
+
   pub(crate) fn unexpected_kind(
     &self,
     expected: Kind,
@@ -211,6 +398,7 @@ impl<'scope> Scope<'scope, '_> {
 
 impl Drop for Scope<'_, '_> {
   fn drop(&mut self) {
+    self.vm.loans.truncate(self.loans);
     self.vm.roots.truncate(self.roots);
   }
 }

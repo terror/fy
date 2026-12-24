@@ -3,14 +3,35 @@ use super::*;
 #[derive(Debug, Snafu)]
 #[snafu(context(suffix(false)), visibility(pub(crate)))]
 pub enum Error {
+  #[snafu(display("`{name}` is already lent"))]
+  AlreadyLent {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
   #[snafu(display("expected {}, found {actual}", Count::new(*expected, "argument")))]
   Arguments {
     actual: usize,
     backtrace: Option<Backtrace>,
     expected: usize,
   },
+  #[snafu(display("`{name}` is already borrowed"))]
+  Borrowed {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`{class}` has more than one member named `{name}`"))]
+  DuplicateMember {
+    backtrace: Option<Backtrace>,
+    class: String,
+    name: String,
+  },
   #[snafu(display("`{name}` is already defined"))]
   DuplicateName {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`{name}` is already registered"))]
+  DuplicateType {
     backtrace: Option<Backtrace>,
     name: String,
   },
@@ -27,6 +48,29 @@ pub enum Error {
     target: &'static str,
     value: i128,
   },
+  #[snafu(display("`{name}` of `{class}` can't be assigned"))]
+  NotAssignable {
+    backtrace: Option<Backtrace>,
+    class: String,
+    name: String,
+  },
+  #[snafu(display("`{name}` is not lent"))]
+  NotLent {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`{name}` is a method of `{class}` and must be called"))]
+  UncalledMethod {
+    backtrace: Option<Backtrace>,
+    class: String,
+    name: String,
+  },
+  #[snafu(display("`{class}` has no field or method `{name}`"))]
+  UndefinedMember {
+    backtrace: Option<Backtrace>,
+    class: String,
+    name: String,
+  },
   #[snafu(display("`{name}` is not defined"))]
   UndefinedName {
     backtrace: Option<Backtrace>,
@@ -37,5 +81,10 @@ pub enum Error {
     actual: Kind,
     backtrace: Option<Backtrace>,
     expected: Kind,
+  },
+  #[snafu(display("type `{name}` is not registered"))]
+  UnregisteredType {
+    backtrace: Option<Backtrace>,
+    name: String,
   },
 }

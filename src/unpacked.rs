@@ -7,4 +7,5 @@ pub(crate) enum Unpacked {
   Integer(i64),
   Nil,
   Object(u64),
+  Slot(usize),
 }

@@ -14,6 +14,7 @@ impl Value {
   const OBJECT: u64 = 0xfffa;
   const PAYLOAD_BITS: u32 = 48;
   pub(crate) const PAYLOAD_MAX: u64 = (1 << Self::PAYLOAD_BITS) - 1;
+  const SLOT: u64 = 0xfffc;
   pub(crate) const TRUE: Self = Self::pack(Self::CONSTANT, 3);
 
   pub(crate) fn bits(self) -> u64 {
@@ -57,6 +58,10 @@ impl Value {
     Self(tag << Self::PAYLOAD_BITS | payload)
   }
 
+  pub(crate) fn slot(name: usize) -> Self {
+    Self::pack(Self::SLOT, u64::try_from(name).unwrap())
+  }
+
   pub(crate) fn unpack(self) -> Unpacked {
     let payload = self.0 & Self::PAYLOAD_MAX;
 
@@ -75,6 +80,7 @@ impl Value {
         Unpacked::Integer((payload << shift).cast_signed() >> shift)
       }
       Self::OBJECT => Unpacked::Object(payload),
+      Self::SLOT => Unpacked::Slot(usize::try_from(payload).unwrap()),
       _ => Unpacked::Float(f64::from_bits(self.0)),
     }
   }
@@ -127,5 +133,6 @@ mod tests {
       Value::object(Value::PAYLOAD_MAX),
       Unpacked::Object(Value::PAYLOAD_MAX),
     );
+    case(Value::slot(1), Unpacked::Slot(1));
   }
 }

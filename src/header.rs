@@ -5,6 +5,7 @@ pub(crate) enum Header {
   Forward(u64),
   Integer,
   Pair,
+  Place,
   String(usize),
 }
 
@@ -12,7 +13,8 @@ impl Header {
   const FORWARD: u64 = 0;
   const INTEGER: u64 = 1;
   const PAIR: u64 = 2;
-  const STRING: u64 = 3;
+  const PLACE: u64 = 3;
+  const STRING: u64 = 4;
   const TAG_BITS: u32 = 8;
 
   pub(crate) fn decode(word: u64) -> Self {
@@ -22,6 +24,7 @@ impl Header {
       Self::FORWARD => Self::Forward(payload),
       Self::INTEGER => Self::Integer,
       Self::PAIR => Self::Pair,
+      Self::PLACE => Self::Place,
       Self::STRING => Self::String(usize::try_from(payload).unwrap()),
       tag => unreachable!("unknown object tag {tag}"),
     }
@@ -32,6 +35,7 @@ impl Header {
       Self::Forward(address) => (Self::FORWARD, address),
       Self::Integer => (Self::INTEGER, 0),
       Self::Pair => (Self::PAIR, 0),
+      Self::Place => (Self::PLACE, 0),
       Self::String(length) => (Self::STRING, u64::try_from(length).unwrap()),
     };
 
@@ -42,7 +46,7 @@ impl Header {
     1 + match self {
       Self::Forward(_) => unreachable!("forwarded objects are never sized"),
       Self::Integer => 1,
-      Self::Pair => 2,
+      Self::Pair | Self::Place => 2,
       Self::String(length) => length.div_ceil(size_of::<u64>()),
     }
   }
@@ -51,6 +55,7 @@ impl Header {
     match self {
       Self::Forward(_) | Self::Integer | Self::String(_) => 0,
       Self::Pair => 2,
+      Self::Place => 1,
     }
   }
 }
@@ -60,6 +65,7 @@ impl From<Object<'_>> for Header {
     match object {
       Object::Integer(_) => Self::Integer,
       Object::Pair { .. } => Self::Pair,
+      Object::Place { .. } => Self::Place,
       Object::String(string) => Self::String(string.len()),
     }
   }

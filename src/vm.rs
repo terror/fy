@@ -1,10 +1,13 @@
 use super::*;
 
 pub struct Vm {
+  pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
   pub(crate) functions: Vec<Native>,
   pub(crate) globals: BTreeMap<String, Value>,
   pub(crate) heap: Heap,
   pub(crate) id: u64,
+  pub(crate) loans: Vec<Loan>,
+  names: IndexSet<String>,
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
   pub(crate) roots: Vec<Value>,
   stress: bool,
@@ -37,6 +40,14 @@ impl Vm {
     })
   }
 
+  pub(crate) fn intern(&mut self, name: &str) -> usize {
+    self.names.insert_full(name.into()).0
+  }
+
+  pub(crate) fn name(&self, index: usize) -> &str {
+    &self.names[index]
+  }
+
   pub fn new() -> Self {
     Self::with_config(Config::default())
   }
@@ -53,6 +64,45 @@ impl Vm {
     self.define(name, Value::function(self.functions.len()))?;
 
     self.functions.push(Native::new(function));
+
+    Ok(())
+  }
+
+  pub fn register<T: 'static>(&mut self, host_type: HostType<T>) -> Result {
+    let HostType { members, name, .. } = host_type;
+
+    let id = TypeId::of::<T>();
+
+    ensure! {
+      !self.classes.contains_key(&id),
+      error::DuplicateType { name },
+    }
+
+    let mut class = Class {
+      members: BTreeMap::new(),
+      name,
+    };
+
+    for (name, member) in members {
+      if let Member::Object {
+        type_id, type_name, ..
+      } = &member
+      {
+        ensure! {
+          *type_id == id || self.classes.contains_key(type_id),
+          error::UnregisteredType { name: *type_name },
+        }
+      }
+
+      ensure! {
+        !class.members.contains_key(&name),
+        error::DuplicateMember { class: class.name, name },
+      }
+
+      class.members.insert(name, member);
+    }
+
+    self.classes.insert(id, Rc::new(class));
 
     Ok(())
   }
@@ -88,6 +138,7 @@ impl Vm {
   ) -> T {
     f(&mut Scope {
       environment: PhantomData,
+      loans: self.loans.len(),
       roots: self.roots.len(),
       vm: self,
     })
@@ -104,10 +155,13 @@ impl Vm {
     let Config { stress } = config;
 
     Self {
+      classes: BTreeMap::new(),
       functions: Vec::new(),
       globals: BTreeMap::new(),
       heap: Heap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
+      loans: Vec::new(),
+      names: IndexSet::new(),
       persistent: Vec::new(),
       roots: Vec::new(),
       stress,

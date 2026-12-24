@@ -24,6 +24,11 @@ impl Heap {
       Object::Pair { first, rest } => {
         self.words.extend([first.bits(), rest.bits()]);
       }
+      Object::Place { name, parent } => {
+        self
+          .words
+          .extend([parent.bits(), u64::try_from(name).unwrap()]);
+      }
       Object::String(string) => {
         self.words.resize(start + header.size(), 0);
 
@@ -114,6 +119,10 @@ impl Heap {
       Header::Pair => Object::Pair {
         first: Value::from_bits(body[0]),
         rest: Value::from_bits(body[1]),
+      },
+      Header::Place => Object::Place {
+        name: usize::try_from(body[1]).unwrap(),
+        parent: Value::from_bits(body[0]),
       },
       Header::String(length) => Object::String(
         str::from_utf8(&bytemuck::cast_slice(body)[..length]).unwrap(),
