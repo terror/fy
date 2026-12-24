@@ -1,28 +1,88 @@
 import { BASE, REPOSITORY } from '../lib/site';
 import { Section } from './section';
 
-const LISTS = [
+const GROUPS = [
   {
     items: [
-      'The language: functions, patterns, structs, errors and modules',
-      'Macros that never confuse their names with yours',
-      'Lending your structs to scripts',
-      'Limits on how long a script may run and what memory it may use',
-      'A formatter with no options',
-      'A language server for your editor',
-      'Published benchmarks against other lisps',
+      {
+        name: 'Language',
+        page: 'start/tour',
+        text: 'Functions, patterns, structs, errors and modules.',
+      },
+      {
+        name: 'Macros',
+        page: 'language/macros',
+        text: 'Patterns and templates that never confuse their names with yours.',
+      },
+      {
+        name: 'Lending',
+        page: 'embedding/lending',
+        text: 'Scripts change your structs through a mutable borrow.',
+      },
+      {
+        name: 'Limits',
+        page: 'embedding/limits',
+        text: 'Decide how long a script may run and how much memory it may use.',
+      },
+      {
+        name: 'Tools',
+        page: 'reference/tools',
+        text: 'A REPL, a formatter with no options and a language server.',
+      },
+      {
+        name: 'Benchmarks',
+        page: 'reference/benchmarks',
+        text: 'Measured against Steel, Rhai and Lua.',
+      },
     ],
     name: 'Works today',
   },
   {
     items: [
-      'Changing a running program from a REPL',
-      'Recording a run and stepping backwards from a bug',
-      'A compiler to machine code',
+      {
+        name: 'Live REPL',
+        text: 'Change a program while it runs.',
+      },
+      {
+        name: 'Time travel',
+        text: 'Record a run and step backwards from a bug.',
+      },
+      {
+        name: 'Machine code',
+        text: 'Compile scripts to native code.',
+      },
     ],
     name: 'Planned',
   },
 ];
+
+type RowProps = { name: string; page?: string; text: string };
+
+function Row({ name, page, text }: RowProps) {
+  const layout =
+    'grid gap-x-8 gap-y-1 py-3.5 sm:grid-cols-[150px_minmax(0,1fr)_auto]';
+
+  const content = (
+    <>
+      <span className='group-hover:text-glow font-semibold'>{name}</span>
+      <span className='text-haze'>{text}</span>
+    </>
+  );
+
+  return page ? (
+    <a href={`${BASE}docs/${page}/`} className={`group ${layout}`}>
+      {content}
+      <span
+        aria-hidden
+        className='text-dim group-hover:text-glow hidden sm:block'
+      >
+        →
+      </span>
+    </a>
+  ) : (
+    <div className={layout}>{content}</div>
+  );
+}
 
 export function Status() {
   return (
@@ -31,13 +91,18 @@ export function Status() {
         title='Project status'
         text='What you can use now, and what is planned.'
       >
-        <div className='grid gap-12 md:grid-cols-2'>
-          {LISTS.map(({ items, name }) => (
-            <div key={name}>
-              <h3 className='text-[18px] font-semibold'>{name}</h3>
-              <ul className='text-haze mt-4 space-y-2.5 text-[16px] leading-[1.5]'>
+        <div className='space-y-12'>
+          {GROUPS.map(({ items, name }) => (
+            <div
+              key={name}
+              className='grid gap-x-12 gap-y-4 lg:grid-cols-[180px_minmax(0,1fr)]'
+            >
+              <h3 className='text-[18px] font-semibold lg:pt-3.5'>{name}</h3>
+              <ul className='border-line divide-line divide-y border-y text-[16px] leading-[1.5]'>
                 {items.map((item) => (
-                  <li key={item}>{item}</li>
+                  <li key={item.name}>
+                    <Row {...item} />
+                  </li>
                 ))}
               </ul>
             </div>
