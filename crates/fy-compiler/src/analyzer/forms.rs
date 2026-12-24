@@ -39,7 +39,9 @@ impl<E: Environment> Analyzer<'_, E> {
             value: value.into(),
           }),
           Some(Reference::Binding(_)) => Self::fail(
-            CompileErrorKind::NotAssignable { name: name.clone() },
+            CompileErrorKind::NotAssignable {
+              name: name.to_string(),
+            },
             target.span,
           ),
           Some(Reference::Variable(variable)) => {
@@ -53,7 +55,9 @@ impl<E: Environment> Analyzer<'_, E> {
             })
           }
           None => Self::fail(
-            CompileErrorKind::Undefined { name: name.clone() },
+            CompileErrorKind::Undefined {
+              name: name.to_string(),
+            },
             target.span,
           ),
         }
@@ -63,35 +67,46 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   fn body(&mut self, data: &[Datum], span: Span) -> Result<Expression> {
-    let data = self.flatten(data);
+    let statements = self.unfold(
+      Self::statements(
+        data.iter().map(Cow::Borrowed).collect(),
+        &self.expansions,
+      ),
+      &mut Level::Body,
+      &mut BTreeSet::new(),
+    );
 
     let mut names = Names::new();
 
-    for datum in &data {
-      match self.core(datum) {
-        Some((CoreForm::Define, [target, ..])) => {
-          names.extend(Self::target_names(target)?);
+    for Statement { datum, expansions } in &statements {
+      self.expanding(expansions.clone(), |this| {
+        match this.core(datum) {
+          Some((CoreForm::Define, [target, ..])) => {
+            names.extend(Self::target_names(target)?);
+          }
+          Some((
+            form @ (CoreForm::DefineOnce
+            | CoreForm::Export
+            | CoreForm::Import
+            | CoreForm::Macro
+            | CoreForm::Struct),
+            _,
+          )) => {
+            return Self::fail(
+              CompileErrorKind::TopLevel { form: form.name() },
+              datum.span,
+            );
+          }
+          _ => {}
         }
-        Some((
-          form @ (CoreForm::DefineOnce
-          | CoreForm::Export
-          | CoreForm::Import
-          | CoreForm::Macro
-          | CoreForm::Struct),
-          _,
-        )) => {
-          return Self::fail(
-            CompileErrorKind::TopLevel { form: form.name() },
-            datum.span,
-          );
-        }
-        _ => {}
-      }
+
+        Ok(())
+      })?;
     }
 
     let variables = self.create(names, true)?;
 
-    for datum in &data {
+    for Statement { datum, .. } in &statements {
       if let Some((CoreForm::Define, [target, ..])) = self.core(datum)
         && let DatumKind::Form(items) = &target.kind
         && Self::is_function(target)
@@ -105,11 +120,13 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     let mut expressions = self.scoped(variables.clone(), |this| {
-      data
+      statements
         .iter()
-        .map(|datum| match this.core(datum) {
-          Some((CoreForm::Define, items)) => this.local(items, datum.span),
-          _ => Ok(this.expression(datum)),
+        .map(|Statement { datum, expansions }| {
+          this.expanding(expansions.clone(), |this| match this.core(datum) {
+            Some((CoreForm::Define, items)) => this.local(items, datum.span),
+            _ => Ok(this.expression(datum)),
+          })
         })
         .collect::<Result<Vec<Expression>>>()
     })?;
@@ -188,6 +205,7 @@ impl<E: Environment> Analyzer<'_, E> {
       | CoreForm::DefineOnce
       | CoreForm::Export
       | CoreForm::Import
+      | CoreForm::Macro
       | CoreForm::Struct => {
         Self::fail(CompileErrorKind::Misplaced { form: form.name() }, span)
       }
@@ -245,7 +263,6 @@ impl<E: Environment> Analyzer<'_, E> {
         ] => self.named_let((name, *name_span), bindings, body, span),
         _ => Self::malformed(form, span),
       },
-      CoreForm::Macro => Self::fail(CompileErrorKind::Macro, span),
       CoreForm::Match => {
         let Some((value, arms)) = items.split_first() else {
           return Self::malformed(form, span);
@@ -277,6 +294,10 @@ impl<E: Environment> Analyzer<'_, E> {
         let Some((value, steps)) = items.split_first() else {
           return Self::malformed(form, span);
         };
+
+        if steps.len() > Self::MAX_DEPTH {
+          return Self::fail(CompileErrorKind::Nested, span);
+        }
 
         let datum = steps.iter().fold(value.clone(), |value, step| {
           let items = match &step.kind {
@@ -422,7 +443,7 @@ impl<E: Environment> Analyzer<'_, E> {
             key: Key::Symbol(name),
             label,
             ..
-          } => names.push((name.clone(), *label)),
+          } => names.push((name.as_str().into(), *label)),
           _ => Self::names(datum, &mut names)?,
         }
       }
@@ -446,7 +467,8 @@ impl<E: Environment> Analyzer<'_, E> {
           } => {
             let default = value.as_deref().map(|value| this.expression(value));
 
-            let variable = this.scopes.last().unwrap()[name].clone();
+            let variable =
+              this.scopes.last().unwrap()[&name.as_str().into()].clone();
 
             if let Some(symbol) = variable.symbol.get() {
               this.index.symbols[symbol].kind = SymbolKind::Label;
@@ -546,7 +568,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
   fn named_let(
     &mut self,
-    (name, name_span): (&str, Span),
+    (name, name_span): (&Name, Span),
     bindings: &[Datum],
     body: &[Datum],
     span: Span,
@@ -565,7 +587,7 @@ impl<E: Environment> Analyzer<'_, E> {
       arguments.push(self.expression(value));
     }
 
-    let variables = self.create(vec![(name.into(), name_span)], true)?;
+    let variables = self.create(vec![(name.clone(), name_span)], true)?;
 
     let variable = variables[name].clone();
 
@@ -573,8 +595,9 @@ impl<E: Environment> Analyzer<'_, E> {
       self.index.symbols[symbol].kind = SymbolKind::Function;
     }
 
-    let lambda = self
-      .scoped(variables, |this| this.lambda(name, &parameters, body, span))?;
+    let lambda = self.scoped(variables, |this| {
+      this.lambda(&name.text, &parameters, body, span)
+    })?;
 
     Ok(ExpressionKind::Loop(NamedLoop::new(
       arguments, lambda, variable,

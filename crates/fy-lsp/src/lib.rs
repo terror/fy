@@ -2,12 +2,12 @@ use {
   builtin::Builtin,
   document::Document,
   fy_compiler::{
-    Analysis, Binding, CompileError, CompileErrorKind, ConstantId, Environment,
-    GlobalId, Id, Index, Literal, NameId, Namespace, Prototype, PrototypeId,
+    Analysis, Binding, CompileErrorKind, ConstantId, Environment, GlobalId, Id,
+    Index, Literal, NameId, Namespace, Origin, Prototype, PrototypeId,
     Referent, Structure, StructureId, Symbol, SymbolId, SymbolKind, Table,
   },
   fy_syntax::{
-    Bracket, Datum, DatumKind, Edit, Module, Parse, Span, SyntaxElement,
+    Bracket, Datum, DatumKind, Edit, Mark, Module, Parse, Span, SyntaxElement,
     SyntaxKind, SyntaxNode, SyntaxToken, format,
   },
   lsp_types as lsp,

@@ -6,6 +6,7 @@ pub(crate) struct Project<'a> {
   globals: usize,
   modules: BTreeMap<String, ModuleState>,
   names: Table<NameId, String>,
+  origins: Vec<Origin>,
   structures: Table<StructureId, Structure>,
 }
 
@@ -46,6 +47,7 @@ impl<'a> Project<'a> {
       globals: 0,
       modules: BTreeMap::new(),
       names: iter::once("message".into()).collect(),
+      origins: Vec::new(),
       structures: iter::once(Structure {
         constructor: None,
         fields: iter::once(NameId::FIRST).collect(),
@@ -98,7 +100,7 @@ impl Environment for Project<'_> {
 
     let Analysis {
       index, namespace, ..
-    } = fy_compiler::analyze(&data, self);
+    } = fy_compiler::analyze(&data, Origin::Module(module.into()), self);
 
     self.modules.insert(
       module.into(),
@@ -128,8 +130,27 @@ impl Environment for Project<'_> {
     false
   }
 
+  fn mark(&mut self, origin: &Origin) -> Mark {
+    let mark = Mark(self.origins.len().try_into().unwrap());
+
+    self.origins.push(origin.clone());
+
+    mark
+  }
+
   fn name(&self, name: NameId) -> &str {
     &self.names[name]
+  }
+
+  fn namespace(&self, module: &str) -> Option<&Namespace> {
+    match self.modules.get(module)? {
+      ModuleState::Failed => None,
+      ModuleState::Loaded(file) => Some(&file.namespace),
+    }
+  }
+
+  fn origin(&self, mark: Mark) -> &Origin {
+    &self.origins[mark.0 as usize]
   }
 
   fn prototype(&mut self, _prototype: Prototype) -> PrototypeId {

@@ -3,19 +3,27 @@ use {
   connective::Connective,
   core_form::CoreForm,
   count::Count,
+  expander::Expander,
   expression::Expression,
   expression_kind::ExpressionKind,
-  fy_syntax::{Datum, DatumKind, Key, Module, Prefix, Segment, Span},
+  fragment::{Fragment, Fragments},
+  fy_syntax::{
+    Datum, DatumKind, Key, Mark, Module, Name, Prefix, Segment, Span,
+  },
   generator::Generator,
   jump::Jump,
   label_parameter::LabelParameter,
   lambda::Lambda,
+  level::Level,
   named_loop::NamedLoop,
   pattern::Pattern,
   position::Position,
   reference::Reference,
+  rule::Rule,
   snafu::{OptionExt, Snafu, ensure},
+  statement::Statement,
   std::{
+    borrow::Cow,
     cell::{Cell, OnceCell},
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
@@ -46,6 +54,7 @@ pub use {
   compile_error::CompileError,
   compile_error_kind::CompileErrorKind,
   environment::Environment,
+  expansion::Expansion,
   failure::Failure,
   functions::{analyze, compile, forms, usage},
   id::Id,
@@ -62,6 +71,7 @@ pub use {
   occurrence::Occurrence,
   operand::Operand,
   operator::Operator,
+  origin::Origin,
   program::Program,
   prototype::Prototype,
   referent::Referent,
@@ -72,6 +82,7 @@ pub use {
   symbol_kind::SymbolKind,
   table::Table,
   target::Target,
+  transformer::Transformer,
 };
 
 mod analysis;
@@ -86,9 +97,12 @@ mod connective;
 mod core_form;
 mod count;
 mod environment;
+mod expander;
+mod expansion;
 mod expression;
 mod expression_kind;
 mod failure;
+mod fragment;
 mod functions;
 mod generator;
 mod id;
@@ -99,6 +113,7 @@ mod intrinsic;
 mod jump;
 mod label_parameter;
 mod lambda;
+mod level;
 mod literal;
 mod map_entry;
 mod named_loop;
@@ -106,14 +121,17 @@ mod namespace;
 mod occurrence;
 mod operand;
 mod operator;
+mod origin;
 mod pattern;
 mod position;
 mod program;
 mod prototype;
 mod reference;
 mod referent;
+mod rule;
 mod script;
 mod short;
+mod statement;
 mod structure;
 mod symbol;
 mod symbol_kind;
@@ -121,6 +139,7 @@ mod table;
 mod target;
 #[cfg(test)]
 mod test_environment;
+mod transformer;
 mod variable;
 mod verifier;
 mod verifier_state;

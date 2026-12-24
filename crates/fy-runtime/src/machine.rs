@@ -971,6 +971,122 @@ mod tests {
   }
 
   #[test]
+  fn macros() {
+    case("(macro (f a) [a a]) (f 1)", "[1 1]");
+    case("(macro (f) 1 2) (f)", "2");
+    case("(define a (f 1)) (macro (f b) [b]) a", "[1]");
+    case("(macro (f a) (+ a 1)) (define (g) (f 2)) (g)", "3");
+    case(
+      "(macro any (any) => false (any a) => a (any a b ...) => (let (c a) (if c c (any b ...)))) (define c 5) (any false nil c)",
+      "5",
+    );
+    case(
+      "(macro (swap a b) (let (c a) (set! a b) (set! b c))) (define c 1) (define d 2) (swap c d) [c d]",
+      "[2 1]",
+    );
+    case("(define a 1) (macro (f) a) (let (a 2) (f))", "1");
+    case("(macro (f) (+ 1 2)) (define (g +) (f)) (g 5)", "3");
+    case(
+      "(macro (f a) (if a 1 2)) (define (g if) (f true)) (g 5)",
+      "1",
+    );
+    case(
+      "(macro (f a b) (define (a) b)) (f g 1) (define (h) (f i 2) (i)) [(g) (h)]",
+      "[1 2]",
+    );
+    case("(macro (f a) (define b a)) (define b 1) (f 2) b", "1");
+    case("(macro (f a) (define b a) (define (c) b)) (f 2) 3", "3");
+    case(
+      "(macro (f (a b) ...) [[a ...] [b ...]]) (f (1 2) (3 4))",
+      "[[1 3] [2 4]]",
+    );
+    case(
+      "(macro (f [a b ...] ...) [[b ... a] ...]) (f [1 2 3] [4])",
+      "[[2 3 1] [4]]",
+    );
+    case("(macro (f a ... b) [b a ...]) (f 1 2 3)", "[3 1 2]");
+    case("(macro (f a b ...) [[a b] ...]) (f 1 2 3)", "[[1 2] [1 3]]");
+    case(
+      "(macro (f a b => c ...) (match a b => c ... _ => 0)) [(f 1 1 => 2) (f 3 1 => 2)]",
+      "[2 0]",
+    );
+    case(
+      "(macro (f a: b) {a: b}) [(f a: 1) (let (a 2) (f a:))]",
+      "[{a: 1} {a: 2}]",
+    );
+    case("(macro (f a) (let (b a) {b:})) (f 1)", "{b: 1}");
+    case("(macro (f a b) {(: a b)}) (f c 1)", "{c: 1}");
+    case("(macro (f a b) (. a b)) (f {c: 1} c)", "1");
+    case("(macro (f a) \"{a}!\") (f 1)", "\"1!\"");
+    case("(macro (f a) 'a) (f (b c))", "[b c]");
+    case("(macro (f a) `(b ,a)) (f 1)", "[b 1]");
+    case("(macro (f a) (fn (b) (+ a b))) ((f 1) 2)", "3");
+    case("(macro (f a b) (macro (a c) [b c])) (f g 1) (g 2)", "[1 2]");
+    case(
+      "(macro (f a) (struct a b) (a 1)) (f Foo) (Foo? (Foo 1))",
+      "true",
+    );
+    case("(macro (f) 1) (define (g f) (f)) (g (fn () 2))", "2");
+    case("(macro (f) 1) (define (g) (define (f) 2) (f)) (g)", "2");
+
+    error(
+      "(macro (f a) (+ a b)) (f 1)",
+      "foo:1:23: ~b~ is not defined",
+    );
+  }
+
+  #[test]
+  fn macros_across_scripts() {
+    let mut vm = Vm::stress();
+
+    let mut case = |source: &str, expected: &str| {
+      vm.scope(|scope| {
+        let value = scope.run("foo", source).unwrap();
+        assert_eq!(scope.display(value), expected);
+      });
+    };
+
+    case("(define a 1) (macro (f) a)", "nil");
+    case("(let (a 2) (f))", "1");
+    case("(define (f) 3) (f)", "3");
+  }
+
+  #[test]
+  fn macros_in_modules() {
+    let mut vm = Vm::stress();
+
+    vm.loader(|module| match module {
+      "lib/foo" => Ok(
+        "(define a 1) (define (g) a) (macro (h) (g)) (macro (f b) [(h) b]) (macro (bump) (set! a 2)) (export bump f)".into(),
+      ),
+      module => Err(error::UndefinedModule { module }.build()),
+    });
+
+    let mut case = |source: &str, expected: &str| {
+      vm.scope(|scope| {
+        let actual = match scope.run("foo", source) {
+          Err(error) => error.to_string(),
+          Ok(value) => scope.display(value),
+        };
+
+        assert_eq!(actual, expected.replace('~', "`"));
+      });
+    };
+
+    case("(import lib/foo) (define a 5) (foo.f a)", "[1 5]");
+    case("(import lib/foo only: [f]) (f 2)", "[1 2]");
+    case("(import lib/foo) (define (g) 9) (foo.f 3)", "[1 3]");
+    case(
+      "(import lib/foo) (foo.bump)",
+      "foo:1:18: ~a~ can't be assigned",
+    );
+    case(
+      "(import lib/foo) (foo.h)",
+      "foo:1:19: ~lib/foo~ does not export ~h~",
+    );
+  }
+
+  #[test]
   fn modules() {
     let mut vm = Vm::stress();
 

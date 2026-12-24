@@ -4,6 +4,7 @@ pub enum SymbolKind {
   Function,
   Imported { module: String },
   Label,
+  Macro,
   Module { path: String },
   Structure,
   Variable,

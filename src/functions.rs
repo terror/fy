@@ -31,6 +31,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
   let Diagnostic {
     message,
     name,
+    notes,
     source,
     span,
   } = diagnostic;
@@ -39,7 +40,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
   let mut buffer = Vec::new();
 
-  Report::build(ReportKind::Error, span.clone())
+  let report = Report::build(ReportKind::Error, span.clone())
     .with_config(
       ariadne::Config::new()
         .with_color(color)
@@ -50,7 +51,11 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
       Label::new(span)
         .with_color(Color::Red)
         .with_message(message),
-    )
+    );
+
+  notes
+    .iter()
+    .fold(report, ariadne::ReportBuilder::with_note)
     .finish()
     .write((name.as_str(), Source::from(source.as_ref())), &mut buffer)
     .unwrap();
@@ -58,6 +63,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
   String::from_utf8(buffer)
     .unwrap()
     .replacen("Error", "error", 1)
+    .replace("│ Note", "│ note")
 }
 
 pub fn run() -> ExitCode {

@@ -33,6 +33,9 @@ impl<E: Environment> Analyzer<'_, E> {
       Binding::Host => {
         Self::fail(CompileErrorKind::HostValue { name: name.into() }, span)
       }
+      Binding::Macro(_) => {
+        Self::fail(CompileErrorKind::MacroValue { name: name.into() }, span)
+      }
       Binding::Module(_) => {
         Self::fail(CompileErrorKind::ModuleValue { name: name.into() }, span)
       }
@@ -42,6 +45,26 @@ impl<E: Environment> Analyzer<'_, E> {
     }
   }
 
+  fn bound(&self, name: &Name, origin: &Origin) -> Option<Binding> {
+    let binding = if *origin == self.origin {
+      self.namespace.bindings.get(name).cloned()
+    } else {
+      match origin {
+        Origin::Main | Origin::Prelude => None,
+        Origin::Module(module) => self
+          .environment
+          .namespace(module)
+          .and_then(|namespace| namespace.bindings.get(name))
+          .map(Self::imported),
+      }
+    };
+
+    binding.or_else(|| {
+      let (mark, name) = name.unmark()?;
+
+      self.bound(&name, self.environment.origin(mark))
+    })
+  }
   pub(super) fn capture(
     &mut self,
     variable: &Rc<Variable>,
@@ -77,13 +100,13 @@ impl<E: Environment> Analyzer<'_, E> {
     Ok(())
   }
 
-  pub(super) fn is_builtin(&self, name: &str) -> bool {
+  pub(super) fn is_builtin(&self, name: &Name) -> bool {
     !self.scopes.iter().any(|scope| scope.contains_key(name))
-      && !self.namespace.bindings.contains_key(name)
-      && self.environment.is_builtin(name)
+      && self.bound(name, &self.origin).is_none()
+      && self.environment.is_builtin(&name.text)
   }
 
-  pub(super) fn lookup(&self, name: &str) -> Option<Reference> {
+  pub(super) fn lookup(&self, name: &Name) -> Option<Reference> {
     if let Some(variable) =
       self.scopes.iter().rev().find_map(|scope| scope.get(name))
     {
@@ -91,16 +114,25 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     self
-      .namespace
-      .bindings
-      .get(name)
-      .cloned()
-      .or_else(|| self.environment.resolve(name))
+      .bound(name, &self.origin)
+      .or_else(|| self.environment.resolve(&name.text))
       .map(Reference::Binding)
   }
 
-  pub(super) fn member(&mut self, module: &str, name: &str, object: Span) {
-    let start = object.end + 1;
+  pub(super) fn member(
+    &mut self,
+    module: &str,
+    name: &str,
+    object: &Datum,
+    span: Span,
+  ) {
+    if object.span.start != span.start
+      || matches!(&object.kind, DatumKind::Symbol(name) if !name.marks.is_empty())
+    {
+      return;
+    }
+
+    let start = object.span.end + 1;
 
     self.index.occurrences.push(Occurrence {
       referent: Referent::Member {
@@ -112,11 +144,20 @@ impl<E: Environment> Analyzer<'_, E> {
     });
   }
 
-  pub(super) fn occurrence(&mut self, name: &str, span: Span, shorthand: bool) {
+  pub(super) fn occurrence(
+    &mut self,
+    name: &Name,
+    span: Span,
+    shorthand: bool,
+  ) {
+    if !name.marks.is_empty() {
+      return;
+    }
+
     let referent = match self.lookup(name) {
       Some(Reference::Binding(_)) => match self.globals.get(name) {
         Some(symbol) => Referent::Symbol(*symbol),
-        None => Referent::Builtin(name.into()),
+        None => Referent::Builtin(name.text.clone()),
       },
       Some(Reference::Variable(variable)) => match variable.symbol.get() {
         Some(symbol) => Referent::Symbol(symbol),
@@ -127,7 +168,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let length = match referent {
       Referent::Symbol(symbol) => self.index.symbols[symbol].name.len(),
-      _ => name.len(),
+      _ => name.text.len(),
     };
 
     self.index.occurrences.push(Occurrence {
@@ -149,7 +190,7 @@ impl<E: Environment> Analyzer<'_, E> {
     {
       self.occurrence(name, object.span, false);
 
-      self.member(&module, &fields[0], object.span);
+      self.member(&module, &fields[0], object, span);
 
       let binding = self.exported(&module, &fields[0], span)?;
 
@@ -170,19 +211,21 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Path { fields, object } => {
         format!("{}.{}", Self::path_name(object), fields.join("."))
       }
-      DatumKind::Symbol(name) => name.clone(),
+      DatumKind::Symbol(name) => name.to_string(),
       _ => "(...)".into(),
     }
   }
 
   pub(super) fn symbol(
     &mut self,
-    name: &str,
+    name: &Name,
     span: Span,
   ) -> Result<ExpressionKind> {
-    if matches!(name, "_" | "else") {
+    if matches!(name.text.as_str(), "_" | "else") {
       return Self::fail(
-        CompileErrorKind::Reserved { word: name.into() },
+        CompileErrorKind::Reserved {
+          word: name.to_string(),
+        },
         span,
       );
     }
@@ -194,12 +237,14 @@ impl<E: Environment> Analyzer<'_, E> {
           && matches!(binding, Binding::Global { .. })
         {
           return Self::fail(
-            CompileErrorKind::UsedEarly { name: name.into() },
+            CompileErrorKind::UsedEarly {
+              name: name.to_string(),
+            },
             span,
           );
         }
 
-        Self::binding(name, binding, span)
+        Self::binding(&name.text, binding, span)
       }
       Some(Reference::Variable(variable)) => {
         self.capture(&variable, span)?;
@@ -207,11 +252,13 @@ impl<E: Environment> Analyzer<'_, E> {
         Ok(ExpressionKind::Variable(variable))
       }
       None => Self::fail(
-        match CoreForm::from_name(name) {
+        match CoreForm::from_name(&name.text) {
           Some(form) => CompileErrorKind::Malformed {
             usage: form.usage(),
           },
-          None => CompileErrorKind::Undefined { name: name.into() },
+          None => CompileErrorKind::Undefined {
+            name: name.to_string(),
+          },
         },
         span,
       ),
@@ -220,20 +267,24 @@ impl<E: Environment> Analyzer<'_, E> {
 
   pub(super) fn symbol_global(
     &mut self,
-    name: &str,
+    name: &Name,
     span: Span,
     kind: SymbolKind,
     signature: Option<Span>,
   ) {
-    self.globals.insert(name.into(), self.index.symbols.next());
+    if !name.marks.is_empty() {
+      return;
+    }
 
-    self.index.symbols.push(Symbol {
+    let symbol = self.index.symbols.push(Symbol {
       definition: span,
       exported: false,
       kind,
-      name: name.into(),
+      name: name.to_string(),
       scope: None,
       signature,
     });
+
+    self.globals.insert(name.clone(), symbol);
   }
 }

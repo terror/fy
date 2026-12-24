@@ -966,7 +966,7 @@ mod tests {
           .collect::<Vec<_>>()
           .join(" ")
       ),
-      DatumKind::Symbol(name) => name.clone(),
+      DatumKind::Symbol(name) => name.to_string(),
     }
   }
 

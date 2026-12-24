@@ -185,7 +185,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .vm
       .main
       .bindings
-      .get(name)
+      .get(&name.into())
       .cloned()
       .or_else(|| {
         self.vm.host.get(name).map(|index| Binding::Global {
@@ -199,7 +199,9 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let value = match binding {
       Binding::Global { index, .. } => self.vm.globals[index],
       Binding::Structure(index) => Value::structure(index),
-      Binding::Host | Binding::Module(_) => Value::UNDEFINED,
+      Binding::Host | Binding::Macro(_) | Binding::Module(_) => {
+        Value::UNDEFINED
+      }
     };
 
     ensure! {
@@ -418,7 +420,9 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let Program {
       namespace,
       prototype,
-    } = self.vm.compile(name, source, self.vm.main.clone(), false)?;
+    } = self
+      .vm
+      .compile(name, source, self.vm.main.clone(), Origin::Main)?;
 
     self.vm.main = namespace;
 

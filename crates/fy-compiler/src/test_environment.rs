@@ -4,6 +4,7 @@ use super::*;
 pub(crate) struct TestEnvironment {
   globals: usize,
   names: Table<NameId, String>,
+  origins: Vec<Origin>,
   prototypes: usize,
   structures: Table<StructureId, Structure>,
 }
@@ -47,8 +48,21 @@ impl Environment for TestEnvironment {
     false
   }
 
+  fn mark(&mut self, origin: &Origin) -> Mark {
+    self.origins.push(origin.clone());
+    Mark(u32::try_from(self.origins.len() - 1).unwrap())
+  }
+
   fn name(&self, name: NameId) -> &str {
     &self.names[name]
+  }
+
+  fn namespace(&self, _module: &str) -> Option<&Namespace> {
+    None
+  }
+
+  fn origin(&self, mark: Mark) -> &Origin {
+    &self.origins[mark.0 as usize]
   }
 
   fn prototype(&mut self, _prototype: Prototype) -> PrototypeId {

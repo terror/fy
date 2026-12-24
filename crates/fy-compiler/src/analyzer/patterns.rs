@@ -37,28 +37,31 @@ impl<E: Environment> Analyzer<'_, E> {
     &mut self,
     names: Names,
     hoisted: bool,
-  ) -> Result<BTreeMap<String, Rc<Variable>>> {
+  ) -> Result<BTreeMap<Name, Rc<Variable>>> {
     let mut variables = BTreeMap::new();
 
     let function = self.functions.len() - 1;
 
     for (name, span) in names {
       let variable =
-        Variable::new(self.environment.intern(&name), function, hoisted);
+        Variable::new(self.environment.intern(&name.text), function, hoisted);
 
-      variable.symbol.set(Some(self.index.symbols.next()));
-
-      self.index.symbols.push(Symbol {
-        definition: Span::new(span.start, span.start + name.len()),
-        exported: false,
-        kind: SymbolKind::Variable,
-        name: name.clone(),
-        scope: Some(self.scope),
-        signature: None,
-      });
+      if name.marks.is_empty() {
+        variable.symbol.set(Some(self.index.symbols.push(Symbol {
+          definition: Span::new(span.start, span.start + name.text.len()),
+          exported: false,
+          kind: SymbolKind::Variable,
+          name: name.to_string(),
+          scope: Some(self.scope),
+          signature: None,
+        })));
+      }
 
       if variables.insert(name.clone(), variable).is_some() {
-        return Self::fail(CompileErrorKind::Duplicate { name }, span);
+        return Self::fail(
+          CompileErrorKind::Duplicate { name: name.text },
+          span,
+        );
       }
     }
 
@@ -170,7 +173,7 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Pair { key, label, value } => match (key, value) {
         (_, Some(value)) => Self::names(value, names),
         (Key::Symbol(name), None) => {
-          names.push((name.clone(), *label));
+          names.push((name.as_str().into(), *label));
           Ok(())
         }
         _ => Ok(()),
@@ -179,12 +182,14 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Symbol(name) => {
         if name == "else" {
           return Self::fail(
-            CompileErrorKind::Reserved { word: name.clone() },
+            CompileErrorKind::Reserved {
+              word: name.to_string(),
+            },
             datum.span,
           );
         }
 
-        if name != "_" && !Self::is_capitalized(name) {
+        if name != "_" && !Self::is_capitalized(&name.text) {
           names.push((name.clone(), datum.span));
         }
 
@@ -203,8 +208,13 @@ impl<E: Environment> Analyzer<'_, E> {
     match (key, value) {
       (_, Some(value)) => self.pattern(value),
       (Key::Symbol(name), None) => {
-        self.occurrence(name, label, true);
-        Ok(Pattern::Variable(self.scopes.last().unwrap()[name].clone()))
+        let name = Name::from(name.as_str());
+
+        self.occurrence(&name, label, true);
+
+        Ok(Pattern::Variable(
+          self.scopes.last().unwrap()[&name].clone(),
+        ))
       }
       _ => unreachable!("only names can stand for their own values"),
     }
@@ -298,7 +308,7 @@ impl<E: Environment> Analyzer<'_, E> {
         _ => return Self::fail(CompileErrorKind::Pattern, span),
       },
       DatumKind::Symbol(name) if name == "_" => Pattern::Any,
-      DatumKind::Symbol(name) if !Self::is_capitalized(name) => {
+      DatumKind::Symbol(name) if !Self::is_capitalized(&name.text) => {
         self.occurrence(name, span, false);
         Pattern::Variable(self.scopes.last().unwrap()[name].clone())
       }
@@ -338,7 +348,7 @@ impl<E: Environment> Analyzer<'_, E> {
               self.lookup(name) =>
         {
           self.occurrence(name, object.span, false);
-          self.member(&module, &fields[0], object.span);
+          self.member(&module, &fields[0], object, datum.span);
           self.exported(&module, &fields[0], datum.span)?
         }
         _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
@@ -352,7 +362,9 @@ impl<E: Environment> Analyzer<'_, E> {
           }
           None => {
             return Self::fail(
-              CompileErrorKind::Undefined { name: name.clone() },
+              CompileErrorKind::Undefined {
+                name: name.to_string(),
+              },
               datum.span,
             );
           }
@@ -392,7 +404,7 @@ impl<E: Environment> Analyzer<'_, E> {
     &mut self,
     data: impl Iterator<Item = &'d Datum>,
     hoisted: bool,
-  ) -> Result<BTreeMap<String, Rc<Variable>>> {
+  ) -> Result<BTreeMap<Name, Rc<Variable>>> {
     let mut names = Names::new();
 
     for datum in data {

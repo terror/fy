@@ -849,6 +849,42 @@ mod tests {
   }
 
   #[test]
+  fn macros() {
+    let mut client = Client::new();
+
+    client
+      .open("(macro (foo a b ...) (let (c a) b ... c))\n(let (d 1) (foo d d))");
+
+    let position = |line: u32, character: u32| {
+      json!({
+        "position": { "character": character, "line": line },
+        "textDocument": { "uri": "file:///foo.fy" },
+      })
+    };
+
+    assert_eq!(
+      client.result("textDocument/definition", &position(1, 13)),
+      json!({ "range": range((0, 8), (0, 11)), "uri": "file:///foo.fy" })
+    );
+
+    assert_eq!(
+      client.result("textDocument/hover", &position(1, 13))["contents"]["value"],
+      "```fy\n(foo a b ...)\n```"
+    );
+
+    assert_eq!(
+      client.result("textDocument/documentHighlight", &position(1, 6)),
+      json!([
+        { "range": range((1, 6), (1, 7)) },
+        { "range": range((1, 16), (1, 17)) },
+        { "range": range((1, 18), (1, 19)) },
+      ])
+    );
+
+    client.finish();
+  }
+
+  #[test]
   fn completions() {
     let mut client = Client::new();
 
@@ -893,14 +929,14 @@ mod tests {
       json!({ "data": [
         0, 1, 6, 2, 0,
         0, 8, 1, 1, 0,
-        0, 2, 1, 9, 0,
+        0, 2, 1, 10, 0,
         1, 3, 1, 1, 0,
-        0, 2, 1, 9, 0,
-        0, 2, 1, 4, 0,
+        0, 2, 1, 10, 0,
+        0, 2, 1, 5, 0,
         0, 4, 3, 0, 0,
-        1, 0, 3, 7, 0,
-        1, 0, 1, 7, 0,
-        1, 0, 3, 7, 0,
+        1, 0, 3, 8, 0,
+        1, 0, 1, 8, 0,
+        1, 0, 3, 8, 0,
       ] })
     );
 

@@ -391,10 +391,10 @@ impl Interpreter {
 
         Value::String(text)
       }
-      DatumKind::Symbol(name) => match frame.get(name) {
+      DatumKind::Symbol(name) => match frame.get(&name.text) {
         Some(value) => value,
-        None if Self::BUILTINS.contains(&name.as_str()) => {
-          Value::Builtin(name.clone())
+        None if Self::BUILTINS.contains(&name.text.as_str()) => {
+          Value::Builtin(name.to_string())
         }
         None => unreachable!("`{name}` is always defined"),
       },
@@ -409,7 +409,7 @@ impl Interpreter {
       return self.call(items, frame);
     };
 
-    Ok(match (name.as_str(), rest) {
+    Ok(match (name.text.as_str(), rest) {
       ("and", [left, right]) => {
         let value = self.evaluate(left, frame)?;
 
@@ -554,7 +554,7 @@ impl Interpreter {
     }));
 
     if let Some(name) = name {
-      frame.define(name, function.clone());
+      frame.define(&name.text, function.clone());
     }
 
     self.apply(&function, values)
@@ -686,8 +686,8 @@ impl Interpreter {
         patterns => unreachable!("{patterns:?} is never generated"),
       },
       (DatumKind::Symbol(name), value) => {
-        if name != "_" {
-          frame.define(name, value.clone());
+        if *name != *"_" {
+          frame.define(&name.text, value.clone());
         }
 
         true
@@ -780,7 +780,7 @@ impl Interpreter {
 
   fn symbol(datum: &Datum) -> &str {
     match &datum.kind {
-      DatumKind::Symbol(name) => name,
+      DatumKind::Symbol(name) => &name.text,
       kind => unreachable!("{kind:?} is not a symbol"),
     }
   }

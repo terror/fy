@@ -5,3 +5,78 @@ pub struct Datum {
   pub kind: DatumKind,
   pub span: Span,
 }
+
+impl Display for Datum {
+  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+    write!(f, "{}", self.kind)
+  }
+}
+
+impl Datum {
+  #[must_use]
+  pub fn measure(&self) -> Measure {
+    let children = match &self.kind {
+      DatumKind::Accessor(_)
+      | DatumKind::Boolean(_)
+      | DatumKind::Ellipsis
+      | DatumKind::Float(_)
+      | DatumKind::Integer(_)
+      | DatumKind::Nil
+      | DatumKind::Pair { value: None, .. }
+      | DatumKind::Symbol(_) => Vec::new(),
+      DatumKind::Arm { pattern, result } => {
+        vec![pattern.as_ref(), result.as_ref()]
+      }
+      DatumKind::Form(items)
+      | DatumKind::List(items)
+      | DatumKind::Map(items) => items.iter().collect(),
+      DatumKind::Pair {
+        value: Some(datum), ..
+      }
+      | DatumKind::Path { object: datum, .. }
+      | DatumKind::Prefixed { datum, .. }
+      | DatumKind::Spread(datum) => vec![datum.as_ref()],
+      DatumKind::String(segments) => segments
+        .iter()
+        .filter_map(|segment| match segment {
+          Segment::Hole(datum) => Some(datum),
+          Segment::Text(_) => None,
+        })
+        .collect(),
+    };
+
+    let Measure { depth, size } = children.into_iter().map(Self::measure).fold(
+      Measure::default(),
+      |total, child| Measure {
+        depth: total.depth.max(child.depth),
+        size: total.size + child.size,
+      },
+    );
+
+    Measure {
+      depth: depth + 1,
+      size: size + 1,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn measure() {
+    #[track_caller]
+    fn case(source: &str, depth: usize, size: usize) {
+      assert_eq!(
+        parse("foo", source).unwrap().data[0].measure(),
+        Measure { depth, size }
+      );
+    }
+
+    case("foo", 1, 1);
+    case("(foo [1 2] & 'bar)", 4, 8);
+    case("\"foo{(bar)}\"", 3, 3);
+    case("{foo: bar baz:}", 3, 4);
+  }
+}

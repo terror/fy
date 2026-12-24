@@ -136,7 +136,9 @@ impl Program {
         .then_some(lsp::Documentation::String(documentation)),
       kind: Some(match symbol.kind {
         SymbolKind::Field => lsp::CompletionItemKind::FIELD,
-        SymbolKind::Function => lsp::CompletionItemKind::FUNCTION,
+        SymbolKind::Function | SymbolKind::Macro => {
+          lsp::CompletionItemKind::FUNCTION
+        }
         SymbolKind::Imported { .. }
         | SymbolKind::Label
         | SymbolKind::Variable => lsp::CompletionItemKind::VARIABLE,
@@ -168,7 +170,7 @@ impl Program {
       failures,
       index,
       ..
-    } = fy_compiler::analyze(module, &mut project);
+    } = fy_compiler::analyze(module, Origin::Main, &mut project);
 
     let modules = project.into_modules();
 
@@ -181,14 +183,20 @@ impl Program {
             if !modules.contains_key(module)
         )
       })
-      .map(|CompileError { kind, span }| {
-        let severity = if matches!(kind, CompileErrorKind::Undefined { .. }) {
-          lsp::DiagnosticSeverity::WARNING
-        } else {
-          lsp::DiagnosticSeverity::ERROR
-        };
+      .map(|error| {
+        let severity =
+          if matches!(error.kind, CompileErrorKind::Undefined { .. }) {
+            lsp::DiagnosticSeverity::WARNING
+          } else {
+            lsp::DiagnosticSeverity::ERROR
+          };
 
-        (span, kind.to_string(), severity)
+        let message = iter::once(error.kind.to_string())
+          .chain(error.notes())
+          .collect::<Vec<String>>()
+          .join("\n");
+
+        (error.span, message, severity)
       });
 
     let failures = failures
@@ -305,11 +313,15 @@ impl Program {
 
     let before = fy_compiler::analyze(
       &Parse::new(&self.source).module().ok_or_else(conflict)?,
+      Origin::Main,
       &mut Project::new(&documents, None),
     );
 
-    let after =
-      fy_compiler::analyze(&module, &mut Project::new(&documents, None));
+    let after = fy_compiler::analyze(
+      &module,
+      Origin::Main,
+      &mut Project::new(&documents, None),
+    );
 
     let referents = |index: &Index| {
       index
@@ -354,9 +366,10 @@ impl Program {
         "`{}` is exported, other files may use it",
         symbol.name
       )),
-      SymbolKind::Function | SymbolKind::Structure | SymbolKind::Variable => {
-        Ok((index, span))
-      }
+      SymbolKind::Function
+      | SymbolKind::Macro
+      | SymbolKind::Structure
+      | SymbolKind::Variable => Ok((index, span)),
     }
   }
 

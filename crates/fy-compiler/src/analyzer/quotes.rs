@@ -133,7 +133,7 @@ impl<E: Environment> Analyzer<'_, E> {
           Literal::List(iter::once(head).chain(segments).collect())
         }
       },
-      DatumKind::Symbol(name) => symbol(name),
+      DatumKind::Symbol(name) => symbol(&name.text),
     })
   }
 }

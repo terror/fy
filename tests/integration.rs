@@ -242,6 +242,34 @@ fn fmt_syntax_error() {
 }
 
 #[test]
+fn macro_errors() {
+  Test::new()
+    .write(
+      "foo.fy",
+      indoc! {"
+        (macro (foo) bar)
+        (macro (baz) (foo))
+        (baz)
+      "},
+    )
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: `bar` is not defined
+         ╭─[ foo.fy:3:1 ]
+         │
+       3 │ (baz)
+         │ ──┬──  
+         │   ╰──── `bar` is not defined
+         │ 
+         │ note 1: in the expansion of `foo`
+         │ 
+         │ note 2: in the expansion of `baz`
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
 fn run() {
   Test::new()
     .write("foo.fy", "(import bar) (print (bar.baz 1) \"foo\")")

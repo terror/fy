@@ -13,7 +13,12 @@ impl ModuleFile {
       .index
       .symbols
       .iter()
-      .filter(|symbol| self.namespace.exports.contains(&symbol.name))
+      .filter(|symbol| {
+        self
+          .namespace
+          .exports
+          .contains(&symbol.name.as_str().into())
+      })
       .find(|symbol| {
         symbol.name == name
           || symbol.kind == SymbolKind::Structure

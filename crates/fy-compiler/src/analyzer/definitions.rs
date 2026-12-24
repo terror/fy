@@ -1,18 +1,27 @@
 use super::*;
 
 impl<E: Environment> Analyzer<'_, E> {
-  fn claim(declared: &mut BTreeSet<String>, name: &str, span: Span) -> Result {
-    if declared.insert(name.into()) {
+  pub(super) fn claim(
+    declared: &mut BTreeSet<Name>,
+    name: &Name,
+    span: Span,
+  ) -> Result {
+    if declared.insert(name.clone()) {
       Ok(())
     } else {
-      Self::fail(CompileErrorKind::Duplicate { name: name.into() }, span)
+      Self::fail(
+        CompileErrorKind::Duplicate {
+          name: name.to_string(),
+        },
+        span,
+      )
     }
   }
 
   pub(super) fn declare(
     &mut self,
     datum: &Datum,
-    declared: &mut BTreeSet<String>,
+    declared: &mut BTreeSet<Name>,
   ) -> Result {
     let Some((form, items)) = self.core(datum) else {
       return Ok(());
@@ -41,9 +50,13 @@ impl<E: Environment> Analyzer<'_, E> {
           Some(datum.span),
         );
 
-        self.globals.insert(format!("{name}?"), self.globals[&name]);
+        let predicate = name.append("?");
 
-        vec![(format!("{name}?"), span)]
+        if let Some(symbol) = self.globals.get(&name) {
+          self.globals.insert(predicate.clone(), *symbol);
+        }
+
+        vec![(predicate, span)]
       }
       _ => return Ok(()),
     };
@@ -74,7 +87,7 @@ impl<E: Environment> Analyzer<'_, E> {
           assignable: true,
           index,
         }) => *index,
-        _ => self.environment.global(&name),
+        _ => self.environment.global(&name.text),
       };
 
       if !self.environment.is_defined(index) {
@@ -105,11 +118,18 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let globals = names
       .iter()
-      .map(|(name, _)| match self.namespace.bindings[name] {
-        Binding::Global { index, .. } => index,
-        _ => unreachable!("definitions are declared as globals"),
+      .map(|(name, _)| match self.namespace.bindings.get(name)? {
+        Binding::Global { index, .. } => Some(*index),
+        Binding::Host
+        | Binding::Macro(_)
+        | Binding::Module(_)
+        | Binding::Structure(_) => None,
       })
-      .collect::<Vec<GlobalId>>();
+      .collect::<Option<Vec<GlobalId>>>();
+
+    let Some(globals) = globals else {
+      return Ok(ExpressionKind::Constant(Literal::Nil));
+    };
 
     for (name, _) in &names {
       self.pending.remove(name);
@@ -187,7 +207,7 @@ impl<E: Environment> Analyzer<'_, E> {
         unreachable!("functions are named by symbols");
       };
 
-      let lambda = self.lambda(name, &head[1..], rest, span)?;
+      let lambda = self.lambda(&name.text, &head[1..], rest, span)?;
 
       return Ok((
         target,
@@ -207,7 +227,7 @@ impl<E: Environment> Analyzer<'_, E> {
     if let (DatumKind::Symbol(name), ExpressionKind::Lambda(lambda)) =
       (&target.kind, &mut value.kind)
     {
-      lambda.name.clone_from(name);
+      lambda.name.clone_from(&name.text);
     }
 
     Ok((target, value))
@@ -221,7 +241,9 @@ impl<E: Environment> Analyzer<'_, E> {
 
       if !self.namespace.bindings.contains_key(name) {
         return Self::fail(
-          CompileErrorKind::Undefined { name: name.clone() },
+          CompileErrorKind::Undefined {
+            name: name.to_string(),
+          },
           datum.span,
         );
       }
@@ -244,10 +266,10 @@ impl<E: Environment> Analyzer<'_, E> {
       .environment
       .import(module)
       .ok()
-      .filter(|namespace| namespace.exports.contains(name));
+      .filter(|namespace| namespace.exports.contains(&name.into()));
 
     match namespace {
-      Some(namespace) => Ok(Self::imported(&namespace.bindings[name])),
+      Some(namespace) => Ok(Self::imported(&namespace.bindings[&name.into()])),
       None => Self::fail(
         CompileErrorKind::NotExported {
           module: module.into(),
@@ -283,7 +305,12 @@ impl<E: Environment> Analyzer<'_, E> {
       return Err(malformed(span));
     };
 
-    let mut name = path.rsplit('/').next().unwrap().to_string();
+    let mut name = Name {
+      marks: path.marks.clone(),
+      text: path.text.rsplit('/').next().unwrap().into(),
+    };
+
+    let path = &path.text;
 
     let mut only = None;
 
@@ -339,21 +366,23 @@ impl<E: Environment> Analyzer<'_, E> {
         };
 
         let binding = match &namespace {
-          Some(namespace) if namespace.exports.contains(name) => {
-            Self::imported(&namespace.bindings[name])
+          Some(namespace)
+            if namespace.exports.contains(&name.text.as_str().into()) =>
+          {
+            Self::imported(&namespace.bindings[&name.text.as_str().into()])
           }
           Some(_) => {
             return Err(Self::error(
               CompileErrorKind::NotExported {
                 module: path.clone(),
-                name: name.clone(),
+                name: name.to_string(),
               },
               datum.span,
             ));
           }
           None => Binding::Global {
             assignable: false,
-            index: self.environment.global(name),
+            index: self.environment.global(&name.text),
           },
         };
 
@@ -368,7 +397,7 @@ impl<E: Environment> Analyzer<'_, E> {
       .collect()
   }
 
-  fn imported(binding: &Binding) -> Binding {
+  pub(super) fn imported(binding: &Binding) -> Binding {
     match binding {
       Binding::Global { index, .. } => Binding::Global {
         assignable: false,
@@ -384,7 +413,7 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Form(items) if matches!(
         items.first(),
         Some(Datum { kind: DatumKind::Symbol(name), .. })
-          if !Self::is_capitalized(name)
+          if !Self::is_capitalized(&name.text)
       )
     )
   }
@@ -393,7 +422,7 @@ impl<E: Environment> Analyzer<'_, E> {
     &mut self,
     items: &[Datum],
     span: Span,
-  ) -> Result<(String, Span, Structure)> {
+  ) -> Result<(Name, Span, Structure)> {
     let Some((
       Datum {
         kind: DatumKind::Symbol(name),
@@ -405,7 +434,7 @@ impl<E: Environment> Analyzer<'_, E> {
       return Self::malformed(CoreForm::Struct, span);
     };
 
-    if !Self::is_capitalized(name) {
+    if !Self::is_capitalized(&name.text) {
       return Self::fail(CompileErrorKind::StructName, *name_span);
     }
 
@@ -422,7 +451,7 @@ impl<E: Environment> Analyzer<'_, E> {
         } => (field, *label),
         DatumKind::Symbol(field) if positional == fields.len() => {
           positional += 1;
-          (field, item.span)
+          (&field.text, item.span)
         }
         DatumKind::Symbol(_) => {
           return Self::fail(CompileErrorKind::ParameterOrder, item.span);
@@ -463,7 +492,7 @@ impl<E: Environment> Analyzer<'_, E> {
       Structure {
         constructor: None,
         fields,
-        name: name.clone(),
+        name: name.to_string(),
         positional,
       },
     ))
@@ -491,7 +520,7 @@ impl<E: Environment> Analyzer<'_, E> {
       return Ok(ExpressionKind::Constant(Literal::Nil));
     };
 
-    let mut constructor = self.lambda(name, fields, &[], span)?;
+    let mut constructor = self.lambda(&name.text, fields, &[], span)?;
 
     let variables = constructor
       .positional
@@ -532,7 +561,7 @@ impl<E: Environment> Analyzer<'_, E> {
     }
     .into();
 
-    let predicate = format!("{name}?");
+    let predicate = name.append("?");
 
     self.pending.remove(&predicate);
 
@@ -565,7 +594,7 @@ impl<E: Environment> Analyzer<'_, E> {
         body: test.into(),
         captures: Vec::new(),
         labels: Vec::new(),
-        name: predicate,
+        name: predicate.text,
         names: Vec::new(),
         positional: vec![Pattern::Variable(value)],
         rest: None,
@@ -614,7 +643,7 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     if let DatumKind::Symbol(name) = &target.kind
-      && Self::is_capitalized(name)
+      && Self::is_capitalized(&name.text)
     {
       return Self::fail(CompileErrorKind::Capitalized, target.span);
     }

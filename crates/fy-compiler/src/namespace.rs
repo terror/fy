@@ -2,6 +2,6 @@ use super::*;
 
 #[derive(Clone, Debug, Default)]
 pub struct Namespace {
-  pub bindings: BTreeMap<String, Binding>,
-  pub exports: BTreeSet<String>,
+  pub bindings: BTreeMap<Name, Binding>,
+  pub exports: BTreeSet<Name>,
 }

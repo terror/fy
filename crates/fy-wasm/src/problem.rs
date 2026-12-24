@@ -29,6 +29,7 @@ impl Problem {
   pub(crate) fn new(diagnostic: &Diagnostic) -> Self {
     let Diagnostic {
       message,
+      notes,
       source,
       span,
       ..
@@ -44,7 +45,11 @@ impl Problem {
       column: before[line..].chars().count() + 1,
       end: start + span.text(source).encode_utf16().count(),
       line: before.matches('\n').count() + 1,
-      message: message.clone(),
+      message: iter::once(message)
+        .chain(notes)
+        .cloned()
+        .collect::<Vec<String>>()
+        .join("\n"),
       start,
     }
   }

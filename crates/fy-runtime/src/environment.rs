@@ -60,7 +60,7 @@ impl Environment for Vm {
         &format!("{module}.fy"),
         &source,
         Namespace::default(),
-        false,
+        Origin::Module(module.into()),
       )
       .and_then(
         |Program {
@@ -104,8 +104,27 @@ impl Environment for Vm {
     self.globals[global] != Value::UNDEFINED
   }
 
+  fn mark(&mut self, origin: &Origin) -> Mark {
+    let mark = Mark(self.origins.len().try_into().unwrap());
+
+    self.origins.push(origin.clone());
+
+    mark
+  }
+
   fn name(&self, name: NameId) -> &str {
     &self.names[name.index()]
+  }
+
+  fn namespace(&self, module: &str) -> Option<&Namespace> {
+    match self.modules.get(module)? {
+      ModuleState::Loaded(namespace) => Some(namespace),
+      ModuleState::Loading => None,
+    }
+  }
+
+  fn origin(&self, mark: Mark) -> &Origin {
+    &self.origins[mark.0 as usize]
   }
 
   fn prototype(&mut self, prototype: Prototype) -> PrototypeId {

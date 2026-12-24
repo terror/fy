@@ -19,7 +19,13 @@ pub trait Environment {
 
   fn is_defined(&self, global: GlobalId) -> bool;
 
+  fn mark(&mut self, origin: &Origin) -> Mark;
+
   fn name(&self, name: NameId) -> &str;
+
+  fn namespace(&self, module: &str) -> Option<&Namespace>;
+
+  fn origin(&self, mark: Mark) -> &Origin;
 
   fn prototype(&mut self, prototype: Prototype) -> PrototypeId;
 

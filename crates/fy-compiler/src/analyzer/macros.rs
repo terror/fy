@@ -1,0 +1,392 @@
+use super::*;
+
+impl<E: Environment> Analyzer<'_, E> {
+  const MAX_EXPANSIONS: usize = 128;
+
+  pub(super) fn expand(
+    &mut self,
+    datum: &Datum,
+  ) -> Result<Option<(Expansion, Datum)>> {
+    let DatumKind::Form(items) = &datum.kind else {
+      return Ok(None);
+    };
+
+    let Some((head, items)) = items.split_first() else {
+      return Ok(None);
+    };
+
+    let Some(transformer) = self.transformer(head) else {
+      return Ok(None);
+    };
+
+    let span = datum.span;
+
+    if self.expansions.len() >= Self::MAX_EXPANSIONS {
+      return Self::fail(CompileErrorKind::MacroDepth, span);
+    }
+
+    let Some((rule, fragments)) = transformer
+      .rules
+      .iter()
+      .find_map(|rule| Some((rule, rule.matches(items)?)))
+    else {
+      return Self::fail(
+        CompileErrorKind::MacroArguments {
+          usage: transformer
+            .rules
+            .iter()
+            .map(|rule| format!("`{}`", rule.usage(&transformer.name)))
+            .collect::<Vec<String>>()
+            .join(" or "),
+        },
+        span,
+      );
+    };
+
+    let mark = self.environment.mark(&transformer.origin);
+
+    let mut data = Expander {
+      budget: &mut self.budget,
+      mark,
+      span,
+    }
+    .expand(&rule.template, &fragments)?;
+
+    let expanded = if data.len() == 1 {
+      data.pop().unwrap()
+    } else {
+      let mark = self.environment.mark(&Origin::Prelude);
+
+      let begin = Datum {
+        kind: DatumKind::Symbol(Name::from(CoreForm::Begin.name()).mark(mark)),
+        span,
+      };
+
+      Datum {
+        kind: DatumKind::Form(iter::once(begin).chain(data).collect()),
+        span,
+      }
+    };
+
+    if expanded.measure().depth > Self::MAX_DEPTH {
+      return Self::fail(CompileErrorKind::MacroDepth, span);
+    }
+
+    Ok(Some((
+      Expansion {
+        name: transformer.name.clone(),
+        span,
+      },
+      expanded,
+    )))
+  }
+
+  pub(super) fn expanding<T>(
+    &mut self,
+    expansions: Vec<Expansion>,
+    f: impl FnOnce(&mut Self) -> Result<T>,
+  ) -> Result<T> {
+    let outer = mem::replace(&mut self.expansions, expansions);
+
+    let result = f(self).map_err(|error| self.locate(error));
+
+    self.expansions = outer;
+
+    result
+  }
+
+  fn flatten<'d>(&self, statements: Vec<Statement<'d>>) -> Vec<Statement<'d>> {
+    statements
+      .into_iter()
+      .flat_map(|statement| {
+        if !matches!(
+          self.core(&statement.datum),
+          Some((CoreForm::Begin, items)) if !items.is_empty()
+        ) {
+          return vec![statement];
+        }
+
+        let Statement { datum, expansions } = statement;
+
+        let items = match datum {
+          Cow::Borrowed(Datum {
+            kind: DatumKind::Form(items),
+            ..
+          }) => items[1..].iter().map(Cow::Borrowed).collect(),
+          Cow::Owned(Datum {
+            kind: DatumKind::Form(items),
+            ..
+          }) => items.into_iter().skip(1).map(Cow::Owned).collect(),
+          _ => unreachable!("core forms are forms"),
+        };
+
+        self.flatten(Self::statements(items, &expansions))
+      })
+      .collect()
+  }
+
+  fn locate(&self, error: CompileError) -> CompileError {
+    if error.expansions.is_empty() {
+      CompileError {
+        expansions: self.expansions.clone(),
+        ..error
+      }
+    } else {
+      error
+    }
+  }
+
+  fn macro_definition(
+    &mut self,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<(Name, Span, Transformer)> {
+    let Some((target, templates)) = items.split_first() else {
+      return Self::malformed(CoreForm::Macro, span);
+    };
+
+    if templates.is_empty() {
+      return Self::malformed(CoreForm::Macro, span);
+    }
+
+    let (name, name_span, rules) = match &target.kind {
+      DatumKind::Form(items) => {
+        let Some((
+          Datum {
+            kind: DatumKind::Symbol(name),
+            span,
+          },
+          pattern,
+        )) = items.split_first()
+        else {
+          return Self::malformed(CoreForm::Macro, target.span);
+        };
+
+        (name, *span, vec![Rule::new(pattern, templates)?])
+      }
+      DatumKind::Symbol(name) => {
+        let rules = templates
+          .iter()
+          .map(|datum| {
+            if let DatumKind::Arm { pattern, result } = &datum.kind
+              && let DatumKind::Form(items) = &pattern.kind
+              && let Some((head, pattern)) = items.split_first()
+              && matches!(&head.kind, DatumKind::Symbol(other) if other == name)
+            {
+              Rule::new(pattern, slice::from_ref(result))
+            } else {
+              Self::malformed(CoreForm::Macro, datum.span)
+            }
+          })
+          .collect::<Result<Vec<Rule>>>()?;
+
+        (name, target.span, rules)
+      }
+      _ => return Self::malformed(CoreForm::Macro, target.span),
+    };
+
+    if Self::is_capitalized(&name.text) {
+      return Self::fail(CompileErrorKind::Capitalized, name_span);
+    }
+
+    if matches!(name.text.as_str(), "_" | "else") {
+      return Self::fail(
+        CompileErrorKind::Reserved {
+          word: name.to_string(),
+        },
+        name_span,
+      );
+    }
+
+    Ok((
+      name.clone(),
+      name_span,
+      Transformer {
+        name: name.to_string(),
+        origin: self.origin.clone(),
+        rules,
+      },
+    ))
+  }
+
+  fn prepare(
+    &mut self,
+    datum: &Datum,
+    declared: &mut BTreeSet<Name>,
+  ) -> Result {
+    match self.core(datum) {
+      Some((CoreForm::Import, items)) => {
+        for ((name, span), binding, kind) in self.import(items, datum.span)? {
+          match Self::claim(declared, &name, span) {
+            Ok(()) => {
+              self.symbol_global(&name, span, kind, None);
+              self.namespace.bindings.insert(name, binding);
+            }
+            Err(error) => self.report(error),
+          }
+        }
+      }
+      Some((CoreForm::Macro, items)) => {
+        let (name, span, transformer) =
+          self.macro_definition(items, datum.span)?;
+
+        Self::claim(declared, &name, span)?;
+
+        let signature = Some(items[0].span);
+
+        self.symbol_global(&name, span, SymbolKind::Macro, signature);
+
+        self
+          .namespace
+          .bindings
+          .insert(name, Binding::Macro(transformer.into()));
+      }
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  pub(super) fn report(&mut self, error: CompileError) {
+    let error = self.locate(error);
+
+    self.errors.push(error);
+  }
+
+  pub(super) fn statements<'d>(
+    data: Vec<Cow<'d, Datum>>,
+    expansions: &[Expansion],
+  ) -> Vec<Statement<'d>> {
+    data
+      .into_iter()
+      .map(|datum| Statement {
+        datum,
+        expansions: expansions.to_vec(),
+      })
+      .collect()
+  }
+
+  fn transformer(&mut self, head: &Datum) -> Option<Rc<Transformer>> {
+    match &head.kind {
+      DatumKind::Path { fields, object } => {
+        let ([field], DatumKind::Symbol(name)) =
+          (fields.as_slice(), &object.kind)
+        else {
+          return None;
+        };
+
+        let Some(Reference::Binding(Binding::Module(module))) =
+          self.lookup(name)
+        else {
+          return None;
+        };
+
+        let field = Name::from(field.as_str());
+
+        let transformer = self
+          .environment
+          .namespace(&module)
+          .filter(|namespace| namespace.exports.contains(&field))
+          .and_then(|namespace| match namespace.bindings.get(&field)? {
+            Binding::Macro(transformer) => Some(transformer.clone()),
+            Binding::Global { .. }
+            | Binding::Host
+            | Binding::Module(_)
+            | Binding::Structure(_) => None,
+          })?;
+
+        self.occurrence(name, object.span, false);
+
+        self.member(&module, &field.text, object, head.span);
+
+        Some(transformer)
+      }
+      DatumKind::Symbol(name) => {
+        let Some(Reference::Binding(Binding::Macro(transformer))) =
+          self.lookup(name)
+        else {
+          return None;
+        };
+
+        self.occurrence(name, head.span, false);
+
+        Some(transformer)
+      }
+      _ => None,
+    }
+  }
+
+  pub(super) fn unfold<'d>(
+    &mut self,
+    statements: Vec<Statement<'d>>,
+    level: &mut Level,
+    defined: &mut BTreeSet<Name>,
+  ) -> Vec<Statement<'d>> {
+    let statements = self.flatten(statements);
+
+    for Statement { datum, .. } in &statements {
+      let names = match self.core(datum) {
+        Some((CoreForm::Define | CoreForm::DefineOnce, [target, ..])) => {
+          Self::target_names(target).unwrap_or_default()
+        }
+        _ => Names::new(),
+      };
+
+      defined.extend(names.into_iter().map(|(name, _)| name));
+    }
+
+    if let Level::Top(declared) = level {
+      for Statement { datum, expansions } in &statements {
+        let result = self
+          .expanding(expansions.clone(), |this| this.prepare(datum, declared));
+
+        if let Err(error) = result {
+          self.report(error);
+        }
+
+        if !self.tolerant && !self.failures.is_empty() {
+          return Vec::new();
+        }
+      }
+    }
+
+    let mut unfolded = Vec::new();
+
+    for statement in statements {
+      let shadowed = matches!(
+        &statement.datum.kind,
+        DatumKind::Form(items) if matches!(
+          items.first(),
+          Some(Datum { kind: DatumKind::Symbol(name), .. })
+            if defined.contains(name)
+        )
+      );
+
+      if shadowed {
+        unfolded.push(statement);
+        continue;
+      }
+
+      let result = self.expanding(statement.expansions.clone(), |this| {
+        this.expand(&statement.datum)
+      });
+
+      match result {
+        Err(error) => self.report(error),
+        Ok(None) => unfolded.push(statement),
+        Ok(Some((expansion, datum))) => {
+          let Statement { mut expansions, .. } = statement;
+
+          expansions.push(expansion);
+
+          let statements =
+            Self::statements(vec![Cow::Owned(datum)], &expansions);
+
+          unfolded.extend(self.unfold(statements, level, defined));
+        }
+      }
+    }
+
+    unfolded
+  }
+}

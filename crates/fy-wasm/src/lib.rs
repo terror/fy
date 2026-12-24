@@ -6,6 +6,7 @@ use {
   std::{
     cell::RefCell,
     io::{self, Write},
+    iter,
     rc::Rc,
     str,
     time::Duration,

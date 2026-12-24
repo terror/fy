@@ -12,6 +12,7 @@ impl Document {
     lsp::SemanticTokenType::COMMENT,
     lsp::SemanticTokenType::FUNCTION,
     lsp::SemanticTokenType::KEYWORD,
+    lsp::SemanticTokenType::MACRO,
     lsp::SemanticTokenType::NAMESPACE,
     lsp::SemanticTokenType::NUMBER,
     lsp::SemanticTokenType::PARAMETER,
@@ -555,6 +556,7 @@ impl Document {
                 lsp::SemanticTokenType::VARIABLE
               }
               SymbolKind::Label => lsp::SemanticTokenType::PARAMETER,
+              SymbolKind::Macro => lsp::SemanticTokenType::MACRO,
               SymbolKind::Module { .. } => lsp::SemanticTokenType::NAMESPACE,
               SymbolKind::Structure => lsp::SemanticTokenType::STRUCT,
             })

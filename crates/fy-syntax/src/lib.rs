@@ -28,7 +28,10 @@ pub use {
   functions::{format, parse},
   key::Key,
   language::Language,
+  mark::Mark,
+  measure::Measure,
   module::Module,
+  name::Name,
   parse::Parse,
   prefix::Prefix,
   segment::Segment,
@@ -55,7 +58,10 @@ mod functions;
 mod key;
 mod language;
 mod lowerer;
+mod mark;
+mod measure;
 mod module;
+mod name;
 mod number;
 mod parse;
 mod parser;

@@ -15,8 +15,22 @@ pub enum CompileErrorKind {
     "`{name}` is lent by the host, import it with `(import host/{name})`"
   ))]
   HostValue { name: String },
-  #[snafu(display("macros are not supported yet"))]
-  Macro,
+  #[snafu(display("expected {usage}"))]
+  MacroArguments { usage: String },
+  #[snafu(display("code can't run in a macro yet"))]
+  MacroCode,
+  #[snafu(display("macros expand too deeply"))]
+  MacroDepth,
+  #[snafu(display("values repeated together must have the same length"))]
+  MacroLength,
+  #[snafu(display("only one `...` is allowed here"))]
+  MacroRepeat,
+  #[snafu(display("macros expand to too much code"))]
+  MacroSize,
+  #[snafu(display("`{name}` is a macro and can't be used as a value"))]
+  MacroValue { name: String },
+  #[snafu(display("`{name}` can match several values, follow it with `...`"))]
+  MacroVariable { name: String },
   #[snafu(display("expected `{usage}`"))]
   Malformed { usage: &'static str },
   #[snafu(display("maps are written `{{key: value ...}}`"))]
@@ -25,6 +39,8 @@ pub enum CompileErrorKind {
   Misplaced { form: &'static str },
   #[snafu(display("`{name}` is a module and can't be used as a value"))]
   ModuleValue { name: String },
+  #[snafu(display("code is nested too deeply"))]
+  Nested,
   #[snafu(display("`{name}` can't be assigned"))]
   NotAssignable { name: String },
   #[snafu(display("lists and maps can't be called"))]

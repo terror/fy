@@ -22,6 +22,7 @@ pub struct Vm {
   pub(crate) main: Namespace,
   pub(crate) modules: BTreeMap<String, ModuleState>,
   pub(crate) names: IndexSet<String>,
+  pub(crate) origins: Vec<Origin>,
   pub(crate) output: Box<dyn Write>,
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
   pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
@@ -44,31 +45,32 @@ impl Vm {
     name: &str,
     source: &str,
     namespace: Namespace,
-    internal: bool,
+    origin: Origin,
   ) -> Result<Program> {
     let module = fy_syntax::parse(name, source)
       .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
 
     let script = Rc::new(Script {
-      internal,
+      internal: origin == Origin::Prelude,
       name: name.into(),
       text: source.into(),
     });
 
-    fy_compiler::compile(&script, &module, namespace, self).map_err(|failure| {
-      match failure {
+    fy_compiler::compile(&script, &module, namespace, origin, self).map_err(
+      |failure| match failure {
         Failure::Compile(errors) => error::Syntax {
           diagnostics: errors
             .into_iter()
-            .map(|CompileError { kind, span }| {
-              Diagnostic::new(name, &script.text, span, kind)
+            .map(|error| {
+              Diagnostic::new(name, &script.text, error.span, &error.kind)
+                .notes(error.notes())
             })
             .collect::<Vec<Diagnostic>>(),
         }
         .build(),
         Failure::Import(error) => error,
-      }
-    })
+      },
+    )
   }
 
   pub(crate) fn define(&mut self, name: &str, value: Value) -> Result {
@@ -117,7 +119,7 @@ impl Vm {
         "prelude.fy",
         include_str!("prelude.fy"),
         Namespace::default(),
-        true,
+        Origin::Prelude,
       )
       .unwrap();
 
@@ -135,7 +137,7 @@ impl Vm {
           binding => binding,
         };
 
-        (name, binding)
+        (name.text, binding)
       },
     ));
 
@@ -292,6 +294,7 @@ impl Vm {
       main: Namespace::default(),
       modules: BTreeMap::new(),
       names: IndexSet::new(),
+      origins: Vec::new(),
       output: Box::new(io::stdout()),
       persistent: Vec::new(),
       prototypes: Table::default(),

@@ -2,73 +2,67 @@ use super::*;
 
 mod definitions;
 mod forms;
+mod macros;
 mod names;
 mod patterns;
 mod quotes;
 
 type Result<T = (), E = CompileError> = std::result::Result<T, E>;
 
-type Import = ((String, Span), Binding, SymbolKind);
+type Import = ((Name, Span), Binding, SymbolKind);
 
-type Names = Vec<(String, Span)>;
+type Names = Vec<(Name, Span)>;
 
 pub(crate) struct Analyzer<'a, E: Environment> {
+  budget: usize,
+  depth: usize,
   environment: &'a mut E,
   errors: Vec<CompileError>,
+  expansions: Vec<Expansion>,
   failures: Vec<(Span, E::Error)>,
   functions: Vec<Vec<Rc<Variable>>>,
-  globals: BTreeMap<String, SymbolId>,
+  globals: BTreeMap<Name, SymbolId>,
   index: Index,
   namespace: Namespace,
-  pending: BTreeSet<String>,
+  origin: Origin,
+  pending: BTreeSet<Name>,
   scope: Span,
-  scopes: Vec<BTreeMap<String, Rc<Variable>>>,
+  scopes: Vec<BTreeMap<Name, Rc<Variable>>>,
   tolerant: bool,
 }
 
 impl<'a, E: Environment> Analyzer<'a, E> {
+  const BUDGET: usize = 1 << 20;
+
+  const MAX_DEPTH: usize = 256;
+
   pub(crate) fn analyze(
     mut self,
     module: &Module,
   ) -> (Lambda, Analysis<E::Error>) {
-    let data = self.flatten(&module.data);
+    let mut level = Level::Top(BTreeSet::new());
 
-    let mut declared = BTreeSet::new();
+    let statements = self.unfold(
+      Self::statements(module.data.iter().map(Cow::Borrowed).collect(), &[]),
+      &mut level,
+      &mut BTreeSet::new(),
+    );
 
-    for datum in &data {
-      if let Some((CoreForm::Import, items)) = self.core(datum) {
-        match self.import(items, datum.span) {
-          Ok(bindings) => {
-            for ((name, span), binding, kind) in bindings {
-              if declared.insert(name.clone()) {
-                self.symbol_global(&name, span, kind, None);
-                self.namespace.bindings.insert(name, binding);
-              } else {
-                self.errors.push(Self::error(
-                  CompileErrorKind::Duplicate { name },
-                  span,
-                ));
-              }
-            }
-          }
-          Err(error) => self.errors.push(error),
-        }
-
-        if !self.tolerant && !self.failures.is_empty() {
-          break;
-        }
-      }
-    }
-
-    let data = if self.tolerant || self.failures.is_empty() {
-      data
+    let statements = if self.tolerant || self.failures.is_empty() {
+      statements
     } else {
       Vec::new()
     };
 
-    for datum in &data {
-      if let Err(error) = self.declare(datum, &mut declared) {
-        self.errors.push(error);
+    if let Level::Top(mut declared) = level {
+      for Statement { datum, expansions } in &statements {
+        let result = self.expanding(expansions.clone(), |this| {
+          this.declare(datum, &mut declared)
+        });
+
+        if let Err(error) = result {
+          self.report(error);
+        }
       }
     }
 
@@ -76,10 +70,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     let mut expressions = Vec::new();
 
-    for datum in &data {
-      match self.isolate(datum.span, |this| this.statement(datum)) {
+    for Statement { datum, expansions } in &statements {
+      let result = self.expanding(expansions.clone(), |this| {
+        this.isolate(datum.span, |this| this.statement(datum))
+      });
+
+      match result {
         Ok(expression) => expressions.push(expression),
-        Err(error) => self.errors.push(error),
+        Err(error) => self.report(error),
       }
     }
 
@@ -162,7 +160,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let (function, arguments) = items.split_first().unwrap();
 
     if let DatumKind::Symbol(name) = &function.kind
-      && let Some(operator) = Operator::from_name(name)
+      && let Some(operator) = Operator::from_name(&name.text)
       && let [left, right] = arguments
       && ![left, right].iter().any(|datum| {
         matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
@@ -179,7 +177,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
 
     if let DatumKind::Symbol(name) = &function.kind
-      && let Some(intrinsic) = Intrinsic::from_name(name)
+      && let Some(intrinsic) = Intrinsic::from_name(&name.text)
       && arguments.len() == intrinsic.arity()
       && !arguments.iter().any(|datum| {
         matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
@@ -234,7 +232,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return None;
     };
 
-    let form = CoreForm::from_name(name)?;
+    let form = CoreForm::from_name(&name.text)?;
 
     self.lookup(name).is_none().then_some((form, items))
   }
@@ -264,16 +262,26 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   }
 
   fn error(kind: CompileErrorKind, span: Span) -> CompileError {
-    CompileError { kind, span }
+    CompileError::new(kind, span)
   }
 
   fn expression(&mut self, datum: &Datum) -> Expression {
+    self.depth += 1;
+
     let kind = self
-      .isolate(datum.span, |this| this.expression_kind(datum))
+      .isolate(datum.span, |this| {
+        if this.depth > Self::MAX_DEPTH {
+          return Self::fail(CompileErrorKind::Nested, datum.span);
+        }
+
+        this.expression_kind(datum)
+      })
       .unwrap_or_else(|error| {
-        self.errors.push(error);
+        self.report(error);
         ExpressionKind::Constant(Literal::Nil)
       });
+
+    self.depth -= 1;
 
     Expression {
       kind,
@@ -305,9 +313,15 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Self::fail(CompileErrorKind::EmptyForm, span);
         }
 
-        match self.core(datum) {
-          Some((form, items)) => self.core_form(form, items, span)?,
-          None => self.call(items)?,
+        if let Some((form, items)) = self.core(datum) {
+          self.core_form(form, items, span)?
+        } else if let Some((expansion, datum)) = self.expand(datum)? {
+          let expansions =
+            self.expansions.iter().cloned().chain([expansion]).collect();
+
+          self.expanding(expansions, |this| Ok(this.expression(&datum).kind))?
+        } else {
+          self.call(items)?
         }
       }
       DatumKind::Integer(value) => {
@@ -406,18 +420,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Err(Self::error(kind, span))
   }
 
-  fn flatten<'d>(&self, data: &'d [Datum]) -> Vec<&'d Datum> {
-    data
-      .iter()
-      .flat_map(|datum| match self.core(datum) {
-        Some((CoreForm::Begin, items)) if !items.is_empty() => {
-          self.flatten(items)
-        }
-        _ => vec![datum],
-      })
-      .collect()
-  }
-
   fn is_capitalized(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase())
   }
@@ -451,10 +453,12 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     if let Some(value) = value {
       Ok(self.expression(value))
     } else {
-      self.occurrence(name, label, true);
+      let name = Name::from(name);
+
+      self.occurrence(&name, label, true);
 
       Ok(Expression {
-        kind: self.symbol(name, label)?,
+        kind: self.symbol(&name, label)?,
         span: label,
       })
     }
@@ -472,16 +476,21 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   pub(crate) fn new(
     environment: &'a mut E,
     namespace: Namespace,
+    origin: Origin,
     tolerant: bool,
   ) -> Self {
     Self {
+      budget: Self::BUDGET,
+      depth: 0,
       environment,
       errors: Vec::new(),
+      expansions: Vec::new(),
       failures: Vec::new(),
       functions: Vec::new(),
       globals: BTreeMap::new(),
       index: Index::default(),
       namespace,
+      origin,
       pending: BTreeSet::new(),
       scope: Span::default(),
       scopes: Vec::new(),
@@ -498,7 +507,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
   fn scoped<T>(
     &mut self,
-    variables: BTreeMap<String, Rc<Variable>>,
+    variables: BTreeMap<Name, Rc<Variable>>,
     f: impl FnOnce(&mut Self) -> Result<T>,
   ) -> Result<T> {
     self.isolate(self.scope, |this| {
@@ -514,7 +523,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       Some((CoreForm::Define, items)) => self.define(items, false, span)?,
       Some((CoreForm::DefineOnce, items)) => self.define(items, true, span)?,
       Some((CoreForm::Export, items)) => self.export(items)?,
-      Some((CoreForm::Import, _)) => ExpressionKind::Constant(Literal::Nil),
+      Some((CoreForm::Import | CoreForm::Macro, _)) => {
+        ExpressionKind::Constant(Literal::Nil)
+      }
       Some((CoreForm::Struct, items)) => {
         self.structure_definition(items, span)?
       }
@@ -545,6 +556,7 @@ mod tests {
         &script,
         &module,
         Namespace::default(),
+        Origin::Main,
         &mut TestEnvironment::default(),
       ) else {
         panic!("{source} compiled");
@@ -618,9 +630,70 @@ mod tests {
       "~define~ can only be used at the top of a file or body",
     );
     case(
+      "(macro (f))",
+      "(macro (f))",
+      "expected ~(macro (name pattern ...) body ...)~",
+    );
+    case(
+      "(macro (F) 1)",
+      "F",
+      "only structs can have capitalized names",
+    );
+    case("(macro (else) 1)", "else", "~else~ can't be used as a name");
+    case(
+      "(macro f (g) => 1)",
+      "(g) => 1",
+      "expected ~(macro (name pattern ...) body ...)~",
+    );
+    case(
+      "(macro (f) 1) (define (f) 1)",
+      "f",
+      "~f~ is already defined",
+    );
+    case("(macro (f a a) 1)", "a", "~a~ is already defined");
+    case("(macro (f ...) 1)", "...", "~...~ can't be used here");
+    case(
+      "(macro (f a ... b ...) 1)",
+      "...",
+      "only one ~...~ is allowed here",
+    );
+    case(
+      "(macro (f a ...) a)",
+      "a",
+      "~a~ can match several values, follow it with ~...~",
+    );
+    case("(macro (f) ,1)", ",1", "code can't run in a macro yet");
+    case(
+      "(macro (f) 1) f",
+      "f",
+      "~f~ is a macro and can't be used as a value",
+    );
+    case(
+      "(fn () (macro (f) 1))",
       "(macro (f) 1)",
-      "(macro (f) 1)",
-      "macros are not supported yet",
+      "~macro~ can only be used at the top of a file",
+    );
+    case("(macro (f a) 1) (f)", "(f)", "expected ~(f a)~");
+    case(
+      "(macro f (f) => 1 (f [a]) => a) (f 1)",
+      "(f 1)",
+      "expected ~(f)~ or ~(f [a])~",
+    );
+    case("(macro (f) (f)) (f)", "(f)", "macros expand too deeply");
+    case(
+      "(macro (f a) (f [a])) (f 1)",
+      "(f 1)",
+      "macros expand too deeply",
+    );
+    case(
+      "(macro (f a) (f (a a))) (f 1)",
+      "(f 1)",
+      "macros expand to too much code",
+    );
+    case(
+      "(macro (f a ... & [b ...]) [[a b] ...]) (f 1 & [2 3])",
+      "(f 1 & [2 3])",
+      "values repeated together must have the same length",
     );
     case(
       "(fn ([a & b c]) 1)",
@@ -657,7 +730,8 @@ mod tests {
     fn case(source: &str, expected: &[(&str, SymbolKind, &[usize])]) {
       let module = fy_syntax::parse("foo", source).unwrap();
 
-      let index = analyze(&module, &mut TestEnvironment::default()).index;
+      let index =
+        analyze(&module, Origin::Main, &mut TestEnvironment::default()).index;
 
       assert_eq!(
         index
@@ -727,7 +801,7 @@ mod tests {
     let module = fy_syntax::parse("foo", "(fn (x) (+ a (if x)) x b)").unwrap();
 
     assert_eq!(
-      analyze(&module, &mut TestEnvironment::default())
+      analyze(&module, Origin::Main, &mut TestEnvironment::default())
         .errors
         .into_iter()
         .map(|error| error.kind.to_string())

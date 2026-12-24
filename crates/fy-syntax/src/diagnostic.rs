@@ -4,6 +4,7 @@ use super::*;
 pub struct Diagnostic {
   pub message: String,
   pub name: String,
+  pub notes: Vec<String>,
   pub source: Rc<str>,
   pub span: Span,
 }
@@ -18,9 +19,15 @@ impl Diagnostic {
     Self {
       message: message.to_string(),
       name: name.into(),
+      notes: Vec::new(),
       source: source.clone(),
       span,
     }
+  }
+
+  #[must_use]
+  pub fn notes(self, notes: Vec<String>) -> Self {
+    Self { notes, ..self }
   }
 }
 
@@ -31,6 +38,7 @@ impl Display for Diagnostic {
       name,
       source,
       span,
+      ..
     } = self;
 
     let before = &source[..span.start];
