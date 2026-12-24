@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
 ### Added
 
@@ -8,7 +8,7 @@
   bytecode
 - Macros written as patterns and templates, which never confuse their names with
   yours
-- A runtime you can put in a Rust program, with a moving garbage collector
+- A library, `fy`, to put in a Rust program, with a moving garbage collector
 - Lending: give a script a mutable borrow of your struct for the length of one
   scope
 - Errors that point at the code, suggest the name you meant and show the calls
@@ -16,7 +16,8 @@
 - Limits on how long a script may run and how much memory it may use
 - `(read-line)`, to read input
 - `(sleep seconds)` and `(clear)`, for programs you run yourself
-- `fy <file>` to run a program, and `fy` on its own for a REPL
+- A command, installed from `fy-cli`: `fy <file>` to run a program, and `fy` on
+  its own for a REPL
 - `fy fmt`, a formatter with no options
 - `fy server`, a language server with errors, completion, hover, go to
   definition, references, rename, formatting, an outline and folding
