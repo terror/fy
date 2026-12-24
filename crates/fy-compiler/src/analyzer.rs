@@ -48,22 +48,26 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       &mut BTreeSet::new(),
     );
 
-    let statements = if self.tolerant || self.failures.is_empty() {
+    let mut statements = if self.tolerant || self.failures.is_empty() {
       statements
     } else {
       Vec::new()
     };
 
     if let Level::Top(mut declared) = level {
-      for Statement { datum, expansions } in &statements {
+      statements.retain(|Statement { datum, expansions }| {
         let result = self.expanding(expansions.clone(), |this| {
           this.declare(datum, &mut declared)
         });
 
-        if let Err(error) = result {
-          self.report(error);
-        }
-      }
+        let Err(error) = result else {
+          return true;
+        };
+
+        self.report(error);
+
+        !matches!(self.core(datum), Some((CoreForm::Struct, _)))
+      });
     }
 
     self.functions.push(Vec::new());
@@ -638,6 +642,11 @@ mod tests {
       "(+ 1 (define x 1))",
       "(define x 1)",
       "~define~ can only be used at the top of a file or body",
+    );
+    case(
+      "(struct Foo a) (struct Foo a b)",
+      "Foo",
+      "~Foo~ is already defined",
     );
     case(
       "(macro (f))",

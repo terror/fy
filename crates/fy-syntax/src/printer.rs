@@ -44,7 +44,10 @@ impl<'a> Printer<'a> {
       | DatumKind::Integer(_)
       | DatumKind::Nil
       | DatumKind::String(_)
-      | DatumKind::Symbol(_) => self.output.push_str(span.text(self.source)),
+      | DatumKind::Symbol(_) => {
+        self.output.push_str(span.text(self.source));
+        self.comments.retain(|comment| comment.start >= span.end);
+      }
       DatumKind::Arm { pattern, result } => {
         let indent = self.column() + 2;
 
@@ -328,6 +331,10 @@ mod tests {
     case("(foo ; bar\n)", "(foo ; bar\n  )\n");
     case("(; foo\nbar)", "(; foo\n  bar)\n");
     case("(foo #;(bar  baz) bob)", "(foo #;(bar  baz) bob)\n");
+    case(
+      "\"{(foo #;bar baz)}\" ; bob",
+      "\"{(foo #;bar baz)}\" ; bob\n",
+    );
     case("(foo\n;bar\nbaz)", "(foo\n  ;bar\n  baz)\n");
     case("(foo ;bar\rbaz)", "(foo ;bar\n  baz)\n");
   }
