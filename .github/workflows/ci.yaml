@@ -41,6 +41,22 @@ jobs:
     - name: Check /bin scripts
       run: shellcheck bin/*
 
+  miri:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions-rust-lang/setup-rust-toolchain@v1
+      with:
+        toolchain: nightly
+        components: miri, rust-src
+
+    - uses: Swatinem/rust-cache@v2
+
+    - name: Miri
+      run: cargo miri test
+
   msrv:
     runs-on: ubuntu-latest
 

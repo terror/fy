@@ -50,6 +50,10 @@ install-dev-deps:
 publish:
   ./bin/publish
 
+[group: 'test']
+miri:
+  cargo +nightly miri test
+
 [group: 'dev']
 run *args:
   cargo run {{ args }}
