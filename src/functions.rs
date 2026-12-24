@@ -28,7 +28,9 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
     .write((name.as_str(), Source::from(source.as_ref())), &mut buffer)
     .unwrap();
 
-  String::from_utf8(buffer).unwrap()
+  String::from_utf8(buffer)
+    .unwrap()
+    .replacen("Error", "error", 1)
 }
 
 pub fn run() -> ExitCode {

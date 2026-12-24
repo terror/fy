@@ -122,7 +122,7 @@ fn fmt_syntax_error() {
     .argument("fmt")
     .argument("foo.fy")
     .stderr(
-      "Error: calls are written `(bar ...)`
+      "error: calls are written `(bar ...)`
    ╭─[ foo.fy:2:3 ]
    │
  2 │   bar(1))
