@@ -658,6 +658,7 @@ impl<'a> Parser<'a> {
         if self.position == self.source.len()
           && self.unclosed.is_none()
           && !self.aborted
+          && !self.errors.iter().any(SyntaxError::is_open_ended)
           && node.kind() == bracket.kind().into() =>
       {
         Some((node, self.errors))

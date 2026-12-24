@@ -129,6 +129,10 @@ impl<'a> Printer<'a> {
     }
   }
 
+  fn lines(text: &str) -> usize {
+    text.replace("\r\n", "\n").matches(['\n', '\r']).count()
+  }
+
   pub(crate) fn new(source: &'a str) -> Self {
     Self {
       comments: VecDeque::new(),
@@ -144,7 +148,7 @@ impl<'a> Printer<'a> {
   }
 
   fn overflows(&self, datum: &Datum) -> bool {
-    if self.width == usize::MAX || datum.span.text(self.source).contains('\n') {
+    if self.width == usize::MAX {
       return false;
     }
 
@@ -156,7 +160,8 @@ impl<'a> Printer<'a> {
 
     printer.datum(datum);
 
-    self.column() + printer.output.chars().count() > self.width
+    !printer.output.contains('\n')
+      && self.column() + printer.output.chars().count() > self.width
   }
 
   pub(crate) fn print(mut self, module: Module) -> String {
@@ -203,7 +208,7 @@ impl<'a> Printer<'a> {
     while let Some(comment) =
       self.comments.pop_front_if(|comment| comment.start < next)
     {
-      let lines = self.source[previous..comment.start].matches('\n').count();
+      let lines = Self::lines(&self.source[previous..comment.start]);
 
       if !self.output.is_empty()
         && (position != Position::First || commented.is_some())
@@ -224,7 +229,7 @@ impl<'a> Printer<'a> {
       previous = comment.end;
     }
 
-    let lines = self.source[previous..next].matches('\n').count();
+    let lines = Self::lines(&self.source[previous..next]);
 
     match (position, commented) {
       (Position::First | Position::Last, None)
@@ -324,6 +329,7 @@ mod tests {
     case("(; foo\nbar)", "(; foo\n  bar)\n");
     case("(foo #;(bar  baz) bob)", "(foo #;(bar  baz) bob)\n");
     case("(foo\n;bar\nbaz)", "(foo\n  ;bar\n  baz)\n");
+    case("(foo ;bar\rbaz)", "(foo ;bar\n  baz)\n");
   }
 
   #[test]
@@ -358,6 +364,10 @@ mod tests {
     );
     case(
       &format!("[{long} {long} {long}]"),
+      &format!("[{long}\n {long}\n {long}]\n"),
+    );
+    case(
+      &format!("[{long} {long} {long}\n]"),
       &format!("[{long}\n {long}\n {long}]\n"),
     );
     case(

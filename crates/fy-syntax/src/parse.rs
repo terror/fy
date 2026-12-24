@@ -26,7 +26,7 @@ impl Parse {
   }
 
   fn reparse(&self, edit: &Edit) -> Option<Self> {
-    if self.recovered {
+    if self.recovered || self.errors.iter().any(SyntaxError::is_open_ended) {
       return None;
     }
 
@@ -85,6 +85,8 @@ impl Parse {
       .iter()
       .filter(|error| {
         error.span == span
+          || error.span.start == span.start
+            && matches!(error.kind, SyntaxErrorKind::Adjacent { .. })
           || error.span.start < span.start
           || error.span.end > span.end
       })
@@ -137,11 +139,14 @@ mod tests {
       "{(a) b: (c)} [(d e) (f g)]",
       "(a [b )] c) r\"d\"",
       "(a\n(b)\n(c",
+      "(a [b] c)",
+      "(a) r#\"b\" r\"c d",
     ];
 
     let insertions = [
       "", "(", ")", "[", "]", "{", "}", "\"", "\"\"\"", ";", "#;", "'", ",@",
       ":", ".", "&", "=>", "...", " ", "\n", "x", "1", "\\", "(x)", "\n(",
+      "r\"", "r#\"", "\"#",
     ];
 
     for source in sources {
