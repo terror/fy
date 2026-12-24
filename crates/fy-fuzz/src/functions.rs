@@ -126,6 +126,40 @@ pub fn observe(input: &[u8]) {
   same(evaluate(&source, Vm::new()), evaluate(&source, vm), &source);
 }
 
+pub fn replay(input: &[u8]) {
+  let source = generate(input);
+
+  let entries = Rc::new(RefCell::new(Vec::new()));
+
+  let recorded = entries.clone();
+
+  let mut vm = Vm::new();
+
+  vm.record(move |entry| {
+    recorded.borrow_mut().push(entry);
+    Ok(())
+  })
+  .unwrap();
+
+  let (expected, expected_output) = evaluate(&source, vm);
+
+  let mut vm = Vm::with_config(Config { stress: true });
+
+  let output = Output::default();
+
+  vm.fuel(Some(FUEL));
+
+  vm.output(output.clone());
+
+  let actual = vm.scope(|scope| scope.replay(entries.take(), None));
+
+  same(
+    (expected.map(|_| String::new()), expected_output),
+    (actual.map(|()| String::new()), output.text()),
+    &source,
+  );
+}
+
 pub fn run(source: &str) {
   let mut vm = Vm::new();
 
@@ -243,6 +277,11 @@ mod tests {
       input in prop::collection::vec(any::<u8>(), 0..500),
     ) {
       observe(&input);
+    }
+
+    #[test]
+    fn replays_match(input in prop::collection::vec(any::<u8>(), 0..500)) {
+      replay(&input);
     }
 
     #[test]

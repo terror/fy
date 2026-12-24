@@ -25,6 +25,8 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     name: String,
   },
+  #[snafu(display("the program doesn't match its recording"))]
+  Diverged { backtrace: Option<Backtrace> },
   #[snafu(display("division by zero"))]
   DivisionByZero { backtrace: Option<Backtrace> },
   #[snafu(display("`{name}:` is given more than once"))]
@@ -149,6 +151,13 @@ pub enum Error {
     message: String,
     value: Root,
   },
+  #[snafu(display("failed to record"))]
+  Record {
+    backtrace: Option<Backtrace>,
+    source: io::Error,
+  },
+  #[snafu(display("the recording ends here"))]
+  RecordingEnd { backtrace: Option<Backtrace> },
   #[snafu(display("too much recursion"))]
   Recursion { backtrace: Option<Backtrace> },
   #[snafu(display(
@@ -172,6 +181,8 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     diagnostics: Vec<Diagnostic>,
   },
+  #[snafu(display("host functions can't run in a replay"))]
+  Unavailable { backtrace: Option<Backtrace> },
   #[snafu(display("`{name}` is a method of `{class}` and must be called"))]
   UncalledMethod {
     backtrace: Option<Backtrace>,
@@ -213,6 +224,11 @@ pub enum Error {
     function: String,
     name: String,
   },
+  #[snafu(display("{what} can't be recorded"))]
+  Unrecordable {
+    backtrace: Option<Backtrace>,
+    what: String,
+  },
   #[snafu(display("type `{name}` is not registered"))]
   UnregisteredType {
     backtrace: Option<Backtrace>,
@@ -245,9 +261,13 @@ impl Error {
   pub(crate) fn is_fatal(&self) -> bool {
     matches!(
       self,
-      Self::Interrupted { .. }
+      Self::Diverged { .. }
+        | Self::Interrupted { .. }
         | Self::OutOfFuel { .. }
         | Self::OutOfMemory { .. }
+        | Self::Record { .. }
+        | Self::RecordingEnd { .. }
+        | Self::Unrecordable { .. }
     )
   }
 

@@ -5,7 +5,7 @@ impl Vm {
   const MAX_SHOWN: usize = 64;
   const MAX_TEXT: usize = 200;
 
-  fn calls(&self, frame: &Frame, depth: usize) -> Vec<Call> {
+  pub(super) fn calls(&self, frame: &Frame, depth: usize) -> Vec<Call> {
     let innermost = self.frames.len();
 
     iter::once((innermost, frame))
@@ -21,15 +21,23 @@ impl Vm {
 
         let function = self.roots[frame.base - 1];
 
+        let position =
+          prototype.spans[frame.position.previous()].position(&script.text);
+
         Call {
           frame: *frame,
           function: prototype.name.clone(),
           global: self.globals.position(|value| *value == function),
           index,
           name: script.name.clone(),
-          position: prototype.spans[frame.position.previous()]
-            .position(&script.text),
+          position,
           restartable: index >= depth && !prototype.toplevel,
+          text: script
+            .text
+            .lines()
+            .nth(position.0 - 1)
+            .unwrap_or_default()
+            .into(),
           variables: self.variables(frame),
         }
       })
@@ -62,12 +70,15 @@ impl Vm {
 
     let handlers = mem::take(&mut self.handlers);
 
+    let tape = mem::take(&mut self.tape);
+
     let value = self.scope(|scope| f(monitor.as_ref(), scope));
 
     self.busy = busy;
     self.caught = caught;
     self.fuel = fuel;
     self.handlers = handlers;
+    self.tape = tape;
 
     Some(value)
   }

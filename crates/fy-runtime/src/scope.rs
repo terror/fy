@@ -171,6 +171,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     let namespace = self.vm.namespace_of(&origin)?.clone();
 
+    self.vm.tape.record(|| Entry::Run {
+      name: name.into(),
+      source: source.into(),
+    })?;
+
     let program =
       self
         .vm
@@ -337,6 +342,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     ensure! {
       self.vm.classes.contains_key(&TypeId::of::<T>()),
       error::UnregisteredType { name: type_name::<T>() },
+    }
+
+    ensure! {
+      matches!(self.vm.tape, Tape::Off),
+      error::Unrecordable { what: "lending" },
     }
 
     let index = self.vm.intern(name);

@@ -74,17 +74,10 @@ impl Vm {
     self.builtin("read-line", |scope, arguments| {
       let [] = crate::arguments(arguments)?;
 
-      let mut line = String::new();
-
-      let count = scope.vm.input.read_line(&mut line).context(error::Input)?;
-
-      if count == 0 {
-        return scope.value(());
+      match scope.vm.read_line()? {
+        None => scope.value(()),
+        Some(line) => scope.value(line),
       }
-
-      let line = line.strip_suffix('\n').unwrap_or(&line);
-
-      scope.value(line.strip_suffix('\r').unwrap_or(line))
     });
 
     for intrinsic in Intrinsic::ALL

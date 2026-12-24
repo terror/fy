@@ -33,12 +33,12 @@ impl Vm {
     };
 
     for program in programs {
-      self.record(&program);
+      self.remember(&program);
       self.execute(program.prototype, &[])?;
       self.roots.pop();
     }
 
-    self.record(program);
+    self.remember(program);
 
     Ok(())
   }
@@ -66,16 +66,6 @@ impl Vm {
             if Rc::ptr_eq(&self.prototypes[prototype].script, script)
         )
       )
-  }
-
-  pub(crate) fn record(&mut self, program: &Program) {
-    let script = self.prototypes[program.prototype].script.clone();
-
-    self
-      .definitions
-      .extend(program.definitions.iter().map(|definition| {
-        (definition.index, (script.clone(), definition.clone()))
-      }));
   }
 
   fn reexpand(
@@ -114,6 +104,16 @@ impl Vm {
     }
 
     Ok(programs)
+  }
+
+  pub(crate) fn remember(&mut self, program: &Program) {
+    let script = self.prototypes[program.prototype].script.clone();
+
+    self
+      .definitions
+      .extend(program.definitions.iter().map(|definition| {
+        (definition.index, (script.clone(), definition.clone()))
+      }));
   }
 }
 

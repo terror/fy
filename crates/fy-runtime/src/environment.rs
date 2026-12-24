@@ -64,12 +64,7 @@ impl Environment for Vm {
       None => {}
     }
 
-    let loader = self
-      .loader
-      .clone()
-      .context(error::UndefinedModule { module })?;
-
-    let source = loader(module)?;
+    let source = self.load(module)?;
 
     self.modules.insert(module.into(), ModuleState::Loading);
 
@@ -82,7 +77,7 @@ impl Environment for Vm {
         &[],
       )
       .and_then(|program| {
-        self.record(&program);
+        self.remember(&program);
         self.execute(program.prototype, &[])?;
         self.roots.pop();
         Ok(program.namespace)

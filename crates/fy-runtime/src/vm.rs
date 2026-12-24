@@ -36,7 +36,9 @@ pub struct Vm {
   pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
   pub(crate) roots: Vec<Value>,
   pub(crate) structures: Table<StructureId, Structure>,
+  pub(crate) tape: Tape,
   pub(crate) ticks: u64,
+  pub(crate) tracer: Option<Tracer>,
 }
 
 impl Default for Vm {
@@ -260,9 +262,14 @@ impl Vm {
   ) -> Result {
     self.define(name, Value::function(self.functions.next()))?;
 
-    self.functions.push((name.into(), Native::new(function)));
+    self.functions.push((
+      name.into(),
+      Native::new(move |scope, arguments| {
+        scope.host(|scope| function(scope, arguments))
+      }),
+    ));
 
-    Ok(())
+    self.tape.record(|| Entry::Function(name.into()))
   }
 
   pub fn register<T: 'static>(&mut self, host_type: HostType<T>) -> Result {
@@ -390,7 +397,9 @@ impl Vm {
       prototypes: Table::default(),
       roots: Vec::new(),
       structures: Table::default(),
+      tape: Tape::Off,
       ticks: 0,
+      tracer: None,
     };
 
     vm.load_builtins();

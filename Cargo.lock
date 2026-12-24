@@ -483,6 +483,7 @@ dependencies = [
  "fy-syntax",
  "indexmap",
  "pretty_assertions",
+ "serde",
  "snafu",
 ]
 

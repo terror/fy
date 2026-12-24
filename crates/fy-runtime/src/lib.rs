@@ -32,7 +32,7 @@ use {
     borrow::Cow,
     cell::Cell,
     cmp::{self, Ordering},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Display, Formatter},
     hash::{BuildHasher, Hasher, RandomState},
     io::{self, BufRead, Write},
@@ -47,6 +47,8 @@ use {
       atomic::{self, AtomicBool, AtomicU64},
     },
   },
+  tape::Tape,
+  tracer::Tracer,
   unpacked::Unpacked,
   value::Value,
 };
@@ -57,11 +59,11 @@ use std::panic::{self, AssertUnwindSafe};
 pub use fy_syntax::{Diagnostic, Note, Span};
 
 pub use {
-  call::Call, config::Config, context::Context, error::Error,
+  call::Call, config::Config, context::Context, entry::Entry, error::Error,
   from_value::FromValue, function::Function, functions::arguments,
   handle::Handle, host_type::HostType, interrupt::Interrupt,
   into_value::IntoValue, kind::Kind, method::Method, monitor::Monitor,
-  present::Present, restart::Restart, root::Root, scope::Scope,
+  plain::Plain, present::Present, restart::Restart, root::Root, scope::Scope,
   variable::Variable, vm::Vm,
 };
 
@@ -76,6 +78,7 @@ mod config;
 mod context;
 mod count;
 mod definitions;
+mod entry;
 mod environment;
 mod error;
 mod frame;
@@ -104,12 +107,16 @@ mod number;
 mod object;
 mod piece;
 mod place;
+mod plain;
 mod present;
 mod projection;
+mod recordings;
 mod restart;
 mod resumption;
 mod root;
 mod scope;
+mod tape;
+mod tracer;
 mod unpacked;
 mod value;
 mod values;

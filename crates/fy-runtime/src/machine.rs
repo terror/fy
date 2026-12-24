@@ -63,7 +63,11 @@ impl Vm {
     }))
   }
 
-  fn dispatch(&mut self, frame: &mut Frame, depth: usize) -> Result {
+  fn dispatch<const TRACED: bool>(
+    &mut self,
+    frame: &mut Frame,
+    depth: usize,
+  ) -> Result {
     let mut prototype = self.prototypes[frame.prototype].clone();
 
     let mut base = frame.base;
@@ -76,6 +80,10 @@ impl Vm {
       position = position.next();
 
       frame.position = position;
+
+      if TRACED {
+        self.step(frame, &prototype, depth)?;
+      }
 
       match instruction {
         Instruction::Access(name) => {
@@ -498,6 +506,12 @@ impl Vm {
     }
   }
 
+  #[cold]
+  #[inline(never)]
+  fn dispatch_traced(&mut self, frame: &mut Frame, depth: usize) -> Result {
+    self.dispatch::<true>(frame, depth)
+  }
+
   fn global_value(&self, index: GlobalId) -> Result<Value> {
     let value = self.globals[index];
 
@@ -524,6 +538,13 @@ impl Vm {
   fn run(&mut self, mut frame: Frame) -> Result {
     ensure!(self.depth < Self::MAX_DEPTH, error::Recursion);
 
+    ensure! {
+      !matches!(self.tape, Tape::Record { inside: true, .. }),
+      error::Unrecordable { what: "a host function that runs code" },
+    }
+
+    let traced = self.tracer.is_some() && !self.busy;
+
     self.depth += 1;
 
     let depth = self.frames.len();
@@ -531,7 +552,13 @@ impl Vm {
     let handlers = self.handlers.len();
 
     let result = loop {
-      let Err(error) = self.dispatch(&mut frame, depth) else {
+      let result = if traced {
+        self.dispatch_traced(&mut frame, depth)
+      } else {
+        self.dispatch::<false>(&mut frame, depth)
+      };
+
+      let Err(error) = result else {
         break Ok(());
       };
 
@@ -576,6 +603,34 @@ impl Vm {
     self.depth -= 1;
 
     result
+  }
+
+  fn step(
+    &mut self,
+    frame: &Frame,
+    prototype: &Prototype,
+    depth: usize,
+  ) -> Result {
+    let Some(tracer) = &mut self.tracer else {
+      return Ok(());
+    };
+
+    if prototype.script.origin == Origin::Prelude
+      || !tracer.advance(
+        self.frames.len(),
+        frame.prototype,
+        prototype,
+        frame.position.previous(),
+      )
+    {
+      return Ok(());
+    }
+
+    let calls = self.calls(frame, depth);
+
+    self.monitored(|monitor, scope| monitor.stop(scope, &calls));
+
+    Err(error::Interrupted.build())
   }
 
   #[cold]

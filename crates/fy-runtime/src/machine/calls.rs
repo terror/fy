@@ -326,6 +326,8 @@ impl Vm {
     Ok(())
   }
 
+  #[expect(clippy::inline_always)]
+  #[inline(always)]
   pub(super) fn prepare(
     &mut self,
     start: usize,
