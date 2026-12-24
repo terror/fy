@@ -30,6 +30,11 @@ const GROUPS = [
         text: 'Change a program while it runs, and carry on after an error.',
       },
       {
+        name: 'Time travel',
+        page: 'reference/tools',
+        text: 'Record a run and step backwards from a bug.',
+      },
+      {
         name: 'Tools',
         page: 'reference/tools',
         text: 'A REPL, a formatter with no options and a language server.',
@@ -44,10 +49,6 @@ const GROUPS = [
   },
   {
     items: [
-      {
-        name: 'Time travel',
-        text: 'Record a run and step backwards from a bug.',
-      },
       {
         name: 'Machine code',
         text: 'Compile scripts to native code.',
