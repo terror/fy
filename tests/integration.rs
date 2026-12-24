@@ -1,0 +1,119 @@
+use {
+  executable_path::executable_path,
+  pretty_assertions::assert_eq,
+  std::{fs, process::Command, str},
+  tempfile::TempDir,
+};
+
+struct Test {
+  arguments: Vec<String>,
+  stderr: String,
+  stdout: String,
+  tempdir: TempDir,
+}
+
+impl Test {
+  fn argument(mut self, argument: &str) -> Self {
+    self.arguments.push(argument.into());
+    self
+  }
+
+  #[track_caller]
+  fn assert_file(self, path: &str, contents: &str) -> Self {
+    assert_eq!(
+      fs::read_to_string(self.tempdir.path().join(path)).unwrap(),
+      contents
+    );
+
+    self
+  }
+
+  #[track_caller]
+  fn failure(self) -> Self {
+    self.status(1)
+  }
+
+  fn new() -> Self {
+    Self::with_tempdir(TempDir::new().unwrap())
+  }
+
+  #[track_caller]
+  fn status(self, code: i32) -> Self {
+    let output = Command::new(executable_path("fy"))
+      .args(&self.arguments)
+      .current_dir(self.tempdir.path())
+      .env_remove("RUST_BACKTRACE")
+      .output()
+      .unwrap();
+
+    assert_eq!(str::from_utf8(&output.stderr).unwrap(), self.stderr);
+    assert_eq!(str::from_utf8(&output.stdout).unwrap(), self.stdout);
+    assert_eq!(output.status.code(), Some(code));
+
+    Self::with_tempdir(self.tempdir)
+  }
+
+  fn stderr(self, stderr: &str) -> Self {
+    Self {
+      stderr: stderr.into(),
+      ..self
+    }
+  }
+
+  #[track_caller]
+  fn success(self) -> Self {
+    self.status(0)
+  }
+
+  fn with_tempdir(tempdir: TempDir) -> Self {
+    Self {
+      arguments: Vec::new(),
+      stderr: String::new(),
+      stdout: String::new(),
+      tempdir,
+    }
+  }
+
+  fn write(self, path: &str, contents: &str) -> Self {
+    fs::write(self.tempdir.path().join(path), contents).unwrap();
+    self
+  }
+}
+
+#[test]
+fn fmt() {
+  Test::new()
+    .write("foo.fy", "( foo )")
+    .argument("fmt")
+    .argument("--check")
+    .argument("foo.fy")
+    .stderr("error: `foo.fy` is not formatted\n")
+    .failure()
+    .argument("fmt")
+    .argument("foo.fy")
+    .success()
+    .assert_file("foo.fy", "(foo)\n")
+    .argument("fmt")
+    .argument("--check")
+    .argument("foo.fy")
+    .success();
+}
+
+#[test]
+fn fmt_syntax_error() {
+  Test::new()
+    .write("foo.fy", "(foo\n  bar(1))")
+    .argument("fmt")
+    .argument("foo.fy")
+    .stderr(
+      "Error: calls are written `(bar ...)`
+   ╭─[ foo.fy:2:3 ]
+   │
+ 2 │   bar(1))
+   │   ─┬─  
+   │    ╰─── calls are written `(bar ...)`
+───╯
+",
+    )
+    .failure();
+}

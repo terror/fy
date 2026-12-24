@@ -52,7 +52,7 @@ publish:
 
 [group: 'test']
 miri:
-  cargo +nightly miri test
+  cargo +nightly miri test --lib --no-default-features
 
 [group: 'dev']
 run *args:

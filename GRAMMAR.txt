@@ -1,10 +1,11 @@
 program ::= { datum }
 
-datum ::= prefix datum | path | accessor | literal | list | map
+datum ::= prefix datum | path | accessor | marker | literal | list | map
 prefix ::= "'" | "`" | "," | ",@"
 
 path ::= ( symbol | form ) { "." symbol }
 accessor ::= "." symbol
+marker ::= "." | ":"
 
 form ::= "(" { arm | pair | spread | datum | "..." } ")"
 list ::= "[" { spread | datum | "..." } "]"

@@ -55,7 +55,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Miri
-      run: cargo miri test
+      run: cargo miri test --lib --no-default-features
 
   msrv:
     runs-on: ubuntu-latest

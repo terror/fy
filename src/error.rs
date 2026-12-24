@@ -37,6 +37,18 @@ pub enum Error {
   },
   #[snafu(display("list is empty"))]
   EmptyList { backtrace: Option<Backtrace> },
+  #[snafu(display("failed to read `{path}`"))]
+  FilesystemRead {
+    backtrace: Option<Backtrace>,
+    path: String,
+    source: io::Error,
+  },
+  #[snafu(display("failed to write `{path}`"))]
+  FilesystemWrite {
+    backtrace: Option<Backtrace>,
+    path: String,
+    source: io::Error,
+  },
   #[snafu(display("{message}"))]
   Host {
     backtrace: Option<Backtrace>,
@@ -58,6 +70,11 @@ pub enum Error {
   NotLent {
     backtrace: Option<Backtrace>,
     name: String,
+  },
+  #[snafu(display("{}", diagnostics.iter().map(Diagnostic::to_string).collect::<Vec<String>>().join("\n")))]
+  Syntax {
+    backtrace: Option<Backtrace>,
+    diagnostics: Vec<Diagnostic>,
   },
   #[snafu(display("`{name}` is a method of `{class}` and must be called"))]
   UncalledMethod {
@@ -81,6 +98,11 @@ pub enum Error {
     actual: Kind,
     backtrace: Option<Backtrace>,
     expected: Kind,
+  },
+  #[snafu(display("`{path}` is not formatted"))]
+  Unformatted {
+    backtrace: Option<Backtrace>,
+    path: String,
   },
   #[snafu(display("type `{name}` is not registered"))]
   UnregisteredType {
