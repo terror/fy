@@ -135,16 +135,24 @@ fn main() {
 
   if filter.is_empty() {
     let row = [
-      measure(fy_runtime::Vm::new),
-      measure(Steel::new),
-      measure(Rhai::new),
-      measure(Lua::new),
+      measure(|| {
+        fy_runtime::Vm::new().scope(|scope| {
+          scope.run("bench", "1").unwrap();
+        });
+      }),
+      measure(|| {
+        Steel::new()
+          .compile_and_run_raw_program("1".to_string())
+          .unwrap()
+      }),
+      measure(|| Rhai::new().eval::<i64>("1").unwrap()),
+      measure(|| Lua::new().load("return 1").eval::<i64>().unwrap()),
     ]
     .iter()
     .map(|duration| format!("{:.2} ms", duration.as_secs_f64() * 1e3))
     .collect::<Vec<String>>()
     .join(" | ");
 
-    println!("| start an engine | {row} |");
+    println!("| start and run `1` | {row} |");
   }
 }
