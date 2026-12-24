@@ -1987,6 +1987,19 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         _ => return Self::malformed(CoreForm::Struct, item.span),
       };
 
+      if Self::is_capitalized(field) {
+        return Self::fail(CompileErrorKind::Capitalized, span);
+      }
+
+      if matches!(field.as_str(), "_" | "else") {
+        return Self::fail(
+          CompileErrorKind::Reserved {
+            word: field.clone(),
+          },
+          span,
+        );
+      }
+
       let index = self.environment.intern(field);
 
       if fields.contains(&index) {
@@ -2400,6 +2413,12 @@ mod tests {
     );
     case("(struct foo)", "foo", "struct names must be capitalized");
     case("(struct Foo a a)", "a", "~a~ is already defined");
+    case(
+      "(struct Foo Bar)",
+      "Bar",
+      "only structs can have capitalized names",
+    );
+    case("(struct Foo _)", "_", "~_~ can't be used as a name");
     case(
       "(struct Foo a) (fn ((Foo a b)) 1)",
       "(Foo a b)",
