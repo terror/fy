@@ -3,7 +3,7 @@ use super::*;
 #[derive(Debug)]
 pub struct CallShape {
   pub arguments: Vec<Argument>,
-  pub name: Option<usize>,
+  pub name: Option<NameId>,
 }
 
 impl CallShape {

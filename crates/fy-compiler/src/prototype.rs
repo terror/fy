@@ -2,16 +2,16 @@ use super::*;
 
 #[derive(Debug)]
 pub struct Prototype {
-  pub calls: Vec<CallShape>,
-  pub captures: Vec<Capture>,
-  pub code: Vec<Instruction>,
-  pub entries: Vec<Vec<MapEntry>>,
-  pub labels: Vec<(usize, bool)>,
+  pub calls: Table<CallId, CallShape>,
+  pub captures: Table<CaptureId, Capture>,
+  pub code: Table<Address, Instruction>,
+  pub entries: Table<EntriesId, Vec<MapEntry>>,
+  pub labels: Vec<(NameId, bool)>,
   pub locals: usize,
   pub name: String,
-  pub names: Vec<usize>,
+  pub names: Vec<NameId>,
   pub positional: usize,
   pub rest: bool,
   pub script: Rc<Script>,
-  pub spans: Vec<Span>,
+  pub spans: Table<Address, Span>,
 }

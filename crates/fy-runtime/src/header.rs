@@ -3,13 +3,22 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Header {
   Cell,
-  Closure { captures: usize, prototype: usize },
+  Closure {
+    captures: usize,
+    prototype: PrototypeId,
+  },
   Entry,
   Forward(u64),
-  Instance { fields: usize, structure: usize },
+  Instance {
+    fields: usize,
+    structure: StructureId,
+  },
   Integer,
   Map(usize),
-  Node { bitmap: u32, children: usize },
+  Node {
+    bitmap: u32,
+    children: usize,
+  },
   Pair,
   Place,
   String(usize),
@@ -44,13 +53,13 @@ impl Header {
       Self::CELL => Self::Cell,
       Self::CLOSURE => Self::Closure {
         captures: count,
-        prototype: index,
+        prototype: PrototypeId::new(index),
       },
       Self::ENTRY => Self::Entry,
       Self::FORWARD => Self::Forward(payload),
       Self::INSTANCE => Self::Instance {
         fields: count,
-        structure: index,
+        structure: StructureId::new(index),
       },
       Self::INTEGER => Self::Integer,
       Self::MAP => Self::Map(usize::try_from(payload).unwrap()),
@@ -79,11 +88,11 @@ impl Header {
       Self::Closure {
         captures,
         prototype,
-      } => (Self::CLOSURE, indexed(prototype, captures)),
+      } => (Self::CLOSURE, indexed(prototype.index(), captures)),
       Self::Entry => (Self::ENTRY, 0),
       Self::Forward(address) => (Self::FORWARD, address),
       Self::Instance { fields, structure } => {
-        (Self::INSTANCE, indexed(structure, fields))
+        (Self::INSTANCE, indexed(structure.index(), fields))
       }
       Self::Integer => (Self::INTEGER, 0),
       Self::Map(length) => (Self::MAP, u64::try_from(length).unwrap()),

@@ -1,15 +1,17 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Unpacked {
-  Accessor(usize),
+  Accessor(NameId),
   Boolean(bool),
   EmptyList,
   Float(f64),
-  Function(usize),
+  Function(FunctionId),
   Integer(i64),
   Nil,
   Object(u64),
-  Slot(usize),
-  Structure(usize),
-  Symbol(usize),
+  Slot(NameId),
+  Structure(StructureId),
+  Symbol(NameId),
   Undefined,
 }

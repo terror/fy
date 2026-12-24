@@ -1,12 +1,12 @@
 use super::*;
 
-type Arguments = (Vec<Value>, Vec<(usize, Value)>);
+type Arguments = (Vec<Value>, Vec<(NameId, Value)>);
 
 impl Vm {
   const MAX_DEPTH: usize = 64;
   const MAX_FRAMES: usize = 1 << 18;
 
-  fn access(&mut self, object: Value, name: usize) -> Result<Value> {
+  fn access(&mut self, object: Value, name: NameId) -> Result<Value> {
     if let Unpacked::Object(address) = object.unpack() {
       match self.heap.get(address) {
         Object::Instance { fields, structure } => {
@@ -71,12 +71,12 @@ impl Vm {
 
   fn assign(&mut self, to: Target, base: usize, value: Value) {
     match to {
-      Target::Local(slot) => self.roots[base + usize::from(slot)] = value,
+      Target::Local(slot) => self.roots[base + slot.widen().index()] = value,
       Target::Stack => self.roots.push(value),
     }
   }
 
-  fn assign_field(&mut self, name: usize) -> Result {
+  fn assign_field(&mut self, name: NameId) -> Result {
     let object = self.pop();
 
     let value = self.pop();
@@ -314,9 +314,9 @@ impl Vm {
     Ok(())
   }
 
-  fn captured(&self, frame: &Frame, index: usize) -> Value {
+  fn captured(&self, frame: &Frame, capture: CaptureId) -> Value {
     match self.heap.get(self.roots[frame.base - 1].address()) {
-      Object::Closure { captures, .. } => captures[index],
+      Object::Closure { captures, .. } => captures[capture.index()],
       _ => unreachable!("functions that capture are closures"),
     }
   }
@@ -328,8 +328,8 @@ impl Vm {
     }
   }
 
-  fn closure(&mut self, frame: &Frame, index: usize) -> Value {
-    let prototype = self.prototypes[index].clone();
+  fn closure(&mut self, frame: &Frame, id: PrototypeId) -> Value {
+    let prototype = self.prototypes[id].clone();
 
     let count = prototype.captures.len();
 
@@ -340,13 +340,13 @@ impl Vm {
       .iter()
       .map(|capture| match capture {
         Capture::Capture(index) => self.captured(frame, *index),
-        Capture::Slot(slot) => self.roots[frame.base + slot],
+        Capture::Slot(slot) => self.roots[frame.base + slot.index()],
       })
       .collect::<Vec<Value>>();
 
     self.heap.allocate(Object::Closure {
       captures: &captures,
-      prototype: index,
+      prototype: id,
     })
   }
 
@@ -377,7 +377,7 @@ impl Vm {
     loop {
       let instruction = prototype.code[position];
 
-      position += 1;
+      position = position.next();
 
       frame.position = position;
 
@@ -437,7 +437,7 @@ impl Vm {
         Instruction::Cell(slot) => {
           self.reserve(Header::Cell.size());
 
-          let slot = base + slot;
+          let slot = base + slot.index();
 
           self.roots[slot] = self.heap.allocate(Object::Cell(self.roots[slot]));
         }
@@ -468,7 +468,7 @@ impl Vm {
             unreachable!("fields are only read from tested instances");
           };
 
-          self.roots.push(fields[index]);
+          self.roots.push(fields[index.index()]);
         }
         Instruction::Find(target) => {
           let key = self.pop();
@@ -571,7 +571,7 @@ impl Vm {
         Instruction::Jump(target) => position = target,
         Instruction::JumpIfFalse { operand, target } => {
           if !self.operand(operand, base).is_truthy() {
-            position = target as usize;
+            position = target;
           }
         }
         Instruction::JumpUnless {
@@ -589,7 +589,7 @@ impl Vm {
           };
 
           if value == Value::FALSE {
-            position = target as usize;
+            position = target;
           }
         }
         Instruction::List(count) => {
@@ -631,7 +631,7 @@ impl Vm {
           self.roots.push(list);
         }
         Instruction::Load(slot) => {
-          self.roots.push(self.roots[base + slot]);
+          self.roots.push(self.roots[base + slot.index()]);
         }
         Instruction::Loop(target) => {
           self.burn()?;
@@ -653,10 +653,10 @@ impl Vm {
         }
         Instruction::Move { from, to } => {
           let value = self.operand(from, base);
-          self.roots[base + usize::from(to)] = value;
+          self.roots[base + to.widen().index()] = value;
         }
         Instruction::NoMatch(slot) => {
-          let value = self.roots[base + slot];
+          let value = self.roots[base + slot.index()];
 
           return Err(
             error::NoMatch {
@@ -697,18 +697,18 @@ impl Vm {
           list,
           target,
         } => {
-          let list = base + list as usize;
+          let list = base + list.index();
 
           match self.split(self.roots[list]) {
             Some((item, rest)) => {
-              self.roots[base + first as usize] = item;
+              self.roots[base + first.index()] = item;
               self.roots[list] = rest;
             }
-            None => position = target as usize,
+            None => position = target,
           }
         }
         Instruction::Store(slot) => {
-          self.roots[base + slot] = self.pop();
+          self.roots[base + slot.index()] = self.pop();
         }
         Instruction::StoreCapture(index) => {
           let value = self.pop();
@@ -717,11 +717,11 @@ impl Vm {
         }
         Instruction::StoreCell(slot) => {
           let value = self.pop();
-          let cell = self.roots[base + slot];
+          let cell = self.roots[base + slot.index()];
           self.heap.set_cell(cell.address(), value);
         }
         Instruction::Supplied(slot) => {
-          let value = self.roots[base + slot];
+          let value = self.roots[base + slot.index()];
           self.roots.push(Value::boolean(value != Value::UNDEFINED));
         }
         Instruction::TailCall(count) => {
@@ -774,7 +774,7 @@ impl Vm {
           self.roots.push(value);
         }
         Instruction::Undefine(slot) => {
-          self.roots[base + slot] = Value::UNDEFINED;
+          self.roots[base + slot.index()] = Value::UNDEFINED;
         }
         Instruction::With(entries) => {
           let value = self.with(&prototype.entries[entries])?;
@@ -805,7 +805,7 @@ impl Vm {
 
   fn enter(
     &mut self,
-    index: usize,
+    index: PrototypeId,
     start: usize,
     shape: Option<&CallShape>,
     base: Option<usize>,
@@ -845,7 +845,7 @@ impl Vm {
 
     Ok(Some(Frame {
       base,
-      position: 0,
+      position: Address::FIRST,
       prototype: index,
     }))
   }
@@ -885,7 +885,7 @@ impl Vm {
     })
   }
 
-  pub(crate) fn execute(&mut self, prototype: usize) -> Result {
+  pub(crate) fn execute(&mut self, prototype: PrototypeId) -> Result {
     self.reserve(1);
 
     let closure = self.heap.allocate(Object::Closure {
@@ -968,7 +968,7 @@ impl Vm {
 
     let mut positional = Vec::new();
 
-    let mut labels = Vec::<(usize, Value)>::new();
+    let mut labels = Vec::<(NameId, Value)>::new();
 
     for (value, argument) in values.into_iter().zip(&shape.arguments) {
       match argument {
@@ -997,7 +997,7 @@ impl Vm {
     Ok((positional, labels))
   }
 
-  fn global_value(&self, index: usize) -> Result<Value> {
+  fn global_value(&self, index: GlobalId) -> Result<Value> {
     let value = self.globals[index];
 
     ensure! {
@@ -1008,7 +1008,7 @@ impl Vm {
     Ok(value)
   }
 
-  fn instance(&self, value: Value) -> (usize, Vec<Value>) {
+  fn instance(&self, value: Value) -> (StructureId, Vec<Value>) {
     match self.heap.get(value.address()) {
       Object::Instance { fields, structure } => (structure, fields.to_vec()),
       _ => unreachable!("structs with fields are instances"),
@@ -1098,7 +1098,7 @@ impl Vm {
   fn invoke_host(
     &mut self,
     start: usize,
-    name: usize,
+    name: NameId,
     accessor: bool,
   ) -> Result {
     let name = self.name(name).to_string();
@@ -1126,7 +1126,7 @@ impl Vm {
     Ok(())
   }
 
-  fn is_instance(&self, value: Value, expected: usize) -> bool {
+  fn is_instance(&self, value: Value, expected: StructureId) -> bool {
     match value.unpack() {
       Unpacked::Object(address) => matches!(
         self.heap.get(address),
@@ -1169,7 +1169,7 @@ impl Vm {
     let diagnostic = Diagnostic::new(
       &prototype.script.name,
       &prototype.script.text,
-      prototype.spans[frame.position - 1],
+      prototype.spans[frame.position.previous()],
       &message,
     );
 
@@ -1268,8 +1268,8 @@ impl Vm {
 
   fn operand(&mut self, operand: Operand, base: usize) -> Value {
     match operand {
-      Operand::Constant(index) => self.constants[usize::from(index)],
-      Operand::Local(slot) => self.roots[base + usize::from(slot)],
+      Operand::Constant(index) => self.constants[index.widen()],
+      Operand::Local(slot) => self.roots[base + slot.widen().index()],
       Operand::Stack => self.pop(),
     }
   }
@@ -1367,7 +1367,7 @@ impl Vm {
           error::NoConstructor { name: &structure.name },
         }
 
-        self.enter(structure.constructor, start, shape, base)
+        self.enter(structure.constructor.unwrap(), start, shape, base)
       }
       _ => Err(self.kind_error(Kind::Function, function)),
     }

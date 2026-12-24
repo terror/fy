@@ -1,7 +1,9 @@
+use super::*;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Binding {
-  Global { assignable: bool, index: usize },
+  Global { assignable: bool, index: GlobalId },
   Host,
   Module(String),
-  Structure(usize),
+  Structure(StructureId),
 }

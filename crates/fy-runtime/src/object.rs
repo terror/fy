@@ -5,7 +5,7 @@ pub(crate) enum Object<'a> {
   Cell(Value),
   Closure {
     captures: &'a [Value],
-    prototype: usize,
+    prototype: PrototypeId,
   },
   Entry {
     key: Value,
@@ -14,7 +14,7 @@ pub(crate) enum Object<'a> {
   },
   Instance {
     fields: &'a [Value],
-    structure: usize,
+    structure: StructureId,
   },
   Integer(i64),
   Map(&'a [Value]),
@@ -27,7 +27,7 @@ pub(crate) enum Object<'a> {
     rest: Value,
   },
   Place {
-    name: usize,
+    name: NameId,
     parent: Value,
   },
   String(&'a str),

@@ -9,8 +9,8 @@ pub(crate) enum Pattern {
     test: Box<Expression>,
   },
   Instance {
-    fields: Vec<(usize, Self)>,
-    structure: usize,
+    fields: Vec<(FieldId, Self)>,
+    structure: StructureId,
   },
   List {
     items: Vec<Self>,

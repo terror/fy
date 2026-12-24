@@ -3,38 +3,31 @@ use super::*;
 impl Environment for Vm {
   type Error = Error;
 
-  fn add_structure(&mut self, structure: Structure) -> usize {
-    self.structures.push(structure);
-    self.structures.len() - 1
+  fn add_structure(&mut self, structure: Structure) -> StructureId {
+    self.structures.push(structure)
   }
 
-  fn constant(&mut self, literal: &Literal) -> usize {
+  fn constant(&mut self, literal: &Literal) -> ConstantId {
     let value = self.literal(literal);
 
     if !matches!(value.unpack(), Unpacked::Object(_))
-      && let Some(index) = self
-        .constants
-        .iter()
-        .position(|constant| *constant == value)
+      && let Some(index) =
+        self.constants.position(|constant| *constant == value)
     {
       return index;
     }
 
-    self.constants.push(value);
-
-    self.constants.len() - 1
+    self.constants.push(value)
   }
 
-  fn global(&mut self, name: &str) -> usize {
+  fn global(&mut self, name: &str) -> GlobalId {
     let name = self.intern(name);
 
     self.global_names.push(name);
-    self.globals.push(Value::UNDEFINED);
-
-    self.globals.len() - 1
+    self.globals.push(Value::UNDEFINED)
   }
 
-  fn host(&mut self, name: &str) -> usize {
+  fn host(&mut self, name: &str) -> GlobalId {
     let slot = Value::slot(self.intern(name));
 
     let index = self.global(name);
@@ -46,8 +39,10 @@ impl Environment for Vm {
 
   fn import(&mut self, module: &str) -> Result<Namespace> {
     match self.modules.get(module) {
-      Some(Some(namespace)) => return Ok(namespace.clone()),
-      Some(None) => return Err(error::ImportCycle { module }.build()),
+      Some(ModuleState::Loaded(namespace)) => return Ok(namespace.clone()),
+      Some(ModuleState::Loading) => {
+        return Err(error::ImportCycle { module }.build());
+      }
       None => {}
     }
 
@@ -58,7 +53,7 @@ impl Environment for Vm {
 
     let source = loader(module)?;
 
-    self.modules.insert(module.into(), None);
+    self.modules.insert(module.into(), ModuleState::Loading);
 
     let result = self
       .compile(
@@ -80,7 +75,9 @@ impl Environment for Vm {
 
     match result {
       Ok(namespace) => {
-        self.modules.insert(module.into(), Some(namespace.clone()));
+        self
+          .modules
+          .insert(module.into(), ModuleState::Loaded(namespace.clone()));
 
         Ok(namespace)
       }
@@ -91,29 +88,28 @@ impl Environment for Vm {
     }
   }
 
-  fn intern(&mut self, name: &str) -> usize {
+  fn intern(&mut self, name: &str) -> NameId {
     if let Some(index) = self.names.get_index_of(name) {
-      return index;
+      return NameId::new(index);
     }
 
-    self.names.insert_full(name.into()).0
+    NameId::new(self.names.insert_full(name.into()).0)
   }
 
   fn is_builtin(&self, name: &str) -> bool {
     !self.host.contains_key(name) && self.builtins.contains_key(name)
   }
 
-  fn is_defined(&self, global: usize) -> bool {
+  fn is_defined(&self, global: GlobalId) -> bool {
     self.globals[global] != Value::UNDEFINED
   }
 
-  fn name(&self, name: usize) -> &str {
-    &self.names[name]
+  fn name(&self, name: NameId) -> &str {
+    &self.names[name.index()]
   }
 
-  fn prototype(&mut self, prototype: Prototype) -> usize {
-    self.prototypes.push(Rc::new(prototype));
-    self.prototypes.len() - 1
+  fn prototype(&mut self, prototype: Prototype) -> PrototypeId {
+    self.prototypes.push(Rc::new(prototype))
   }
 
   fn resolve(&self, name: &str) -> Option<Binding> {
@@ -130,11 +126,15 @@ impl Environment for Vm {
     self.builtins.get(name).cloned()
   }
 
-  fn set_constructor(&mut self, structure: usize, prototype: usize) {
-    self.structures[structure].constructor = prototype;
+  fn set_constructor(
+    &mut self,
+    structure: StructureId,
+    prototype: PrototypeId,
+  ) {
+    self.structures[structure].constructor = Some(prototype);
   }
 
-  fn structure(&self, structure: usize) -> &Structure {
+  fn structure(&self, structure: StructureId) -> &Structure {
     &self.structures[structure]
   }
 }

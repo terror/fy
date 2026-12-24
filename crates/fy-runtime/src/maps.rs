@@ -53,7 +53,7 @@ impl Vm {
 
         match self.heap.get(address) {
           Object::Instance { fields, structure } => {
-            hasher.write_usize(structure);
+            hasher.write_usize(structure.index());
 
             for field in fields {
               hasher.write_u64(self.hash(*field, depth - 1));
@@ -83,7 +83,7 @@ impl Vm {
               hasher.write_u64(self.hash(item, depth - 1));
             }
           }
-          Object::Place { name, .. } => hasher.write_usize(name),
+          Object::Place { name, .. } => hasher.write_usize(name.index()),
           _ => hasher.write_u64(value.bits()),
         }
       }

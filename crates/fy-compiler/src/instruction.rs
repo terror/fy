@@ -2,9 +2,9 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Instruction {
-  Access(usize),
-  AssignField(usize),
-  AssignGlobal(usize),
+  Access(NameId),
+  AssignField(NameId),
+  AssignGlobal(GlobalId),
   Binary {
     left: Operand,
     operator: Operator,
@@ -12,20 +12,20 @@ pub enum Instruction {
     to: Target,
   },
   Call(usize),
-  CallWith(usize),
-  Capture(usize),
-  Cell(usize),
-  Closure(usize),
-  Constant(usize),
-  Define(usize),
-  Defined(usize),
+  CallWith(CallId),
+  Capture(CaptureId),
+  Cell(Slot),
+  Closure(PrototypeId),
+  Constant(ConstantId),
+  Define(GlobalId),
+  Defined(GlobalId),
   Duplicate,
   EndHandler,
-  Field(usize),
-  Find(usize),
-  Global(usize),
-  Handler(usize),
-  Instance(usize),
+  Field(FieldId),
+  Find(Address),
+  Global(GlobalId),
+  Handler(Address),
+  Instance(StructureId),
   Interpolate(usize),
   Intrinsic {
     intrinsic: Intrinsic,
@@ -33,49 +33,65 @@ pub enum Instruction {
     right: Operand,
     to: Target,
   },
-  Invoke(usize),
+  Invoke(CallId),
   IsList,
   IsMap,
-  Iterate(usize),
-  Jump(usize),
+  Iterate(Address),
+  Jump(Address),
   JumpIfFalse {
     operand: Operand,
-    target: u32,
+    target: Address,
   },
   JumpUnless {
     left: Operand,
     operator: Operator,
     right: Operand,
-    target: u32,
+    target: Address,
   },
   List(usize),
-  ListWith(usize),
-  Load(usize),
-  Loop(usize),
-  Map(usize),
+  ListWith(CallId),
+  Load(Slot),
+  Loop(Address),
+  Map(EntriesId),
   Move {
     from: Operand,
-    to: u16,
+    to: Short<Slot>,
   },
-  NoMatch(usize),
+  NoMatch(Slot),
   Pop,
   Raise,
   Return(Operand),
   Split {
-    first: u32,
-    list: u32,
-    target: u32,
+    first: Slot,
+    list: Slot,
+    target: Address,
   },
-  Store(usize),
-  StoreCapture(usize),
-  StoreCell(usize),
-  Supplied(usize),
+  Store(Slot),
+  StoreCapture(CaptureId),
+  StoreCell(Slot),
+  Supplied(Slot),
   TailCall(usize),
-  TailCallWith(usize),
-  TailInvoke(usize),
-  Test(usize),
-  Unbox(usize),
-  Undefine(usize),
-  With(usize),
-  Without(usize),
+  TailCallWith(CallId),
+  TailInvoke(CallId),
+  Test(StructureId),
+  Unbox(NameId),
+  Undefine(Slot),
+  With(EntriesId),
+  Without(EntriesId),
+}
+
+impl Instruction {
+  pub(crate) fn target_mut(&mut self) -> Option<&mut Address> {
+    match self {
+      Self::Find(target)
+      | Self::Handler(target)
+      | Self::Iterate(target)
+      | Self::Jump(target)
+      | Self::JumpIfFalse { target, .. }
+      | Self::JumpUnless { target, .. }
+      | Self::Loop(target)
+      | Self::Split { target, .. } => Some(target),
+      _ => None,
+    }
+  }
 }

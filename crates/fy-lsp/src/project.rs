@@ -4,9 +4,9 @@ pub(crate) struct Project<'a> {
   documents: &'a BTreeMap<String, Document>,
   folder: Option<PathBuf>,
   globals: usize,
-  modules: BTreeMap<String, Option<ModuleFile>>,
-  names: Vec<String>,
-  structures: Vec<Structure>,
+  modules: BTreeMap<String, ModuleState>,
+  names: Table<NameId, String>,
+  structures: Table<StructureId, Structure>,
 }
 
 impl<'a> Project<'a> {
@@ -14,7 +14,10 @@ impl<'a> Project<'a> {
     self
       .modules
       .into_iter()
-      .filter_map(|(name, module)| Some((name, module?)))
+      .filter_map(|(name, module)| match module {
+        ModuleState::Failed => None,
+        ModuleState::Loaded(file) => Some((name, file)),
+      })
       .collect()
   }
 
@@ -42,13 +45,14 @@ impl<'a> Project<'a> {
       folder: path.and_then(Path::parent).map(Path::to_path_buf),
       globals: 0,
       modules: BTreeMap::new(),
-      names: vec!["message".into()],
-      structures: vec![Structure {
-        constructor: 0,
-        fields: vec![0],
+      names: iter::once("message".into()).collect(),
+      structures: iter::once(Structure {
+        constructor: None,
+        fields: iter::once(NameId::FIRST).collect(),
         name: "Error".into(),
         positional: 1,
-      }],
+      })
+      .collect(),
     }
   }
 }
@@ -56,32 +60,33 @@ impl<'a> Project<'a> {
 impl Environment for Project<'_> {
   type Error = String;
 
-  fn add_structure(&mut self, structure: Structure) -> usize {
-    self.structures.push(structure);
-    self.structures.len() - 1
+  fn add_structure(&mut self, structure: Structure) -> StructureId {
+    self.structures.push(structure)
   }
 
-  fn constant(&mut self, _literal: &Literal) -> usize {
-    0
+  fn constant(&mut self, _literal: &Literal) -> ConstantId {
+    ConstantId::FIRST
   }
 
-  fn global(&mut self, _name: &str) -> usize {
+  fn global(&mut self, _name: &str) -> GlobalId {
     self.globals += 1;
-    self.globals - 1
+    GlobalId::new(self.globals - 1)
   }
 
-  fn host(&mut self, name: &str) -> usize {
+  fn host(&mut self, name: &str) -> GlobalId {
     self.global(name)
   }
 
   fn import(&mut self, module: &str) -> Result<Namespace, String> {
     match self.modules.get(module) {
-      Some(Some(file)) => return Ok(file.namespace.clone()),
-      Some(None) => return Err(format!("`{module}` can't be loaded")),
+      Some(ModuleState::Loaded(file)) => return Ok(file.namespace.clone()),
+      Some(ModuleState::Failed) => {
+        return Err(format!("`{module}` can't be loaded"));
+      }
       None => {}
     }
 
-    self.modules.insert(module.into(), None);
+    self.modules.insert(module.into(), ModuleState::Failed);
 
     let (path, source) = self
       .load(module)
@@ -97,7 +102,7 @@ impl Environment for Project<'_> {
 
     self.modules.insert(
       module.into(),
-      Some(ModuleFile {
+      ModuleState::Loaded(ModuleFile {
         index,
         namespace: namespace.clone(),
         path,
@@ -108,47 +113,48 @@ impl Environment for Project<'_> {
     Ok(namespace)
   }
 
-  fn intern(&mut self, name: &str) -> usize {
+  fn intern(&mut self, name: &str) -> NameId {
     self
       .names
-      .iter()
       .position(|other| other == name)
-      .unwrap_or_else(|| {
-        self.names.push(name.into());
-        self.names.len() - 1
-      })
+      .unwrap_or_else(|| self.names.push(name.into()))
   }
 
   fn is_builtin(&self, name: &str) -> bool {
     Builtin::from_name(name).is_some()
   }
 
-  fn is_defined(&self, _global: usize) -> bool {
+  fn is_defined(&self, _global: GlobalId) -> bool {
     false
   }
 
-  fn name(&self, name: usize) -> &str {
+  fn name(&self, name: NameId) -> &str {
     &self.names[name]
   }
 
-  fn prototype(&mut self, _prototype: Prototype) -> usize {
-    0
+  fn prototype(&mut self, _prototype: Prototype) -> PrototypeId {
+    PrototypeId::FIRST
   }
 
   fn resolve(&self, name: &str) -> Option<Binding> {
     if name == "Error" {
-      return Some(Binding::Structure(0));
+      return Some(Binding::Structure(StructureId::FIRST));
     }
 
     self.is_builtin(name).then_some(Binding::Global {
       assignable: false,
-      index: 0,
+      index: GlobalId::FIRST,
     })
   }
 
-  fn set_constructor(&mut self, _structure: usize, _prototype: usize) {}
+  fn set_constructor(
+    &mut self,
+    _structure: StructureId,
+    _prototype: PrototypeId,
+  ) {
+  }
 
-  fn structure(&self, structure: usize) -> &Structure {
+  fn structure(&self, structure: StructureId) -> &Structure {
     &self.structures[structure]
   }
 }

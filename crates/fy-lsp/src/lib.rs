@@ -2,8 +2,9 @@ use {
   builtin::Builtin,
   document::Document,
   fy_compiler::{
-    Analysis, Binding, CompileError, CompileErrorKind, Environment, Index,
-    Literal, Namespace, Prototype, Referent, Structure, Symbol, SymbolKind,
+    Analysis, Binding, CompileError, CompileErrorKind, ConstantId, Environment,
+    GlobalId, Id, Index, Literal, NameId, Namespace, Prototype, PrototypeId,
+    Referent, Structure, StructureId, Symbol, SymbolId, SymbolKind, Table,
   },
   fy_syntax::{
     Bracket, Datum, DatumKind, Edit, Module, Parse, Span, SyntaxElement,
@@ -11,12 +12,13 @@ use {
   },
   lsp_types as lsp,
   module_file::ModuleFile,
+  module_state::ModuleState,
   program::Program,
   project::Project,
   server::Server,
   std::{
     collections::BTreeMap,
-    fs,
+    fs, iter,
     path::{Path, PathBuf},
   },
 };
@@ -25,6 +27,7 @@ mod builtin;
 mod document;
 mod functions;
 mod module_file;
+mod module_state;
 mod program;
 mod project;
 mod server;

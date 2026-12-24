@@ -6,6 +6,7 @@ use {
   expression_kind::ExpressionKind,
   fy_syntax::{Datum, DatumKind, Key, Module, Prefix, Segment, Span},
   generator::Generator,
+  jump::Jump,
   label_parameter::LabelParameter,
   lambda::Lambda,
   named_loop::NamedLoop,
@@ -16,12 +17,17 @@ use {
     cell::{Cell, OnceCell},
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
-    iter, mem,
+    iter,
+    marker::PhantomData,
+    mem, ops,
     rc::Rc,
     slice,
   },
   variable::Variable,
 };
+
+#[macro_use]
+mod macros;
 
 pub use {
   analysis::Analysis,
@@ -34,6 +40,11 @@ pub use {
   environment::Environment,
   failure::Failure,
   functions::{analyze, compile, forms, usage},
+  id::Id,
+  ids::{
+    Address, CallId, CaptureId, ConstantId, EntriesId, FieldId, GlobalId,
+    NameId, PrototypeId, Slot, StructureId, SymbolId,
+  },
   index::Index,
   instruction::Instruction,
   intrinsic::Intrinsic,
@@ -47,9 +58,11 @@ pub use {
   prototype::Prototype,
   referent::Referent,
   script::Script,
+  short::Short,
   structure::Structure,
   symbol::Symbol,
   symbol_kind::SymbolKind,
+  table::Table,
   target::Target,
 };
 
@@ -69,9 +82,12 @@ mod expression_kind;
 mod failure;
 mod functions;
 mod generator;
+mod id;
+mod ids;
 mod index;
 mod instruction;
 mod intrinsic;
+mod jump;
 mod label_parameter;
 mod lambda;
 mod literal;
@@ -87,8 +103,10 @@ mod prototype;
 mod reference;
 mod referent;
 mod script;
+mod short;
 mod structure;
 mod symbol;
 mod symbol_kind;
+mod table;
 mod target;
 mod variable;

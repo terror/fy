@@ -3,29 +3,29 @@ use super::*;
 pub trait Environment {
   type Error;
 
-  fn add_structure(&mut self, structure: Structure) -> usize;
+  fn add_structure(&mut self, structure: Structure) -> StructureId;
 
-  fn constant(&mut self, literal: &Literal) -> usize;
+  fn constant(&mut self, literal: &Literal) -> ConstantId;
 
-  fn global(&mut self, name: &str) -> usize;
+  fn global(&mut self, name: &str) -> GlobalId;
 
-  fn host(&mut self, name: &str) -> usize;
+  fn host(&mut self, name: &str) -> GlobalId;
 
   fn import(&mut self, module: &str) -> Result<Namespace, Self::Error>;
 
-  fn intern(&mut self, name: &str) -> usize;
+  fn intern(&mut self, name: &str) -> NameId;
 
   fn is_builtin(&self, name: &str) -> bool;
 
-  fn is_defined(&self, global: usize) -> bool;
+  fn is_defined(&self, global: GlobalId) -> bool;
 
-  fn name(&self, name: usize) -> &str;
+  fn name(&self, name: NameId) -> &str;
 
-  fn prototype(&mut self, prototype: Prototype) -> usize;
+  fn prototype(&mut self, prototype: Prototype) -> PrototypeId;
 
   fn resolve(&self, name: &str) -> Option<Binding>;
 
-  fn set_constructor(&mut self, structure: usize, prototype: usize);
+  fn set_constructor(&mut self, structure: StructureId, prototype: PrototypeId);
 
-  fn structure(&self, structure: usize) -> &Structure;
+  fn structure(&self, structure: StructureId) -> &Structure;
 }

@@ -11,7 +11,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   errors: Vec<CompileError>,
   failures: Vec<(Span, E::Error)>,
   functions: Vec<Vec<Rc<Variable>>>,
-  globals: BTreeMap<String, usize>,
+  globals: BTreeMap<String, SymbolId>,
   index: Index,
   namespace: Namespace,
   pending: BTreeSet<String>,
@@ -731,7 +731,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       let variable =
         Variable::new(self.environment.intern(&name), function, hoisted);
 
-      variable.symbol.set(Some(self.index.symbols.len()));
+      variable.symbol.set(Some(self.index.symbols.next()));
 
       self.index.symbols.push(Symbol {
         definition: Span::new(span.start, span.start + name.len()),
@@ -850,7 +850,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         Binding::Global { index, .. } => index,
         _ => unreachable!("definitions are declared as globals"),
       })
-      .collect::<Vec<usize>>();
+      .collect::<Vec<GlobalId>>();
 
     for (name, _) in &names {
       self.pending.remove(name);
@@ -869,7 +869,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return Self::malformed(CoreForm::DefineOnce, span);
     }
 
-    let symbols = self.index.symbols.len();
+    let symbols = self.index.symbols.next();
 
     let variables = self.create(names.clone(), false)?;
 
@@ -1343,7 +1343,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
   fn instance_pattern(
     &mut self,
-    index: usize,
+    index: StructureId,
     items: &[Datum],
     span: Span,
   ) -> Result<Pattern> {
@@ -1361,10 +1361,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
         let field = self.environment.intern(name);
 
-        let Some(field) = structure
-          .fields
-          .iter()
-          .position(|candidate| *candidate == field)
+        let Some(field) =
+          structure.fields.position(|candidate| *candidate == field)
         else {
           return Self::fail(
             CompileErrorKind::UndefinedField {
@@ -1377,7 +1375,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
         fields.push((field, self.pair_pattern(key, *label, value.as_deref())?));
       } else {
-        fields.push((positional, self.pattern(item)?));
+        fields.push((FieldId::new(positional), self.pattern(item)?));
 
         positional += 1;
       }
@@ -1966,7 +1964,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     })
   }
 
-  fn pattern_structure(&mut self, datum: &Datum) -> Result<usize> {
+  fn pattern_structure(&mut self, datum: &Datum) -> Result<StructureId> {
     let binding = match &datum.kind {
       DatumKind::Path { fields, object } => match &object.kind {
         DatumKind::Symbol(name)
@@ -2193,7 +2191,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       return Self::fail(CompileErrorKind::StructName, *name_span);
     }
 
-    let mut fields = Vec::new();
+    let mut fields = Table::default();
 
     let mut positional = 0;
 
@@ -2229,7 +2227,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
       let index = self.environment.intern(field);
 
-      if fields.contains(&index) {
+      if fields.iter().any(|field| *field == index) {
         return Self::fail(
           CompileErrorKind::Duplicate {
             name: field.clone(),
@@ -2245,7 +2243,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       name.clone(),
       *name_span,
       Structure {
-        constructor: 0,
+        constructor: None,
         fields,
         name: name.clone(),
         positional,
@@ -2425,7 +2423,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     kind: SymbolKind,
     signature: Option<Span>,
   ) {
-    self.globals.insert(name.into(), self.index.symbols.len());
+    self.globals.insert(name.into(), self.index.symbols.next());
 
     self.index.symbols.push(Symbol {
       definition: span,
@@ -2536,29 +2534,28 @@ mod tests {
   #[derive(Default)]
   struct Foo {
     globals: usize,
-    names: Vec<String>,
+    names: Table<NameId, String>,
     prototypes: usize,
-    structures: Vec<Structure>,
+    structures: Table<StructureId, Structure>,
   }
 
   impl Environment for Foo {
     type Error = ();
 
-    fn add_structure(&mut self, structure: Structure) -> usize {
-      self.structures.push(structure);
-      self.structures.len() - 1
+    fn add_structure(&mut self, structure: Structure) -> StructureId {
+      self.structures.push(structure)
     }
 
-    fn constant(&mut self, _literal: &Literal) -> usize {
-      0
+    fn constant(&mut self, _literal: &Literal) -> ConstantId {
+      ConstantId::new(0)
     }
 
-    fn global(&mut self, _name: &str) -> usize {
+    fn global(&mut self, _name: &str) -> GlobalId {
       self.globals += 1;
-      self.globals - 1
+      GlobalId::new(self.globals - 1)
     }
 
-    fn host(&mut self, name: &str) -> usize {
+    fn host(&mut self, name: &str) -> GlobalId {
       self.global(name)
     }
 
@@ -2566,48 +2563,49 @@ mod tests {
       Err(())
     }
 
-    fn intern(&mut self, name: &str) -> usize {
+    fn intern(&mut self, name: &str) -> NameId {
       self
         .names
-        .iter()
         .position(|n| n == name)
-        .unwrap_or_else(|| {
-          self.names.push(name.into());
-          self.names.len() - 1
-        })
+        .unwrap_or_else(|| self.names.push(name.into()))
     }
 
     fn is_builtin(&self, name: &str) -> bool {
       name == "+"
     }
 
-    fn is_defined(&self, _global: usize) -> bool {
+    fn is_defined(&self, _global: GlobalId) -> bool {
       false
     }
 
-    fn name(&self, name: usize) -> &str {
+    fn name(&self, name: NameId) -> &str {
       &self.names[name]
     }
 
-    fn prototype(&mut self, _prototype: Prototype) -> usize {
+    fn prototype(&mut self, _prototype: Prototype) -> PrototypeId {
       self.prototypes += 1;
-      self.prototypes - 1
+      PrototypeId::new(self.prototypes - 1)
     }
 
     fn resolve(&self, name: &str) -> Option<Binding> {
       match name {
         "+" => Some(Binding::Global {
           assignable: false,
-          index: 0,
+          index: GlobalId::new(0),
         }),
         "app" => Some(Binding::Host),
         _ => None,
       }
     }
 
-    fn set_constructor(&mut self, _structure: usize, _prototype: usize) {}
+    fn set_constructor(
+      &mut self,
+      _structure: StructureId,
+      _prototype: PrototypeId,
+    ) {
+    }
 
-    fn structure(&self, structure: usize) -> &Structure {
+    fn structure(&self, structure: StructureId) -> &Structure {
       &self.structures[structure]
     }
   }
@@ -2742,13 +2740,12 @@ mod tests {
       assert_eq!(
         index
           .symbols
-          .iter()
-          .enumerate()
-          .map(|(i, symbol)| {
+          .entries()
+          .map(|(id, symbol)| {
             let spans = index
               .occurrences
               .iter()
-              .filter(|occurrence| occurrence.referent == Referent::Symbol(i))
+              .filter(|occurrence| occurrence.referent == Referent::Symbol(id))
               .map(|occurrence| occurrence.span)
               .inspect(|span| assert_eq!(span.text(source), symbol.name))
               .map(|span| span.start)

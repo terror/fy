@@ -1,0 +1,3 @@
+use super::*;
+
+id!(FunctionId);

@@ -224,7 +224,6 @@ impl Program {
       self
         .index
         .symbols
-        .iter()
         .position(|symbol| contains(symbol.definition))
         .map(|symbol| {
           (
@@ -332,7 +331,7 @@ impl Program {
   pub(crate) fn renameable(
     &self,
     offset: usize,
-  ) -> Result<(usize, Span), String> {
+  ) -> Result<(SymbolId, Span), String> {
     let (referent, span) = self
       .referent(offset)
       .ok_or_else(|| "there is no name here".to_string())?;
@@ -439,9 +438,8 @@ impl Program {
     let definitions = self
       .index
       .symbols
-      .iter()
-      .enumerate()
-      .map(|(i, symbol)| (Referent::Symbol(i), symbol.definition));
+      .entries()
+      .map(|(id, symbol)| (Referent::Symbol(id), symbol.definition));
 
     let mut spans = self
       .index

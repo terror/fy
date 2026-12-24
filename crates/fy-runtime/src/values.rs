@@ -337,14 +337,13 @@ impl Vm {
 
           pieces.push(Piece::Word(format!("({}", structure.name)));
 
-          for (index, value) in fields.iter().enumerate() {
+          for (index, (value, field)) in
+            fields.iter().zip(structure.fields.iter()).enumerate()
+          {
             pieces.push(Piece::Text(" "));
 
             if index >= structure.positional {
-              pieces.push(Piece::Word(format!(
-                "{}: ",
-                self.name(structure.fields[index])
-              )));
+              pieces.push(Piece::Word(format!("{}: ", self.name(*field))));
             }
 
             pieces.push(Piece::Value {

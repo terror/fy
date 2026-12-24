@@ -22,8 +22,8 @@ impl Value {
   pub(crate) const TRUE: Self = Self::pack(Self::CONSTANT, 3);
   pub(crate) const UNDEFINED: Self = Self::pack(Self::CONSTANT, 4);
 
-  pub(crate) fn accessor(name: usize) -> Self {
-    Self::pack(Self::ACCESSOR, u64::try_from(name).unwrap())
+  pub(crate) fn accessor(name: NameId) -> Self {
+    Self::pack_id(Self::ACCESSOR, name)
   }
 
   pub(crate) fn address(self) -> u64 {
@@ -70,8 +70,8 @@ impl Value {
     Self(bits)
   }
 
-  pub(crate) fn function(index: usize) -> Self {
-    Self::pack(Self::FUNCTION, u64::try_from(index).unwrap())
+  pub(crate) fn function(function: FunctionId) -> Self {
+    Self::pack_id(Self::FUNCTION, function)
   }
 
   pub(crate) fn integer(value: i64) -> Option<Self> {
@@ -96,23 +96,27 @@ impl Value {
     Self(tag << Self::PAYLOAD_BITS | payload)
   }
 
-  pub(crate) fn slot(name: usize) -> Self {
-    Self::pack(Self::SLOT, u64::try_from(name).unwrap())
+  fn pack_id(tag: u64, id: impl Id) -> Self {
+    Self::pack(tag, u64::try_from(id.index()).unwrap())
   }
 
-  pub(crate) fn structure(index: usize) -> Self {
-    Self::pack(Self::STRUCTURE, u64::try_from(index).unwrap())
+  pub(crate) fn slot(name: NameId) -> Self {
+    Self::pack_id(Self::SLOT, name)
   }
 
-  pub(crate) fn symbol(name: usize) -> Self {
-    Self::pack(Self::SYMBOL, u64::try_from(name).unwrap())
+  pub(crate) fn structure(structure: StructureId) -> Self {
+    Self::pack_id(Self::STRUCTURE, structure)
+  }
+
+  pub(crate) fn symbol(name: NameId) -> Self {
+    Self::pack_id(Self::SYMBOL, name)
   }
 
   pub(crate) fn unpack(self) -> Unpacked {
     let payload = self.0 & Self::PAYLOAD_MAX;
 
     match self.0 >> Self::PAYLOAD_BITS {
-      Self::ACCESSOR => Unpacked::Accessor(usize::try_from(payload).unwrap()),
+      Self::ACCESSOR => Unpacked::Accessor(Self::unpack_id(payload)),
       Self::CONSTANT => match self {
         Self::EMPTY_LIST => Unpacked::EmptyList,
         Self::FALSE => Unpacked::Boolean(false),
@@ -121,18 +125,23 @@ impl Value {
         Self::UNDEFINED => Unpacked::Undefined,
         _ => unreachable!("constant payloads are fixed"),
       },
-      Self::FUNCTION => Unpacked::Function(usize::try_from(payload).unwrap()),
+      Self::FUNCTION => Unpacked::Function(Self::unpack_id(payload)),
       Self::INTEGER => {
         let shift = u64::BITS - Self::PAYLOAD_BITS;
 
         Unpacked::Integer((payload << shift).cast_signed() >> shift)
       }
       Self::OBJECT => Unpacked::Object(payload),
-      Self::SLOT => Unpacked::Slot(usize::try_from(payload).unwrap()),
-      Self::STRUCTURE => Unpacked::Structure(usize::try_from(payload).unwrap()),
-      Self::SYMBOL => Unpacked::Symbol(usize::try_from(payload).unwrap()),
+      Self::SLOT => Unpacked::Slot(Self::unpack_id(payload)),
+      Self::STRUCTURE => Unpacked::Structure(Self::unpack_id(payload)),
+      Self::SYMBOL => Unpacked::Symbol(Self::unpack_id(payload)),
       _ => Unpacked::Float(f64::from_bits(self.0)),
     }
+  }
+
+  #[expect(clippy::cast_possible_truncation)]
+  fn unpack_id<I: Id>(payload: u64) -> I {
+    I::from_bits(payload as u32)
   }
 }
 
@@ -164,7 +173,10 @@ mod tests {
     case(Value::EMPTY_LIST, Unpacked::EmptyList);
     case(Value::NIL, Unpacked::Nil);
     case(Value::UNDEFINED, Unpacked::Undefined);
-    case(Value::accessor(1), Unpacked::Accessor(1));
+    case(
+      Value::accessor(NameId::new(1)),
+      Unpacked::Accessor(NameId::new(1)),
+    );
     case(Value::boolean(false), Unpacked::Boolean(false));
     case(Value::boolean(true), Unpacked::Boolean(true));
     case(Value::float(-1.5), Unpacked::Float(-1.5));
@@ -172,7 +184,10 @@ mod tests {
       Value::float(f64::NEG_INFINITY),
       Unpacked::Float(f64::NEG_INFINITY),
     );
-    case(Value::function(1), Unpacked::Function(1));
+    case(
+      Value::function(FunctionId::new(1)),
+      Unpacked::Function(FunctionId::new(1)),
+    );
     case(
       Value::integer((1 << 47) - 1).unwrap(),
       Unpacked::Integer((1 << 47) - 1),
@@ -185,8 +200,14 @@ mod tests {
       Value::object(Value::PAYLOAD_MAX),
       Unpacked::Object(Value::PAYLOAD_MAX),
     );
-    case(Value::slot(1), Unpacked::Slot(1));
-    case(Value::structure(1), Unpacked::Structure(1));
-    case(Value::symbol(1), Unpacked::Symbol(1));
+    case(Value::slot(NameId::new(1)), Unpacked::Slot(NameId::new(1)));
+    case(
+      Value::structure(StructureId::new(1)),
+      Unpacked::Structure(StructureId::new(1)),
+    );
+    case(
+      Value::symbol(NameId::new(1)),
+      Unpacked::Symbol(NameId::new(1)),
+    );
   }
 }

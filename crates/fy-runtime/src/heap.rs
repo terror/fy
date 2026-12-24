@@ -43,7 +43,7 @@ impl Heap {
       Object::Place { name, parent } => {
         self
           .words
-          .extend([parent.bits(), u64::try_from(name).unwrap()]);
+          .extend([parent.bits(), u64::try_from(name.index()).unwrap()]);
       }
       Object::String(string) => {
         self.words.resize(start + header.size(), 0);
@@ -161,7 +161,7 @@ impl Heap {
         rest: Value::from_bits(body[1]),
       },
       Header::Place => Object::Place {
-        name: usize::try_from(body[1]).unwrap(),
+        name: NameId::new(usize::try_from(body[1]).unwrap()),
         parent: Value::from_bits(body[0]),
       },
       Header::String(length) => Object::String(
@@ -265,12 +265,12 @@ mod tests {
 
     let closure = heap.allocate(Object::Closure {
       captures: &[cell],
-      prototype: 1,
+      prototype: PrototypeId::new(1),
     });
 
     let instance = heap.allocate(Object::Instance {
       fields: &[closure],
-      structure: 2,
+      structure: StructureId::new(2),
     });
 
     let mut root = heap.allocate(Object::Map(&[string, instance]));
@@ -283,7 +283,7 @@ mod tests {
 
     let Object::Instance {
       fields: &[closure],
-      structure: 2,
+      structure,
     } = heap.get(address(instance))
     else {
       panic!("not an instance");
@@ -291,12 +291,14 @@ mod tests {
 
     let Object::Closure {
       captures: &[cell],
-      prototype: 1,
+      prototype,
     } = heap.get(address(closure))
     else {
       panic!("not a closure");
     };
 
+    assert_eq!(structure, StructureId::new(2));
+    assert_eq!(prototype, PrototypeId::new(1));
     assert_eq!(heap.get(address(cell)), Object::Cell(string));
     assert_eq!(heap.get(address(string)), Object::String("foo"));
   }

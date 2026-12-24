@@ -1,17 +1,17 @@
 use super::*;
 
 pub(crate) struct Generator<'a, E> {
-  calls: Vec<CallShape>,
-  captures: Vec<Rc<Variable>>,
-  code: Vec<Instruction>,
-  entries: Vec<Vec<MapEntry>>,
+  calls: Table<CallId, CallShape>,
+  captures: Table<CaptureId, Rc<Variable>>,
+  code: Table<Address, Instruction>,
+  entries: Table<EntriesId, Vec<MapEntry>>,
   environment: &'a mut E,
   locals: usize,
-  loops: Vec<(Rc<Variable>, usize, Vec<usize>)>,
-  next: usize,
+  loops: Vec<(Rc<Variable>, Address, Vec<Slot>)>,
+  next: Slot,
   script: Rc<Script>,
   span: Span,
-  spans: Vec<Span>,
+  spans: Table<Address, Span>,
 }
 
 impl<'a, E: Environment> Generator<'a, E> {
@@ -20,8 +20,8 @@ impl<'a, E: Environment> Generator<'a, E> {
   fn arguments(
     &mut self,
     arguments: Vec<(Argument, Expression)>,
-    name: Option<usize>,
-  ) -> usize {
+    name: Option<NameId>,
+  ) -> CallId {
     let (shape, arguments): (Vec<Argument>, Vec<Expression>) =
       arguments.into_iter().unzip();
 
@@ -32,17 +32,15 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.calls.push(CallShape {
       arguments: shape,
       name,
-    });
-
-    self.calls.len() - 1
+    })
   }
 
   fn arms(
     &mut self,
     arms: Vec<(Pattern, Expression)>,
-    slot: usize,
+    slot: Slot,
     tail: bool,
-  ) -> Vec<usize> {
+  ) -> Vec<Jump> {
     arms
       .into_iter()
       .filter_map(|(pattern, result)| {
@@ -65,12 +63,12 @@ impl<'a, E: Environment> Generator<'a, E> {
       .collect()
   }
 
-  fn assign(&mut self, expression: Expression, slot: usize) {
+  fn assign(&mut self, expression: Expression, slot: Slot) {
     let next = self.next;
 
-    self.locals = self.locals.max(slot + 1);
+    self.locals = self.locals.max(slot.next().index());
 
-    let Ok(to) = u16::try_from(slot) else {
+    let Some(to) = Short::new(slot) else {
       self.expression(expression, false);
       self.emit(Instruction::Store(slot));
       return;
@@ -113,7 +111,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.next = next;
   }
 
-  fn assign_all(&mut self, arguments: Vec<Expression>, slots: &[usize]) {
+  fn assign_all(&mut self, arguments: Vec<Expression>, slots: &[Slot]) {
     let next = self.next;
 
     let mut moves = Vec::new();
@@ -124,7 +122,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       if let ExpressionKind::Variable(variable) = &argument.kind
         && !variable.assigned.get()
         && self.is_local(variable)
-        && variable.slot.get() == *slot
+        && variable.slot() == *slot
       {
         continue;
       }
@@ -144,7 +142,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
 
     for (temporary, slot) in moves {
-      if let Ok(to) = u16::try_from(slot) {
+      if let Some(to) = Short::new(slot) {
         let from = self.local(temporary);
         self.emit(Instruction::Move { from, to });
       } else {
@@ -190,7 +188,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.destructure(pattern, slot);
   }
 
-  fn branch(&mut self, test: Expression) -> Vec<usize> {
+  fn branch(&mut self, test: Expression) -> Vec<Jump> {
     let Expression { kind, span } = test;
 
     let outer = mem::replace(&mut self.span, span);
@@ -213,11 +211,11 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.next = next;
 
-        vec![self.emit(Instruction::JumpUnless {
+        vec![self.jump(Instruction::JumpUnless {
           left,
           operator,
           right,
-          target: 0,
+          target: Address::UNPATCHED,
         })]
       }
       ExpressionKind::Or(mut expressions) if !expressions.is_empty() => {
@@ -227,7 +225,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         for expression in expressions {
           let failures = self.branch(expression);
-          ends.push(self.emit(Instruction::Jump(0)));
+          ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
           self.patch_all(failures);
         }
 
@@ -243,7 +241,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       } => {
         let failures = self.branch(arguments.pop().unwrap());
 
-        let end = self.emit(Instruction::Jump(0));
+        let end = self.jump(Instruction::Jump(Address::UNPATCHED));
 
         self.patch_all(failures);
 
@@ -265,10 +263,9 @@ impl<'a, E: Environment> Generator<'a, E> {
     failures
   }
 
-  fn captured(&self, variable: &Rc<Variable>) -> Option<usize> {
+  fn captured(&self, variable: &Rc<Variable>) -> Option<CaptureId> {
     self
       .captures
-      .iter()
       .position(|capture| Rc::ptr_eq(capture, variable))
   }
 
@@ -280,13 +277,13 @@ impl<'a, E: Environment> Generator<'a, E> {
 
     let next = self.next;
 
-    let handler = self.emit(Instruction::Handler(0));
+    let handler = self.jump(Instruction::Handler(Address::UNPATCHED));
 
     self.expression(body, false);
 
     self.emit(Instruction::EndHandler);
 
-    let end = self.emit(Instruction::Jump(0));
+    let end = self.jump(Instruction::Jump(Address::UNPATCHED));
 
     self.patch(handler);
 
@@ -304,12 +301,15 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.next = next;
   }
 
-  fn closure_captures(&self, captures: &[Rc<Variable>]) -> Vec<Capture> {
+  fn closure_captures(
+    &self,
+    captures: &[Rc<Variable>],
+  ) -> Table<CaptureId, Capture> {
     captures
       .iter()
       .map(|variable| match self.captured(variable) {
         Some(capture) => Capture::Capture(capture),
-        None => Capture::Slot(variable.slot.get()),
+        None => Capture::Slot(variable.slot()),
       })
       .collect()
   }
@@ -324,11 +324,11 @@ impl<'a, E: Environment> Generator<'a, E> {
     for variable in variables {
       let slot = self.slot();
 
-      variable.slot.set(slot);
+      variable.slot.set(Some(slot));
     }
   }
 
-  fn destructure(&mut self, pattern: Pattern, slot: usize) {
+  fn destructure(&mut self, pattern: Pattern, slot: Slot) {
     let mut failures = Vec::new();
 
     self.pattern(pattern, slot, &mut failures);
@@ -337,7 +337,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       return;
     }
 
-    let end = self.emit(Instruction::Jump(0));
+    let end = self.jump(Instruction::Jump(Address::UNPATCHED));
 
     self.patch_all(failures);
 
@@ -360,7 +360,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     match kind {
       ExpressionKind::Assign { value, variable } => {
         if self.is_local(&variable) {
-          self.assign(*value, variable.slot.get());
+          self.assign(*value, variable.slot());
           return;
         }
 
@@ -368,14 +368,14 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.emit(match self.captured(&variable) {
           Some(capture) => Instruction::StoreCapture(capture),
-          None => Instruction::StoreCell(variable.slot.get()),
+          None => Instruction::StoreCell(variable.slot()),
         });
       }
       ExpressionKind::Bind { pattern, value } => {
         if let Pattern::Variable(variable) = &pattern
           && !variable.is_boxed()
         {
-          self.assign(*value, variable.slot.get());
+          self.assign(*value, variable.slot());
           return;
         }
 
@@ -398,11 +398,11 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.declare(&pattern.variables());
 
-        let start = self.code.len();
+        let start = self.code.next();
 
         self.emit(Instruction::Load(rest));
 
-        let end = self.emit(Instruction::Iterate(0));
+        let end = self.jump(Instruction::Iterate(Address::UNPATCHED));
 
         let first = self.slot();
 
@@ -424,14 +424,14 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.effect(*then);
 
-        let end = self.emit(Instruction::Jump(0));
+        let end = self.jump(Instruction::Jump(Address::UNPATCHED));
 
         self.patch_all(failures);
         self.effect(*otherwise);
         self.patch(end);
       }
       ExpressionKind::While { body, test } => {
-        let start = self.code.len();
+        let start = self.code.next();
 
         let failures = self.branch(*test);
         self.effect(*body);
@@ -445,13 +445,14 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
-  fn emit(&mut self, instruction: Instruction) -> usize {
-    self.code.push(instruction);
-    self.spans.push(self.span);
-    self.code.len() - 1
+  fn emit(&mut self, instruction: Instruction) {
+    self.push(instruction);
   }
 
-  fn entries(&mut self, entries: Vec<(Option<Literal>, Expression)>) -> usize {
+  fn entries(
+    &mut self,
+    entries: Vec<(Option<Literal>, Expression)>,
+  ) -> EntriesId {
     let entries = entries
       .into_iter()
       .map(|(key, value)| {
@@ -464,9 +465,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       })
       .collect();
 
-    self.entries.push(entries);
-
-    self.entries.len() - 1
+    self.entries.push(entries)
   }
 
   fn expression(&mut self, expression: Expression, tail: bool) {
@@ -527,8 +526,8 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         for variable in variables.iter().filter(|variable| variable.is_boxed())
         {
-          self.emit(Instruction::Undefine(variable.slot.get()));
-          self.emit(Instruction::Cell(variable.slot.get()));
+          self.emit(Instruction::Undefine(variable.slot()));
+          self.emit(Instruction::Cell(variable.slot()));
         }
 
         self.sequence(expressions, tail);
@@ -581,7 +580,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         let defined = once.then(|| {
           self.emit(Instruction::Defined(index));
           let undefined = self.jump_if_false(Operand::Stack);
-          let end = self.emit(Instruction::Jump(0));
+          let end = self.jump(Instruction::Jump(Address::UNPATCHED));
           self.patch(undefined);
           end
         });
@@ -768,7 +767,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         let prototype = Self::prototype(
           self.environment,
           constructor,
-          Vec::new(),
+          Table::default(),
           &self.script,
           true,
         );
@@ -812,7 +811,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
     let result = self.slot();
 
-    let handler = self.emit(Instruction::Handler(0));
+    let handler = self.jump(Instruction::Handler(Address::UNPATCHED));
 
     self.catch(body, arms);
 
@@ -820,7 +819,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.emit(Instruction::Store(result));
     self.constant(&Literal::Boolean(false));
 
-    let start = self.emit(Instruction::Jump(0));
+    let start = self.jump(Instruction::Jump(Address::UNPATCHED));
 
     self.patch(handler);
     self.emit(Instruction::Store(result));
@@ -840,11 +839,11 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.next = next;
   }
 
-  fn finish(&mut self, expression: Expression, tail: bool) -> Option<usize> {
+  fn finish(&mut self, expression: Expression, tail: bool) -> Option<Jump> {
     if !tail {
       self.expression(expression, false);
 
-      return Some(self.emit(Instruction::Jump(0)));
+      return Some(self.jump(Instruction::Jump(Address::UNPATCHED)));
     }
 
     let next = self.next;
@@ -875,8 +874,8 @@ impl<'a, E: Environment> Generator<'a, E> {
     environment: &'a mut E,
     lambda: Lambda,
     script: &Rc<Script>,
-  ) -> usize {
-    Self::prototype(environment, lambda, Vec::new(), script, false)
+  ) -> PrototypeId {
+    Self::prototype(environment, lambda, Table::default(), script, false)
   }
 
   fn inline(&mut self, named: NamedLoop, tail: bool) {
@@ -897,9 +896,9 @@ impl<'a, E: Environment> Generator<'a, E> {
         self.assign(argument, slot);
         self.slot()
       })
-      .collect::<Vec<usize>>();
+      .collect::<Vec<Slot>>();
 
-    self.loops.push((variable, self.code.len(), slots.clone()));
+    self.loops.push((variable, self.code.next(), slots.clone()));
 
     for (pattern, slot) in lambda.positional.into_iter().zip(slots) {
       self.parameter(pattern, slot);
@@ -945,14 +944,21 @@ impl<'a, E: Environment> Generator<'a, E> {
     !variable.is_boxed() && self.captured(variable).is_none()
   }
 
-  fn jump_if_false(&mut self, operand: Operand) -> usize {
-    self.emit(Instruction::JumpIfFalse { operand, target: 0 })
+  fn jump(&mut self, instruction: Instruction) -> Jump {
+    Jump::new(self.push(instruction))
+  }
+
+  fn jump_if_false(&mut self, operand: Operand) -> Jump {
+    self.jump(Instruction::JumpIfFalse {
+      operand,
+      target: Address::UNPATCHED,
+    })
   }
 
   fn load(&mut self, variable: &Rc<Variable>) {
     let instruction = match self.captured(variable) {
       Some(capture) => Instruction::Capture(capture),
-      None => Instruction::Load(variable.slot.get()),
+      None => Instruction::Load(variable.slot()),
     };
 
     self.emit(instruction);
@@ -962,8 +968,8 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
-  fn local(&mut self, slot: usize) -> Operand {
-    if let Ok(slot) = u16::try_from(slot) {
+  fn local(&mut self, slot: Slot) -> Operand {
+    if let Some(slot) = Short::new(slot) {
       Operand::Local(slot)
     } else {
       self.emit(Instruction::Load(slot));
@@ -996,7 +1002,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       if and {
         ends.push(test);
       } else {
-        ends.push(self.emit(Instruction::Jump(0)));
+        ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
         self.patch(test);
       }
 
@@ -1004,10 +1010,6 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
 
     self.patch_all(ends);
-  }
-
-  fn narrow(value: usize) -> u32 {
-    u32::try_from(value).unwrap()
   }
 
   fn operand(&mut self, expression: Expression) -> Operand {
@@ -1018,10 +1020,10 @@ impl<'a, E: Environment> Generator<'a, E> {
         self.operand_constant(constant)
       }
       ExpressionKind::Variable(variable) if self.is_local(&variable) => {
-        self.local(variable.slot.get())
+        self.local(variable.slot())
       }
       ExpressionKind::Binary { .. } | ExpressionKind::Intrinsic { .. }
-        if u16::try_from(self.next).is_ok() =>
+        if Short::new(self.next).is_some() =>
       {
         let slot = self.next;
 
@@ -1038,8 +1040,8 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
-  fn operand_constant(&mut self, constant: usize) -> Operand {
-    if let Ok(constant) = u16::try_from(constant) {
+  fn operand_constant(&mut self, constant: ConstantId) -> Operand {
+    if let Some(constant) = Short::new(constant) {
       Operand::Constant(constant)
     } else {
       self.emit(Instruction::Constant(constant));
@@ -1056,12 +1058,12 @@ impl<'a, E: Environment> Generator<'a, E> {
       ExpressionKind::Constant(_) => true,
       ExpressionKind::Variable(variable) => self.is_local(variable),
       _ => false,
-    } && self.next < Self::MAX_OPERAND;
+    } && self.next.index() < Self::MAX_OPERAND;
 
     let direct = match &left.kind {
       ExpressionKind::Variable(variable) => !variable.assigned.get(),
       _ => true,
-    } && self.next < Self::MAX_OPERAND;
+    } && self.next.index() < Self::MAX_OPERAND;
 
     let left = if simple || direct {
       self.operand(left)
@@ -1073,9 +1075,9 @@ impl<'a, E: Environment> Generator<'a, E> {
     (left, self.operand(right))
   }
 
-  fn parameter(&mut self, pattern: Pattern, slot: usize) {
+  fn parameter(&mut self, pattern: Pattern, slot: Slot) {
     if let Pattern::Variable(variable) = pattern {
-      variable.slot.set(slot);
+      variable.slot.set(Some(slot));
 
       if variable.is_boxed() {
         self.emit(Instruction::Cell(slot));
@@ -1089,32 +1091,23 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.destructure(pattern, slot);
   }
 
-  fn patch(&mut self, index: usize) {
-    let end = self.code.len();
+  fn patch(&mut self, jump: Jump) {
+    let end = self.code.next();
 
-    match &mut self.code[index] {
-      Instruction::Find(target)
-      | Instruction::Handler(target)
-      | Instruction::Iterate(target)
-      | Instruction::Jump(target) => *target = end,
-      Instruction::JumpIfFalse { target, .. }
-      | Instruction::JumpUnless { target, .. }
-      | Instruction::Split { target, .. } => *target = Self::narrow(end),
-      instruction => unreachable!("{instruction:?} does not jump"),
-    }
+    *self.code[jump.address()].target_mut().unwrap() = end;
   }
 
-  fn patch_all(&mut self, indices: Vec<usize>) {
-    for index in indices {
-      self.patch(index);
+  fn patch_all(&mut self, jumps: Vec<Jump>) {
+    for jump in jumps {
+      self.patch(jump);
     }
   }
 
   fn pattern(
     &mut self,
     pattern: Pattern,
-    slot: usize,
-    failures: &mut Vec<usize>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
   ) {
     match pattern {
       Pattern::Any => {}
@@ -1125,11 +1118,11 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         let right = self.operand_constant(constant);
 
-        failures.push(self.emit(Instruction::JumpUnless {
+        failures.push(self.jump(Instruction::JumpUnless {
           left,
           operator: Operator::Equal,
           right,
-          target: 0,
+          target: Address::UNPATCHED,
         }));
       }
       Pattern::Guard { pattern, test } => {
@@ -1168,15 +1161,15 @@ impl<'a, E: Environment> Generator<'a, E> {
         for item in items {
           let first = match &item {
             Pattern::Variable(variable) if !variable.is_boxed() => {
-              variable.slot.get()
+              variable.slot()
             }
             _ => self.slot(),
           };
 
-          failures.push(self.emit(Instruction::Split {
-            first: Self::narrow(first),
-            list: Self::narrow(list),
-            target: 0,
+          failures.push(self.jump(Instruction::Split {
+            first,
+            list,
+            target: Address::UNPATCHED,
           }));
 
           if !matches!(&item, Pattern::Variable(variable) if !variable.is_boxed())
@@ -1204,14 +1197,15 @@ impl<'a, E: Environment> Generator<'a, E> {
 
           self.emit(Instruction::Load(slot));
           self.constant(&key);
-          failures.push(self.emit(Instruction::Find(0)));
+          failures.push(self.jump(Instruction::Find(Address::UNPATCHED)));
           self.subpattern(pattern, failures);
         }
 
         if let Some(rest) = rest {
-          self.entries.push(keys);
+          let keys = self.entries.push(keys);
+
           self.emit(Instruction::Load(slot));
-          self.emit(Instruction::Without(self.entries.len() - 1));
+          self.emit(Instruction::Without(keys));
           self.subpattern(*rest, failures);
         }
       }
@@ -1228,7 +1222,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
             self.pattern(pattern, slot, &mut failures);
 
-            ends.push(self.emit(Instruction::Jump(0)));
+            ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
 
             self.patch_all(failures);
           }
@@ -1246,10 +1240,10 @@ impl<'a, E: Environment> Generator<'a, E> {
   fn prototype(
     environment: &mut E,
     lambda: Lambda,
-    captures: Vec<Capture>,
+    captures: Table<CaptureId, Capture>,
     script: &Rc<Script>,
     tail: bool,
-  ) -> usize {
+  ) -> PrototypeId {
     let Lambda {
       body,
       captures: variables,
@@ -1264,24 +1258,24 @@ impl<'a, E: Environment> Generator<'a, E> {
       positional.len() + usize::from(rest.is_some()) + labels.len();
 
     let mut generator = Generator {
-      calls: Vec::new(),
-      captures: variables,
-      code: Vec::new(),
-      entries: Vec::new(),
+      calls: Table::default(),
+      captures: variables.into(),
+      code: Table::default(),
+      entries: Table::default(),
       environment,
       locals: parameters,
       loops: Vec::new(),
-      next: parameters,
+      next: Slot::new(parameters),
       script: script.clone(),
       span: body.span,
-      spans: Vec::new(),
+      spans: Table::default(),
     };
 
     let mut prototype = Prototype {
-      calls: Vec::new(),
+      calls: Table::default(),
       captures,
-      code: Vec::new(),
-      entries: Vec::new(),
+      code: Table::default(),
+      entries: Table::default(),
       labels: labels
         .iter()
         .map(|label| (label.name, label.default.is_none()))
@@ -1292,10 +1286,10 @@ impl<'a, E: Environment> Generator<'a, E> {
       positional: positional.len(),
       rest: rest.is_some(),
       script: script.clone(),
-      spans: Vec::new(),
+      spans: Table::default(),
     };
 
-    let mut slots = 0..;
+    let mut slots = (0..).map(Slot::new);
 
     for pattern in positional.into_iter().chain(rest) {
       generator.parameter(pattern, slots.next().unwrap());
@@ -1307,7 +1301,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       if let Some(default) = label.default {
         generator.emit(Instruction::Supplied(slot));
         let missing = generator.jump_if_false(Operand::Stack);
-        let end = generator.emit(Instruction::Jump(0));
+        let end = generator.jump(Instruction::Jump(Address::UNPATCHED));
         generator.patch(missing);
         generator.expression(default, false);
         generator.emit(Instruction::Store(slot));
@@ -1343,6 +1337,11 @@ impl<'a, E: Environment> Generator<'a, E> {
     environment.prototype(prototype)
   }
 
+  fn push(&mut self, instruction: Instruction) -> Address {
+    self.spans.push(self.span);
+    self.code.push(instruction)
+  }
+
   fn sequence(&mut self, expressions: Vec<Expression>, tail: bool) {
     let count = expressions.len();
 
@@ -1361,14 +1360,17 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
-  fn slot(&mut self) -> usize {
-    self.next += 1;
-    self.locals = self.locals.max(self.next);
-    self.next - 1
+  fn slot(&mut self) -> Slot {
+    let slot = self.next;
+
+    self.next = slot.next();
+    self.locals = self.locals.max(self.next.index());
+
+    slot
   }
 
   fn store(&mut self, variable: &Variable) {
-    let slot = variable.slot.get();
+    let slot = variable.slot();
 
     if variable.is_boxed() && variable.hoisted {
       self.emit(Instruction::StoreCell(slot));
@@ -1382,7 +1384,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
-  fn subpattern(&mut self, pattern: Pattern, failures: &mut Vec<usize>) {
+  fn subpattern(&mut self, pattern: Pattern, failures: &mut Vec<Jump>) {
     let slot = self.slot();
 
     self.emit(Instruction::Store(slot));

@@ -1,5 +1,7 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Capture {
-  Capture(usize),
-  Slot(usize),
+  Capture(CaptureId),
+  Slot(Slot),
 }

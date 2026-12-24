@@ -8,9 +8,9 @@ pub(crate) struct Variable {
   pub(crate) early: Cell<bool>,
   pub(crate) function: usize,
   pub(crate) hoisted: bool,
-  pub(crate) name: usize,
-  pub(crate) slot: Cell<usize>,
-  pub(crate) symbol: Cell<Option<usize>>,
+  pub(crate) name: NameId,
+  pub(crate) slot: Cell<Option<Slot>>,
+  pub(crate) symbol: Cell<Option<SymbolId>>,
   pub(crate) uses: Cell<usize>,
 }
 
@@ -19,7 +19,7 @@ impl Variable {
     self.captured.get() && (self.assigned.get() || self.early.get())
   }
 
-  pub(crate) fn new(name: usize, function: usize, hoisted: bool) -> Rc<Self> {
+  pub(crate) fn new(name: NameId, function: usize, hoisted: bool) -> Rc<Self> {
     Rc::new(Self {
       assigned: Cell::new(false),
       captured: Cell::new(false),
@@ -28,9 +28,13 @@ impl Variable {
       function,
       hoisted,
       name,
-      slot: Cell::new(0),
+      slot: Cell::new(None),
       symbol: Cell::new(None),
       uses: Cell::new(0),
     })
+  }
+
+  pub(crate) fn slot(&self) -> Slot {
+    self.slot.get().unwrap()
   }
 }

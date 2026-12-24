@@ -1,6 +1,8 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Operand {
-  Constant(u16),
-  Local(u16),
+  Constant(Short<ConstantId>),
+  Local(Short<Slot>),
   Stack,
 }

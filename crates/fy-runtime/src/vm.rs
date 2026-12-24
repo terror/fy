@@ -4,30 +4,30 @@ pub struct Vm {
   pub(crate) builtins: BTreeMap<String, Binding>,
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
-  pub(crate) constants: Vec<Value>,
+  pub(crate) constants: Table<ConstantId, Value>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
   pub(crate) fuel: Option<u64>,
-  pub(crate) functions: Vec<(String, Native)>,
-  pub(crate) global_names: Vec<usize>,
-  pub(crate) globals: Vec<Value>,
+  pub(crate) functions: Table<FunctionId, (String, Native)>,
+  pub(crate) global_names: Table<GlobalId, NameId>,
+  pub(crate) globals: Table<GlobalId, Value>,
   pub(crate) handlers: Vec<Handler>,
   pub(crate) hasher: RandomState,
   pub(crate) heap: Heap,
-  pub(crate) host: BTreeMap<String, usize>,
+  pub(crate) host: BTreeMap<String, GlobalId>,
   pub(crate) id: u64,
   pub(crate) input: Box<dyn BufRead>,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
-  pub(crate) modules: BTreeMap<String, Option<Namespace>>,
+  pub(crate) modules: BTreeMap<String, ModuleState>,
   pub(crate) names: IndexSet<String>,
   pub(crate) output: Box<dyn Write>,
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
-  pub(crate) prototypes: Vec<Rc<Prototype>>,
+  pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
   pub(crate) roots: Vec<Value>,
   stress: bool,
-  pub(crate) structures: Vec<Structure>,
+  pub(crate) structures: Table<StructureId, Structure>,
 }
 
 impl Default for Vm {
@@ -37,7 +37,7 @@ impl Default for Vm {
 }
 
 impl Vm {
-  pub(crate) const ERROR: usize = 0;
+  pub(crate) const ERROR: StructureId = StructureId::FIRST;
 
   pub(crate) fn compile(
     &mut self,
@@ -163,7 +163,7 @@ impl Vm {
     ) -> Result<Handle<'scope>>
     + 'static,
   ) -> Result {
-    self.define(name, Value::function(self.functions.len()))?;
+    self.define(name, Value::function(self.functions.next()))?;
 
     self.functions.push((name.into(), Native::new(function)));
 
@@ -227,8 +227,8 @@ impl Vm {
       self
         .roots
         .iter_mut()
-        .chain(&mut self.constants)
-        .chain(&mut self.globals)
+        .chain(self.constants.iter_mut())
+        .chain(self.globals.iter_mut())
         .chain(&mut values),
       words,
     );
@@ -274,13 +274,13 @@ impl Vm {
       builtins: BTreeMap::new(),
       caught: None,
       classes: BTreeMap::new(),
-      constants: Vec::new(),
+      constants: Table::default(),
       depth: 0,
       frames: Vec::new(),
       fuel: None,
-      functions: Vec::new(),
-      global_names: Vec::new(),
-      globals: Vec::new(),
+      functions: Table::default(),
+      global_names: Table::default(),
+      globals: Table::default(),
       handlers: Vec::new(),
       hasher: RandomState::new(),
       heap: Heap::new(),
@@ -294,10 +294,10 @@ impl Vm {
       names: IndexSet::new(),
       output: Box::new(io::stdout()),
       persistent: Vec::new(),
-      prototypes: Vec::new(),
+      prototypes: Table::default(),
       roots: Vec::new(),
       stress,
-      structures: Vec::new(),
+      structures: Table::default(),
     };
 
     vm.load_builtins();

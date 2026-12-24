@@ -12,9 +12,9 @@ impl Vm {
   ) {
     let index = self.global(name);
 
-    self.globals[index] = Value::function(self.functions.len());
-
-    self.functions.push((name.into(), Native::new(function)));
+    self.globals[index] = Value::function(
+      self.functions.push((name.into(), Native::new(function))),
+    );
 
     self.builtins.insert(
       name.into(),

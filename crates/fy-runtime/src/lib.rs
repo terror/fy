@@ -2,10 +2,12 @@ use {
   class::Class,
   count::Count,
   frame::Frame,
+  function_id::FunctionId,
   fy_compiler::{
-    Argument, Binding, CallShape, Capture, CompileError, Environment, Failure,
-    Instruction, Intrinsic, Literal, MapEntry, Namespace, Operand, Operator,
-    Program, Prototype, Script, Structure, Target,
+    Address, Argument, Binding, CallShape, Capture, CaptureId, CompileError,
+    ConstantId, Environment, Failure, GlobalId, Id, Instruction, Intrinsic,
+    Literal, MapEntry, NameId, Namespace, Operand, Operator, Program,
+    Prototype, PrototypeId, Script, Structure, StructureId, Table, Target, id,
   },
   fy_syntax::{DatumKind, Key},
   handler::Handler,
@@ -15,6 +17,7 @@ use {
   loan::Loan,
   location::Location,
   member::Member,
+  module_state::ModuleState,
   native::Native,
   number::Number,
   object::Object,
@@ -70,6 +73,7 @@ mod error;
 mod frame;
 mod from_value;
 mod function;
+mod function_id;
 mod functions;
 mod handle;
 mod handler;
@@ -84,6 +88,7 @@ mod machine;
 mod maps;
 mod member;
 mod method;
+mod module_state;
 mod native;
 mod number;
 mod object;

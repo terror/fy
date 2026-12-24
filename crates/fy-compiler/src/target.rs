@@ -1,5 +1,7 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
-  Local(u16),
+  Local(Short<Slot>),
   Stack,
 }

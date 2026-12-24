@@ -1,6 +1,8 @@
+use super::*;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Literal {
-  Accessor(usize),
+  Accessor(NameId),
   Boolean(bool),
   Float(f64),
   Integer(i64),
@@ -8,6 +10,6 @@ pub enum Literal {
   Map(Vec<(Self, Self)>),
   Nil,
   String(String),
-  Structure(usize),
-  Symbol(usize),
+  Structure(StructureId),
+  Symbol(NameId),
 }

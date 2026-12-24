@@ -3,7 +3,7 @@ use super::*;
 #[derive(Debug)]
 pub(crate) enum ExpressionKind {
   Access {
-    name: usize,
+    name: NameId,
     object: Box<Expression>,
   },
   And(Vec<Expression>),
@@ -12,12 +12,12 @@ pub(crate) enum ExpressionKind {
     variable: Rc<Variable>,
   },
   AssignField {
-    name: usize,
+    name: NameId,
     object: Box<Expression>,
     value: Box<Expression>,
   },
   AssignGlobal {
-    index: usize,
+    index: GlobalId,
     value: Box<Expression>,
   },
   Binary {
@@ -39,7 +39,7 @@ pub(crate) enum ExpressionKind {
   },
   Constant(Literal),
   Define {
-    index: usize,
+    index: GlobalId,
     once: bool,
     value: Box<Expression>,
   },
@@ -48,7 +48,7 @@ pub(crate) enum ExpressionKind {
     list: Box<Expression>,
     pattern: Pattern,
   },
-  Global(usize),
+  Global(GlobalId),
   If {
     otherwise: Box<Expression>,
     test: Box<Expression>,
@@ -56,7 +56,7 @@ pub(crate) enum ExpressionKind {
   },
   Instance {
     fields: Vec<Expression>,
-    structure: usize,
+    structure: StructureId,
   },
   Interpolate(Vec<Expression>),
   Intrinsic {
@@ -65,7 +65,7 @@ pub(crate) enum ExpressionKind {
   },
   Invoke {
     arguments: Vec<(Argument, Expression)>,
-    name: usize,
+    name: NameId,
     object: Box<Expression>,
   },
   Lambda(Lambda),
@@ -83,10 +83,10 @@ pub(crate) enum ExpressionKind {
   Or(Vec<Expression>),
   Structure {
     constructor: Lambda,
-    structure: usize,
+    structure: StructureId,
   },
   Test {
-    structure: usize,
+    structure: StructureId,
     value: Box<Expression>,
   },
   Try {

@@ -1,6 +1,8 @@
+use super::*;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Argument {
-  Label(usize),
+  Label(NameId),
   Positional,
   Spread,
 }
