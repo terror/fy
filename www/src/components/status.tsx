@@ -5,17 +5,17 @@ const LISTS = [
   {
     items: [
       'The language: functions, patterns, structs, errors and modules',
+      'Macros that never confuse their names with yours',
       'Lending your structs to scripts',
       'A limit on how long a script may run',
       'A formatter with no options',
       'A language server for your editor',
+      'Published benchmarks against other lisps',
     ],
     name: 'Works today',
   },
   {
     items: [
-      'User-defined macros',
-      'Published benchmarks against other lisps',
       'Changing a running program from a REPL',
       'Recording a run and stepping backwards from a bug',
       'A compiler to machine code',

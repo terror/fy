@@ -1,7 +1,8 @@
-const sources = import.meta.glob<string>(
-  ['../../../examples/*.fy', '!../../../examples/macros.fy'],
-  { eager: true, import: 'default', query: '?raw' }
-);
+const sources = import.meta.glob<string>('../../../examples/*.fy', {
+  eager: true,
+  import: 'default',
+  query: '?raw',
+});
 
 const inputs = import.meta.glob<string>('../../../examples/*.txt', {
   eager: true,

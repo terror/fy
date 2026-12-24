@@ -6,6 +6,8 @@
 
 - Functions, patterns, structs, errors, modules and tail calls, compiled to
   bytecode
+- Macros written as patterns and templates, which never confuse their names with
+  yours
 - A runtime you can put in a Rust program, with a moving garbage collector
 - Lending: give a script a mutable borrow of your struct for the length of one
   scope

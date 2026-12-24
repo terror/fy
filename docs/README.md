@@ -13,6 +13,7 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 - [Functions](language/functions.md): Labels, defaults, the rest of the arguments, and closures.
 - [Matching](language/matching.md): Take data apart by drawing its shape.
 - [Errors](language/errors.md): Raise them, catch them, clean up.
+- [Macros](language/macros.md): Write code that writes code.
 - [Modules](language/modules.md): Split a program into files.
 
 ## Embedding
