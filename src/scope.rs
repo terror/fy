@@ -21,6 +21,20 @@ impl<'scope> Scope<'scope, '_> {
     self.push(value)
   }
 
+  pub fn call(
+    &mut self,
+    function: Handle,
+    arguments: &[Handle],
+  ) -> Result<Handle<'scope>> {
+    let Unpacked::Function(index) = self.resolve(function).unpack() else {
+      return Err(self.unexpected_kind(Kind::Function, function));
+    };
+
+    let native = self.vm.functions[index].clone();
+
+    self.enter(arguments, |scope, arguments| native.call(scope, arguments))
+  }
+
   pub fn cons(
     &mut self,
     first: Handle,
@@ -34,6 +48,28 @@ impl<'scope> Scope<'scope, '_> {
       first: scope.resolve(first),
       rest: scope.resolve(rest),
     }))
+  }
+
+  pub(crate) fn enter(
+    &mut self,
+    arguments: &[Handle],
+    f: impl for<'inner> FnOnce(
+      &mut Scope<'inner, '_>,
+      &[Handle<'inner>],
+    ) -> Result<Handle<'inner>>,
+  ) -> Result<Handle<'scope>> {
+    self.escape(|scope| {
+      let arguments = arguments
+        .iter()
+        .map(|argument| {
+          let value = scope.resolve(*argument);
+
+          scope.push(value)
+        })
+        .collect::<Vec<Handle>>();
+
+      f(scope, &arguments)
+    })
   }
 
   pub fn escape(
@@ -56,6 +92,16 @@ impl<'scope> Scope<'scope, '_> {
     Ok(self.push(first))
   }
 
+  pub fn global(&mut self, name: &str) -> Result<Handle<'scope>> {
+    let value = *self
+      .vm
+      .globals
+      .get(name)
+      .context(error::UndefinedName { name })?;
+
+    Ok(self.push(value))
+  }
+
   pub fn handle(&mut self, root: &Root) -> Handle<'scope> {
     assert_eq!(root.vm, self.vm.id, "root belongs to a different VM");
 
@@ -67,6 +113,7 @@ impl<'scope> Scope<'scope, '_> {
       Unpacked::Boolean(_) => Kind::Boolean,
       Unpacked::EmptyList => Kind::List,
       Unpacked::Float(_) => Kind::Float,
+      Unpacked::Function(_) => Kind::Function,
       Unpacked::Integer(_) => Kind::Integer,
       Unpacked::Nil => Kind::Nil,
       Unpacked::Object(address) => match self.vm.heap.get(address) {

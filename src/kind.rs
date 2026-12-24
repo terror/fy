@@ -4,6 +4,7 @@ use super::*;
 pub enum Kind {
   Boolean,
   Float,
+  Function,
   Integer,
   List,
   Nil,
@@ -15,6 +16,7 @@ impl Display for Kind {
     f.write_str(match self {
       Self::Boolean => "boolean",
       Self::Float => "float",
+      Self::Function => "function",
       Self::Integer => "integer",
       Self::List => "list",
       Self::Nil => "nil",

@@ -7,6 +7,7 @@ impl Value {
   const CONSTANT: u64 = 0xfff8;
   pub(crate) const EMPTY_LIST: Self = Self::pack(Self::CONSTANT, 0);
   pub(crate) const FALSE: Self = Self::pack(Self::CONSTANT, 1);
+  const FUNCTION: u64 = 0xfffb;
   const INTEGER: u64 = 0xfff9;
   const NAN: u64 = 0x7ff8 << Self::PAYLOAD_BITS;
   pub(crate) const NIL: Self = Self::pack(Self::CONSTANT, 2);
@@ -33,6 +34,10 @@ impl Value {
 
   pub(crate) fn from_bits(bits: u64) -> Self {
     Self(bits)
+  }
+
+  pub(crate) fn function(index: usize) -> Self {
+    Self::pack(Self::FUNCTION, u64::try_from(index).unwrap())
   }
 
   pub(crate) fn integer(value: i64) -> Option<Self> {
@@ -63,6 +68,7 @@ impl Value {
         Self::TRUE => Unpacked::Boolean(true),
         _ => unreachable!("constant payloads are fixed"),
       },
+      Self::FUNCTION => Unpacked::Function(usize::try_from(payload).unwrap()),
       Self::INTEGER => {
         let shift = u64::BITS - Self::PAYLOAD_BITS;
 
@@ -108,6 +114,7 @@ mod tests {
       Value::float(f64::NEG_INFINITY),
       Unpacked::Float(f64::NEG_INFINITY),
     );
+    case(Value::function(1), Unpacked::Function(1));
     case(
       Value::integer((1 << 47) - 1).unwrap(),
       Unpacked::Integer((1 << 47) - 1),

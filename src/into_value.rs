@@ -76,6 +76,28 @@ impl<T: IntoValue + Present> IntoValue for Option<T> {
   }
 }
 
+impl<T, E> IntoValue for Result<T, E>
+where
+  T: IntoValue,
+  E: Into<Box<dyn std::error::Error>>,
+{
+  fn into_value<'scope>(
+    self,
+    scope: &mut Scope<'scope, '_>,
+  ) -> Result<Handle<'scope>> {
+    match self {
+      Ok(value) => value.into_value(scope),
+      Err(error) => Err(match error.into().downcast::<Error>() {
+        Ok(error) => *error,
+        Err(error) => error::Host {
+          message: error.to_string(),
+        }
+        .build(),
+      }),
+    }
+  }
+}
+
 impl<T: IntoValue> IntoValue for Vec<T> {
   fn into_value<'scope>(
     self,
