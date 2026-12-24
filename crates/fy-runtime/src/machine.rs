@@ -1577,6 +1577,21 @@ mod tests {
   }
 
   #[test]
+  fn input() {
+    let mut vm = Vm::stress();
+
+    vm.input(io::Cursor::new("foo\r\n\nbar"));
+
+    vm.scope(|scope| {
+      let lines = scope
+        .run("foo", "[(read-line) (read-line) (read-line) (read-line)]")
+        .unwrap();
+
+      assert_eq!(scope.display(lines), r#"["foo" "" "bar" nil]"#);
+    });
+  }
+
+  #[test]
   fn modules() {
     let mut vm = Vm::stress();
 
