@@ -148,6 +148,10 @@ impl Heap {
     }
   }
 
+  pub(crate) fn header(&self, address: u64) -> Header {
+    Header::decode(self.words[self.index(address)])
+  }
+
   fn index(&self, address: u64) -> usize {
     usize::try_from(address.checked_sub(self.base).expect("stale value"))
       .unwrap()
@@ -163,6 +167,17 @@ impl Heap {
       capacity: Self::INITIAL_CAPACITY,
       words: Vec::new(),
     }
+  }
+
+  pub(crate) fn pair(&self, address: u64) -> Option<(Value, Value)> {
+    let start = self.index(address);
+
+    let [header, first, rest] = self.words.get(start..start + 3)? else {
+      return None;
+    };
+
+    Header::is_pair(*header)
+      .then(|| (Value::from_bits(*first), Value::from_bits(*rest)))
   }
 
   pub(crate) fn set_cell(&mut self, address: u64, value: Value) {

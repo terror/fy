@@ -4,8 +4,8 @@ use {
   frame::Frame,
   fy_compiler::{
     Argument, Binding, CallShape, Capture, CompileError, Environment, Failure,
-    Instruction, Literal, MapEntry, Namespace, Operator, Program, Prototype,
-    Script, Structure,
+    Instruction, Intrinsic, Literal, MapEntry, Namespace, Operand, Operator,
+    Program, Prototype, Script, Structure, Target,
   },
   fy_syntax::{DatumKind, Key},
   handler::Handler,

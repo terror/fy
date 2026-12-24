@@ -69,6 +69,13 @@ impl Vm {
     result
   }
 
+  fn assign(&mut self, to: Target, base: usize, value: Value) {
+    match to {
+      Target::Local(slot) => self.roots[base + usize::from(slot)] = value,
+      Target::Stack => self.roots.push(value),
+    }
+  }
+
   fn assign_field(&mut self, name: usize) -> Result {
     let object = self.pop();
 
@@ -101,6 +108,37 @@ impl Vm {
     left: Value,
     right: Value,
   ) -> Result<Value> {
+    match Self::fast(operator, left, right) {
+      Some(value) => Ok(value),
+      None => self.binary_slow(operator, left, right),
+    }
+  }
+
+  fn binary_slow(
+    &mut self,
+    operator: Operator,
+    left: Value,
+    right: Value,
+  ) -> Result<Value> {
+    if matches!(operator, Operator::Quotient | Operator::Remainder) {
+      let operand = |value| match self.number(value) {
+        Some(Number::Integer(value)) => Ok(value),
+        _ => Err(self.kind_error(Kind::Integer, value)),
+      };
+
+      let (left, right) = (operand(left)?, operand(right)?);
+
+      ensure!(right != 0, error::DivisionByZero);
+
+      let value = if operator == Operator::Quotient {
+        left.checked_div_euclid(right).context(error::Overflow)?
+      } else {
+        left.checked_rem_euclid(right).unwrap_or_default()
+      };
+
+      return Ok(self.integer(value));
+    }
+
     if operator == Operator::Equal {
       return Ok(Value::boolean(self.equal(left, right)));
     }
@@ -330,10 +368,18 @@ impl Vm {
   }
 
   fn dispatch(&mut self, frame: &mut Frame, depth: usize) -> Result {
-    loop {
-      let instruction = frame.prototype.code[frame.position];
+    let mut prototype = self.prototypes[frame.prototype].clone();
 
-      frame.position += 1;
+    let mut base = frame.base;
+
+    let mut position = frame.position;
+
+    loop {
+      let instruction = prototype.code[position];
+
+      position += 1;
+
+      frame.position = position;
 
       match instruction {
         Instruction::Access(name) => {
@@ -346,28 +392,42 @@ impl Vm {
           self.global_value(index)?;
           self.globals[index] = self.pop();
         }
-        Instruction::Binary(operator) => {
-          let right = self.pop();
-          let left = self.pop();
-          let value = self.binary(operator, left, right)?;
-          self.roots.push(value);
+        Instruction::Binary {
+          left,
+          operator,
+          right,
+          to,
+        } => {
+          let right = self.operand(right, base);
+          let left = self.operand(left, base);
+
+          let value = match Self::fast(operator, left, right) {
+            Some(value) => value,
+            None => self.binary_slow(operator, left, right)?,
+          };
+
+          self.assign(to, base, value);
         }
         Instruction::Call(count) => {
           let start = self.roots.len() - count;
 
           if let Some(callee) = self.prepare(start, None, None)? {
             self.frames.push(mem::replace(frame, callee));
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::CallWith(shape) => {
-          let prototype = frame.prototype.clone();
-
           let shape = &prototype.calls[shape];
 
           let start = self.roots.len() - shape.arguments.len();
 
           if let Some(callee) = self.prepare(start, Some(shape), None)? {
             self.frames.push(mem::replace(frame, callee));
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::Capture(index) => {
@@ -377,7 +437,7 @@ impl Vm {
         Instruction::Cell(slot) => {
           self.reserve(Header::Cell.size());
 
-          let slot = frame.base + slot;
+          let slot = base + slot;
 
           self.roots[slot] = self.heap.allocate(Object::Cell(self.roots[slot]));
         }
@@ -416,7 +476,7 @@ impl Vm {
 
           match self.find(self.map_entries(map)?, key) {
             Some(value) => self.roots.push(value),
-            None => frame.position = target,
+            None => position = target,
           }
         }
         Instruction::Global(index) => {
@@ -457,13 +517,36 @@ impl Vm {
 
           self.roots.push(value);
         }
-        Instruction::Invoke(shape) => {
-          let prototype = frame.prototype.clone();
+        Instruction::Intrinsic {
+          intrinsic,
+          left,
+          right,
+          to,
+        } => {
+          if intrinsic == Intrinsic::Cons {
+            self.reserve(Header::Pair.size());
+          }
 
+          let right = if intrinsic.arity() == 2 {
+            self.operand(right, base)
+          } else {
+            Value::NIL
+          };
+
+          let left = self.operand(left, base);
+
+          let value = self.intrinsic(intrinsic, left, right)?;
+
+          self.assign(to, base, value);
+        }
+        Instruction::Invoke(shape) => {
           let shape = &prototype.calls[shape];
 
           if let Some(callee) = self.invoke(shape, None)? {
             self.frames.push(mem::replace(frame, callee));
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::IsList => {
@@ -481,14 +564,32 @@ impl Vm {
 
           match self.split(list) {
             Some((first, rest)) => self.roots.extend([rest, first]),
-            None if list == Value::EMPTY_LIST => frame.position = target,
+            None if list == Value::EMPTY_LIST => position = target,
             None => return Err(self.kind_error(Kind::List, list)),
           }
         }
-        Instruction::Jump(target) => frame.position = target,
-        Instruction::JumpIfFalse(target) => {
-          if !self.pop().is_truthy() {
-            frame.position = target;
+        Instruction::Jump(target) => position = target,
+        Instruction::JumpIfFalse { operand, target } => {
+          if !self.operand(operand, base).is_truthy() {
+            position = target as usize;
+          }
+        }
+        Instruction::JumpUnless {
+          left,
+          operator,
+          right,
+          target,
+        } => {
+          let right = self.operand(right, base);
+          let left = self.operand(left, base);
+
+          let value = match Self::fast(operator, left, right) {
+            Some(value) => value,
+            None => self.binary_slow(operator, left, right)?,
+          };
+
+          if value == Value::FALSE {
+            position = target as usize;
           }
         }
         Instruction::List(count) => {
@@ -503,8 +604,6 @@ impl Vm {
           self.roots.push(list);
         }
         Instruction::ListWith(shape) => {
-          let prototype = frame.prototype.clone();
-
           let shape = &prototype.calls[shape];
 
           let start = self.roots.len() - shape.arguments.len();
@@ -532,15 +631,13 @@ impl Vm {
           self.roots.push(list);
         }
         Instruction::Load(slot) => {
-          self.roots.push(self.roots[frame.base + slot]);
+          self.roots.push(self.roots[base + slot]);
         }
         Instruction::Loop(target) => {
           self.burn()?;
-          frame.position = target;
+          position = target;
         }
         Instruction::Map(entries) => {
-          let prototype = frame.prototype.clone();
-
           let entries = &prototype.entries[entries];
 
           let start = self.roots.len() - entries.len();
@@ -556,8 +653,12 @@ impl Vm {
           self.roots.truncate(start);
           self.roots.push(map);
         }
+        Instruction::Move { from, to } => {
+          let value = self.operand(from, base);
+          self.roots[base + usize::from(to)] = value;
+        }
         Instruction::NoMatch(slot) => {
-          let value = self.roots[frame.base + slot];
+          let value = self.roots[base + slot];
 
           return Err(
             error::NoMatch {
@@ -577,8 +678,8 @@ impl Vm {
             _ => self.raised(value),
           });
         }
-        Instruction::Return => {
-          let value = self.pop();
+        Instruction::Return(operand) => {
+          let value = self.operand(operand, base);
 
           self.roots.truncate(frame.base - 1);
           self.roots.push(value);
@@ -588,17 +689,28 @@ impl Vm {
           }
 
           *frame = self.frames.pop().unwrap();
-        }
-        Instruction::Split(target) => {
-          let list = self.pop();
 
-          match self.split(list) {
-            Some((first, rest)) => self.roots.extend([rest, first]),
-            None => frame.position = target,
+          prototype = self.prototypes[frame.prototype].clone();
+          base = frame.base;
+          position = frame.position;
+        }
+        Instruction::Split {
+          first,
+          list,
+          target,
+        } => {
+          let list = base + list as usize;
+
+          match self.split(self.roots[list]) {
+            Some((item, rest)) => {
+              self.roots[base + first as usize] = item;
+              self.roots[list] = rest;
+            }
+            None => position = target as usize,
           }
         }
         Instruction::Store(slot) => {
-          self.roots[frame.base + slot] = self.pop();
+          self.roots[base + slot] = self.pop();
         }
         Instruction::StoreCapture(index) => {
           let value = self.pop();
@@ -607,40 +719,43 @@ impl Vm {
         }
         Instruction::StoreCell(slot) => {
           let value = self.pop();
-          let cell = self.roots[frame.base + slot];
+          let cell = self.roots[base + slot];
           self.heap.set_cell(cell.address(), value);
         }
         Instruction::Supplied(slot) => {
-          let value = self.roots[frame.base + slot];
+          let value = self.roots[base + slot];
           self.roots.push(Value::boolean(value != Value::UNDEFINED));
         }
         Instruction::TailCall(count) => {
           let start = self.roots.len() - count;
 
-          if let Some(callee) = self.prepare(start, None, Some(frame.base))? {
+          if let Some(callee) = self.prepare(start, None, Some(base))? {
             *frame = callee;
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::TailCallWith(shape) => {
-          let prototype = frame.prototype.clone();
-
           let shape = &prototype.calls[shape];
 
           let start = self.roots.len() - shape.arguments.len();
 
-          if let Some(callee) =
-            self.prepare(start, Some(shape), Some(frame.base))?
-          {
+          if let Some(callee) = self.prepare(start, Some(shape), Some(base))? {
             *frame = callee;
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::TailInvoke(shape) => {
-          let prototype = frame.prototype.clone();
-
           let shape = &prototype.calls[shape];
 
-          if let Some(callee) = self.invoke(shape, Some(frame.base))? {
+          if let Some(callee) = self.invoke(shape, Some(base))? {
             *frame = callee;
+            prototype = self.prototypes[frame.prototype].clone();
+            base = frame.base;
+            position = frame.position;
           }
         }
         Instruction::Test(structure) => {
@@ -661,10 +776,9 @@ impl Vm {
           self.roots.push(value);
         }
         Instruction::Undefine(slot) => {
-          self.roots[frame.base + slot] = Value::UNDEFINED;
+          self.roots[base + slot] = Value::UNDEFINED;
         }
         Instruction::With(entries) => {
-          let prototype = frame.prototype.clone();
           let value = self.with(&prototype.entries[entries])?;
           self.roots.push(value);
         }
@@ -679,7 +793,7 @@ impl Vm {
             .map_entries(map)?
             .chunks(2)
             .filter(|entry| {
-              !frame.prototype.entries[entries].iter().any(|key| {
+              !prototype.entries[entries].iter().any(|key| {
                 matches!(
                   key,
                   MapEntry::Key(key)
@@ -710,7 +824,9 @@ impl Vm {
 
     ensure!(self.frames.len() < Self::MAX_FRAMES, error::Recursion);
 
-    let prototype = self.prototypes[index].clone();
+    let prototype = &self.prototypes[index];
+
+    let locals = prototype.locals;
 
     let count = self.roots.len() - start;
 
@@ -719,6 +835,8 @@ impl Vm {
       || !prototype.labels.is_empty()
       || count != prototype.positional
     {
+      let prototype = prototype.clone();
+
       self.bind(&prototype, start, shape)?;
     }
 
@@ -733,12 +851,12 @@ impl Vm {
       start
     };
 
-    self.roots.resize(base + prototype.locals, Value::NIL);
+    self.roots.resize(base + locals, Value::NIL);
 
     Ok(Some(Frame {
       base,
       position: 0,
-      prototype,
+      prototype: index,
     }))
   }
 
@@ -819,6 +937,41 @@ impl Vm {
     Ok(())
   }
 
+  #[inline]
+  fn fast(operator: Operator, left: Value, right: Value) -> Option<Value> {
+    if let (Some(a), Some(b)) = (left.as_integer(), right.as_integer()) {
+      return match operator {
+        Operator::Add => Value::integer(a + b),
+        Operator::Equal => Some(Value::boolean(a == b)),
+        Operator::Greater => Some(Value::boolean(a > b)),
+        Operator::GreaterOrEqual => Some(Value::boolean(a >= b)),
+        Operator::Less => Some(Value::boolean(a < b)),
+        Operator::LessOrEqual => Some(Value::boolean(a <= b)),
+        Operator::Multiply => Value::integer(a.checked_mul(b)?),
+        Operator::Quotient if b > 0 => Value::integer(a.div_euclid(b)),
+        Operator::Remainder if b > 0 => Value::integer(a.rem_euclid(b)),
+        Operator::Subtract => Value::integer(a - b),
+        Operator::Divide | Operator::Quotient | Operator::Remainder => None,
+      };
+    }
+
+    let (a, b) = (left.as_float()?, right.as_float()?);
+
+    match operator {
+      Operator::Add => Some(Value::float(a + b)),
+      Operator::Greater => Some(Value::boolean(a > b)),
+      Operator::GreaterOrEqual => Some(Value::boolean(a >= b)),
+      Operator::Less => Some(Value::boolean(a < b)),
+      Operator::LessOrEqual => Some(Value::boolean(a <= b)),
+      Operator::Multiply => Some(Value::float(a * b)),
+      Operator::Subtract => Some(Value::float(a - b)),
+      Operator::Divide
+      | Operator::Equal
+      | Operator::Quotient
+      | Operator::Remainder => None,
+    }
+  }
+
   fn gather(
     &mut self,
     start: usize,
@@ -877,6 +1030,64 @@ impl Vm {
       Object::Instance { fields, structure } => (structure, fields.to_vec()),
       _ => unreachable!("structs with fields are instances"),
     }
+  }
+
+  pub(crate) fn intrinsic(
+    &mut self,
+    intrinsic: Intrinsic,
+    value: Value,
+    other: Value,
+  ) -> Result<Value> {
+    Ok(match intrinsic {
+      Intrinsic::Cons => {
+        ensure! {
+          other == Value::EMPTY_LIST || self.split(other).is_some(),
+          error::UnexpectedKind {
+            actual: self.kind(other),
+            expected: Kind::List,
+          },
+        }
+
+        self.heap.allocate(Object::Pair {
+          first: value,
+          rest: other,
+        })
+      }
+      Intrinsic::Empty => Value::boolean(match self.string_value(value) {
+        Some(text) => text.is_empty(),
+        None if self.split(value).is_some() => false,
+        None => self.length(value)? == 0,
+      }),
+      Intrinsic::First | Intrinsic::Rest => {
+        let (first, rest) = match self.split(value) {
+          Some(pair) => pair,
+          None if value == Value::EMPTY_LIST => {
+            return Err(error::EmptyList.build());
+          }
+          None => return Err(self.kind_error(Kind::List, value)),
+        };
+
+        if intrinsic == Intrinsic::First {
+          first
+        } else {
+          rest
+        }
+      }
+      Intrinsic::Get => {
+        self
+          .lookup(value, other)?
+          .with_context(|| error::MissingKey {
+            key: self.display(other, false),
+          })?
+      }
+      Intrinsic::Length => {
+        let length = self.length(value)?;
+
+        self.integer(i64::try_from(length).unwrap())
+      }
+      Intrinsic::Nil => Value::boolean(value == Value::NIL),
+      Intrinsic::Not => Value::boolean(!value.is_truthy()),
+    })
   }
 
   fn invoke(
@@ -967,10 +1178,10 @@ impl Vm {
 
     let frame = iter::once(frame)
       .chain(self.frames.iter().rev())
-      .find(|frame| !frame.prototype.script.internal)
+      .find(|frame| !self.prototypes[frame.prototype].script.internal)
       .unwrap_or(frame);
 
-    let prototype = &frame.prototype;
+    let prototype = &self.prototypes[frame.prototype];
 
     let diagnostic = Diagnostic::new(
       &prototype.script.name,
@@ -988,6 +1199,30 @@ impl Vm {
     }
   }
 
+  pub(crate) fn lookup(
+    &self,
+    collection: Value,
+    key: Value,
+  ) -> Result<Option<Value>> {
+    if self.kind(collection) != Kind::List {
+      return Ok(self.find(self.map_entries(collection)?, key));
+    }
+
+    let Some(Number::Integer(index)) = self.number(key) else {
+      return Err(self.kind_error(Kind::Integer, key));
+    };
+
+    let Ok(index) = usize::try_from(index) else {
+      return Ok(None);
+    };
+
+    Ok(
+      iter::successors(self.split(collection), |(_, rest)| self.split(*rest))
+        .map(|(first, _)| first)
+        .nth(index),
+    )
+  }
+
   fn matches(operator: Operator, ordering: Option<Ordering>) -> bool {
     ordering.is_some_and(|ordering| match operator {
       Operator::Greater => ordering.is_gt(),
@@ -998,10 +1233,20 @@ impl Vm {
       | Operator::Divide
       | Operator::Equal
       | Operator::Multiply
+      | Operator::Quotient
+      | Operator::Remainder
       | Operator::Subtract => {
         unreachable!("only ordering operators compare")
       }
     })
+  }
+
+  fn operand(&mut self, operand: Operand, base: usize) -> Value {
+    match operand {
+      Operand::Constant(index) => self.constants[usize::from(index)],
+      Operand::Local(slot) => self.roots[base + usize::from(slot)],
+      Operand::Stack => self.pop(),
+    }
   }
 
   fn pop(&mut self) -> Value {
@@ -1422,6 +1667,10 @@ mod tests {
       "[2 nil 3 nil]",
     );
     case("(define n 0) (while (< n 3) (set! n (+ n 1))) n", "3");
+    case(
+      "(let loop (a 1 b 0) (if (= b 2) a (loop a (let (c (set! a 5)) (+ b 1)))))",
+      "1",
+    );
     case(
       "(define all []) (for (x [1 2] y [3 4]) (set! all (cons [x y] all))) all",
       "[[2 4] [2 3] [1 4] [1 3]]",

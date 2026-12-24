@@ -33,6 +33,23 @@ impl Value {
     }
   }
 
+  pub(crate) fn as_float(self) -> Option<f64> {
+    (self.0 >> Self::PAYLOAD_BITS < Self::CONSTANT)
+      .then(|| f64::from_bits(self.0))
+  }
+
+  pub(crate) fn as_integer(self) -> Option<i64> {
+    let shift = u64::BITS - Self::PAYLOAD_BITS;
+
+    (self.0 >> Self::PAYLOAD_BITS == Self::INTEGER)
+      .then(|| (self.0 << shift).cast_signed() >> shift)
+  }
+
+  pub(crate) fn as_object(self) -> Option<u64> {
+    (self.0 >> Self::PAYLOAD_BITS == Self::OBJECT)
+      .then_some(self.0 & Self::PAYLOAD_MAX)
+  }
+
   pub(crate) fn bits(self) -> u64 {
     self.0
   }
@@ -58,10 +75,11 @@ impl Value {
   }
 
   pub(crate) fn integer(value: i64) -> Option<Self> {
-    let packed =
-      Self::pack(Self::INTEGER, value.cast_unsigned() & Self::PAYLOAD_MAX);
+    let shift = u64::BITS - Self::PAYLOAD_BITS;
 
-    (packed.unpack() == Unpacked::Integer(value)).then_some(packed)
+    (value << shift >> shift == value).then(|| {
+      Self::pack(Self::INTEGER, value.cast_unsigned() & Self::PAYLOAD_MAX)
+    })
   }
 
   pub(crate) fn is_truthy(self) -> bool {

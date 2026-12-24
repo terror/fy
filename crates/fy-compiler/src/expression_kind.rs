@@ -59,6 +59,10 @@ pub(crate) enum ExpressionKind {
     structure: usize,
   },
   Interpolate(Vec<Expression>),
+  Intrinsic {
+    arguments: Vec<Expression>,
+    intrinsic: Intrinsic,
+  },
   Invoke {
     arguments: Vec<(Argument, Expression)>,
     name: usize,
@@ -70,6 +74,7 @@ pub(crate) enum ExpressionKind {
     body: Box<Expression>,
   },
   List(Vec<(Argument, Expression)>),
+  Loop(NamedLoop),
   Map(Vec<(Option<Literal>, Expression)>),
   Match {
     arms: Vec<(Pattern, Expression)>,

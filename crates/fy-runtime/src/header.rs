@@ -82,6 +82,10 @@ impl Header {
     payload << Self::TAG_BITS | tag
   }
 
+  pub(crate) fn is_pair(word: u64) -> bool {
+    word & ((1 << Self::TAG_BITS) - 1) == Self::PAIR
+  }
+
   pub(crate) fn size(self) -> usize {
     1 + match self {
       Self::Cell | Self::Integer => 1,

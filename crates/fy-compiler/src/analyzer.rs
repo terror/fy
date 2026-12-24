@@ -327,6 +327,20 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       });
     }
 
+    if let DatumKind::Symbol(name) = &function.kind
+      && let Some(intrinsic) = Intrinsic::from_name(name)
+      && arguments.len() == intrinsic.arity()
+      && !arguments.iter().any(|datum| {
+        matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
+      })
+      && self.is_builtin(name)
+    {
+      return Ok(ExpressionKind::Intrinsic {
+        arguments: self.expressions(arguments)?,
+        intrinsic,
+      });
+    }
+
     if let DatumKind::Path { fields, object } = &function.kind {
       let (object, fields) = self.path(object, fields, function.span)?;
 
@@ -357,6 +371,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   }
 
   fn capture(&mut self, variable: &Rc<Variable>, span: Span) -> Result {
+    variable.uses.update(|uses| uses + 1);
+
     if variable.function == self.functions.len() - 1 {
       return if variable.defined.get() {
         Ok(())
@@ -1463,7 +1479,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
       parameters.push(name.clone());
 
-      arguments.push((Argument::Positional, self.expression(value)?));
+      arguments.push(self.expression(value)?);
     }
 
     let variables = self.create(vec![(name.into(), name_span)], true)?;
@@ -1476,22 +1492,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     self.scopes.pop();
 
-    let expression = |kind| Expression { kind, span };
-
-    Ok(ExpressionKind::Block {
-      expressions: vec![
-        expression(ExpressionKind::Bind {
-          pattern: Pattern::Variable(variable.clone()),
-          value: expression(ExpressionKind::Lambda(lambda)).into(),
-        }),
-        expression(ExpressionKind::Call {
-          arguments,
-          function: expression(ExpressionKind::Variable(variable.clone()))
-            .into(),
-        }),
-      ],
-      variables: vec![variable],
-    })
+    Ok(ExpressionKind::Loop(NamedLoop::new(
+      arguments, lambda, variable,
+    )))
   }
 
   fn names(datum: &Datum, names: &mut Names) -> Result {

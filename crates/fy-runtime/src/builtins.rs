@@ -55,14 +55,6 @@ impl Vm {
       )
     });
 
-    self.builtin("not", |scope, arguments| {
-      let [value] = crate::arguments(arguments)?;
-
-      let truthy = scope.resolve(value).is_truthy();
-
-      scope.value(!truthy)
-    });
-
     self.builtin("print", |scope, arguments| {
       let text = scope.join(arguments, " ");
 
@@ -95,6 +87,35 @@ impl Vm {
       scope.value(line.strip_suffix('\r').unwrap_or(line))
     });
 
+    for intrinsic in Intrinsic::ALL
+      .iter()
+      .copied()
+      .filter(|intrinsic| !matches!(intrinsic, Intrinsic::Get | Intrinsic::Nil))
+    {
+      self.builtin(intrinsic.name(), move |scope, arguments| {
+        ensure! {
+          arguments.len() == intrinsic.arity(),
+          error::Arguments {
+            actual: arguments.len(),
+            expected: intrinsic.arity(),
+          },
+        }
+
+        scope.vm.reserve(Header::Pair.size());
+
+        let mut values =
+          arguments.iter().map(|argument| scope.resolve(*argument));
+
+        let left = values.next().unwrap();
+
+        let right = values.next().unwrap_or(Value::NIL);
+
+        let value = scope.vm.intrinsic(intrinsic, left, right)?;
+
+        Ok(scope.push(value))
+      });
+    }
+
     let kinds: [(&str, &'static [Kind]); 10] = [
       ("boolean?", &[Kind::Boolean]),
       ("float?", &[Kind::Float]),
@@ -120,12 +141,6 @@ impl Vm {
   }
 
   fn load_collections(&mut self) {
-    self.builtin("cons", |scope, arguments| {
-      let [first, rest] = crate::arguments(arguments)?;
-
-      scope.cons(first, rest)
-    });
-
     self.builtin("contains?", |scope, arguments| {
       let [collection, item] = crate::arguments(arguments)?;
 
@@ -151,20 +166,6 @@ impl Vm {
       scope.value(contains)
     });
 
-    self.builtin("empty?", |scope, arguments| {
-      let [value] = crate::arguments(arguments)?;
-
-      let value = scope.resolve(value);
-
-      let empty = match scope.vm.string_value(value) {
-        Some(text) => text.is_empty(),
-        None if scope.vm.split(value).is_some() => false,
-        None => scope.vm.length(value)? == 0,
-      };
-
-      scope.value(empty)
-    });
-
     self.builtin("entries", |scope, arguments| {
       let [map] = crate::arguments(arguments)?;
 
@@ -184,12 +185,6 @@ impl Vm {
       Ok(scope.push(list))
     });
 
-    self.builtin("first", |scope, arguments| {
-      let [list] = crate::arguments(arguments)?;
-
-      scope.first(list)
-    });
-
     self.builtin("get", |scope, arguments| {
       let (collection, key, default) = match arguments {
         [collection, key] => (*collection, *key, None),
@@ -205,21 +200,9 @@ impl Vm {
         }
       };
 
-      let (collection, key) = (scope.resolve(collection), scope.resolve(key));
+      let key = scope.resolve(key);
 
-      let vm = &scope.vm;
-
-      let value = if vm.kind(collection) == Kind::List {
-        let Some(Number::Integer(index)) = vm.number(key) else {
-          return Err(vm.kind_error(Kind::Integer, key));
-        };
-
-        usize::try_from(index)
-          .ok()
-          .and_then(|index| vm.items(collection).ok()?.get(index).copied())
-      } else {
-        vm.find(vm.map_entries(collection)?, key)
-      };
+      let value = scope.vm.lookup(scope.resolve(collection), key)?;
 
       match (value, default) {
         (Some(value), _) => Ok(scope.push(value)),
@@ -237,14 +220,6 @@ impl Vm {
       let [map] = crate::arguments(arguments)?;
 
       scope.column(map, 0)
-    });
-
-    self.builtin("length", |scope, arguments| {
-      let [value] = crate::arguments(arguments)?;
-
-      let length = scope.vm.length(scope.resolve(value))?;
-
-      scope.value(length)
     });
 
     self.builtin("put", |scope, arguments| {
@@ -286,12 +261,6 @@ impl Vm {
       let map = scope.vm.heap.allocate(Object::Map(&entries));
 
       Ok(scope.push(map))
-    });
-
-    self.builtin("rest", |scope, arguments| {
-      let [list] = crate::arguments(arguments)?;
-
-      scope.rest(list)
     });
 
     self.builtin("values", |scope, arguments| {
@@ -384,22 +353,22 @@ impl Vm {
       Number::Integer(_) => Ok(value),
     });
 
-    self.builtin_function("div", |a: i64, b: i64| {
-      ensure!(b != 0, error::DivisionByZero);
-
-      a.checked_div_euclid(b).context(error::Overflow)
-    });
-
     self.builtin_function("floor", |value: Number| match value {
       Number::Float(value) => Self::integral(value.floor()),
       Number::Integer(_) => Ok(value),
     });
 
-    self.builtin_function("mod", |a: i64, b: i64| {
-      ensure!(b != 0, error::DivisionByZero);
+    for operator in [Operator::Quotient, Operator::Remainder] {
+      self.builtin(operator.name(), move |scope, arguments| {
+        let [left, right] = crate::arguments(arguments)?;
 
-      Ok::<i64, Error>(a.checked_rem_euclid(b).unwrap_or_default())
-    });
+        let (left, right) = (scope.resolve(left), scope.resolve(right));
+
+        let value = scope.vm.binary(operator, left, right)?;
+
+        Ok(scope.push(value))
+      });
+    }
 
     self
       .builtin_function("parse-number", |text: String| text.parse::<Number>());

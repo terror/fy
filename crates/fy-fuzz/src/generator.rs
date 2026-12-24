@@ -145,10 +145,12 @@ impl<'a, 'b> Generator<'a, 'b> {
       9 => {
         let (index, value) = (self.name(), self.name());
 
+        let (kept, initial, inner) = self.variable(depth);
+
         let start = self.expression(kind, depth);
 
         let step = self.arm_body(
-          &[(&index, Kind::Integer), (&value, kind)],
+          &[(&index, Kind::Integer), (&kept, inner), (&value, kind)],
           kind,
           depth,
         );
@@ -156,7 +158,7 @@ impl<'a, 'b> Generator<'a, 'b> {
         let count = self.choose(4);
 
         format!(
-          "(let loop ({index} 0 {value} {start}) (if (>= {index} {count}) {value} (loop (+ {index} 1) {step})))"
+          "(let loop ({index} 0 {kept} {initial} {value} {start}) (if (>= {index} {count}) {value} (loop (+ {index} 1) {kept} {step})))"
         )
       }
       10 => {

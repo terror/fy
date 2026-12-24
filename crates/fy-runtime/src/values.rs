@@ -24,6 +24,11 @@ impl Vm {
   }
 
   pub(crate) fn equal(&self, left: Value, right: Value) -> bool {
+    if left == right && left.as_float().is_none() && left.as_object().is_none()
+    {
+      return true;
+    }
+
     let mut pending = vec![(left, right)];
 
     while let Some((left, right)) = pending.pop() {
@@ -156,15 +161,17 @@ impl Vm {
       Unpacked::Float(_) => Kind::Float,
       Unpacked::Integer(_) => Kind::Integer,
       Unpacked::Nil => Kind::Nil,
-      Unpacked::Object(address) => match self.heap.get(address) {
-        Object::Cell(_) => unreachable!("cells are never values"),
-        Object::Closure { .. } => Kind::Function,
-        Object::Instance { .. } => Kind::Struct,
-        Object::Integer(_) => Kind::Integer,
-        Object::Map(_) => Kind::Map,
-        Object::Pair { .. } => Kind::List,
-        Object::Place { .. } => Kind::Host,
-        Object::String(_) => Kind::String,
+      Unpacked::Object(address) => match self.heap.header(address) {
+        Header::Cell | Header::Forward(_) => {
+          unreachable!("cells and forwarded objects are never values")
+        }
+        Header::Closure { .. } => Kind::Function,
+        Header::Instance { .. } => Kind::Struct,
+        Header::Integer => Kind::Integer,
+        Header::Map(_) => Kind::Map,
+        Header::Pair => Kind::List,
+        Header::Place => Kind::Host,
+        Header::String(_) => Kind::String,
       },
       Unpacked::Slot(_) => Kind::Host,
       Unpacked::Structure(index) => {
@@ -435,13 +442,7 @@ impl Vm {
   }
 
   pub(crate) fn split(&self, list: Value) -> Option<(Value, Value)> {
-    if let Unpacked::Object(address) = list.unpack()
-      && let Object::Pair { first, rest } = self.heap.get(address)
-    {
-      Some((first, rest))
-    } else {
-      None
-    }
+    self.heap.pair(list.as_object()?)
   }
 
   pub(crate) fn string(&mut self, text: &str) -> Value {

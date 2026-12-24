@@ -8,11 +8,12 @@ use {
   generator::Generator,
   label_parameter::LabelParameter,
   lambda::Lambda,
+  named_loop::NamedLoop,
   pattern::Pattern,
   reference::Reference,
   snafu::Snafu,
   std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Display, Formatter},
     iter, mem,
@@ -27,9 +28,9 @@ pub use {
   capture::Capture, compile_error::CompileError,
   compile_error_kind::CompileErrorKind, environment::Environment,
   failure::Failure, functions::compile, instruction::Instruction,
-  literal::Literal, map_entry::MapEntry, namespace::Namespace,
-  operator::Operator, program::Program, prototype::Prototype, script::Script,
-  structure::Structure,
+  intrinsic::Intrinsic, literal::Literal, map_entry::MapEntry,
+  namespace::Namespace, operand::Operand, operator::Operator, program::Program,
+  prototype::Prototype, script::Script, structure::Structure, target::Target,
 };
 
 mod analyzer;
@@ -48,11 +49,14 @@ mod failure;
 mod functions;
 mod generator;
 mod instruction;
+mod intrinsic;
 mod label_parameter;
 mod lambda;
 mod literal;
 mod map_entry;
+mod named_loop;
 mod namespace;
+mod operand;
 mod operator;
 mod pattern;
 mod program;
@@ -60,4 +64,5 @@ mod prototype;
 mod reference;
 mod script;
 mod structure;
+mod target;
 mod variable;

@@ -8,6 +8,8 @@ pub enum Operator {
   Less,
   LessOrEqual,
   Multiply,
+  Quotient,
+  Remainder,
   Subtract,
 }
 
@@ -21,6 +23,8 @@ impl Operator {
     Self::Less,
     Self::LessOrEqual,
     Self::Multiply,
+    Self::Quotient,
+    Self::Remainder,
     Self::Subtract,
   ];
 
@@ -41,6 +45,8 @@ impl Operator {
       Self::Less => "<",
       Self::LessOrEqual => "<=",
       Self::Multiply => "*",
+      Self::Quotient => "div",
+      Self::Remainder => "mod",
       Self::Subtract => "-",
     }
   }

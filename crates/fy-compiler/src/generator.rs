@@ -7,6 +7,7 @@ pub(crate) struct Generator<'a, E> {
   entries: Vec<Vec<MapEntry>>,
   environment: &'a mut E,
   locals: usize,
+  loops: Vec<(Rc<Variable>, usize, Vec<usize>)>,
   next: usize,
   script: Rc<Script>,
   span: Span,
@@ -14,6 +15,8 @@ pub(crate) struct Generator<'a, E> {
 }
 
 impl<'a, E: Environment> Generator<'a, E> {
+  const MAX_OPERAND: usize = 1 << 15;
+
   fn arguments(
     &mut self,
     arguments: Vec<(Argument, Expression)>,
@@ -42,7 +45,7 @@ impl<'a, E: Environment> Generator<'a, E> {
   ) -> Vec<usize> {
     arms
       .into_iter()
-      .map(|(pattern, result)| {
+      .filter_map(|(pattern, result)| {
         let next = self.next;
 
         self.declare(&pattern.variables());
@@ -51,9 +54,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.pattern(pattern, slot, &mut failures);
 
-        self.expression(result, tail);
-
-        let end = self.emit(Instruction::Jump(0));
+        let end = self.finish(result, tail);
 
         self.patch_all(failures);
 
@@ -62,6 +63,118 @@ impl<'a, E: Environment> Generator<'a, E> {
         end
       })
       .collect()
+  }
+
+  fn assign(&mut self, expression: Expression, slot: usize) {
+    let next = self.next;
+
+    self.locals = self.locals.max(slot + 1);
+
+    let Ok(to) = u16::try_from(slot) else {
+      self.expression(expression, false);
+      self.emit(Instruction::Store(slot));
+      return;
+    };
+
+    let Expression { kind, span } = expression;
+
+    let outer = mem::replace(&mut self.span, span);
+
+    match kind {
+      ExpressionKind::Binary {
+        left,
+        operator,
+        right,
+      } => self.binary(*left, operator, *right, Target::Local(to)),
+      ExpressionKind::Intrinsic {
+        arguments,
+        intrinsic,
+      } => self.intrinsic(arguments, intrinsic, Target::Local(to)),
+      kind => {
+        let from = match kind {
+          ExpressionKind::Constant(_) => {
+            self.operand(Expression { kind, span })
+          }
+          ExpressionKind::Variable(ref variable) if self.is_local(variable) => {
+            self.operand(Expression { kind, span })
+          }
+          kind => {
+            self.expression_kind(kind, false);
+            Operand::Stack
+          }
+        };
+
+        self.emit(Instruction::Move { from, to });
+      }
+    }
+
+    self.span = outer;
+
+    self.next = next;
+  }
+
+  fn assign_all(&mut self, arguments: Vec<Expression>, slots: &[usize]) {
+    let next = self.next;
+
+    let mut moves = Vec::new();
+
+    let last = slots.last().copied();
+
+    for (argument, slot) in arguments.into_iter().zip(slots) {
+      if let ExpressionKind::Variable(variable) = &argument.kind
+        && !variable.assigned.get()
+        && self.is_local(variable)
+        && variable.slot.get() == *slot
+      {
+        continue;
+      }
+
+      if last == Some(*slot) {
+        self.assign(argument, *slot);
+        break;
+      }
+
+      let temporary = self.next;
+
+      self.assign(argument, temporary);
+
+      self.slot();
+
+      moves.push((temporary, *slot));
+    }
+
+    for (temporary, slot) in moves {
+      if let Ok(to) = u16::try_from(slot) {
+        let from = self.local(temporary);
+        self.emit(Instruction::Move { from, to });
+      } else {
+        self.emit(Instruction::Load(temporary));
+        self.emit(Instruction::Store(slot));
+      }
+    }
+
+    self.next = next;
+  }
+
+  fn binary(
+    &mut self,
+    left: Expression,
+    operator: Operator,
+    right: Expression,
+    to: Target,
+  ) {
+    let next = self.next;
+
+    let (left, right) = self.operands(left, right);
+
+    self.next = next;
+
+    self.emit(Instruction::Binary {
+      left,
+      operator,
+      right,
+      to,
+    });
   }
 
   fn bind(&mut self, pattern: Pattern) {
@@ -75,6 +188,81 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.emit(Instruction::Store(slot));
 
     self.destructure(pattern, slot);
+  }
+
+  fn branch(&mut self, test: Expression) -> Vec<usize> {
+    let Expression { kind, span } = test;
+
+    let outer = mem::replace(&mut self.span, span);
+
+    let failures = match kind {
+      ExpressionKind::And(expressions) if !expressions.is_empty() => {
+        expressions
+          .into_iter()
+          .flat_map(|expression| self.branch(expression))
+          .collect()
+      }
+      ExpressionKind::Binary {
+        left,
+        operator,
+        right,
+      } => {
+        let next = self.next;
+
+        let (left, right) = self.operands(*left, *right);
+
+        self.next = next;
+
+        vec![self.emit(Instruction::JumpUnless {
+          left,
+          operator,
+          right,
+          target: 0,
+        })]
+      }
+      ExpressionKind::Or(mut expressions) if !expressions.is_empty() => {
+        let last = expressions.pop().unwrap();
+
+        let mut ends = Vec::new();
+
+        for expression in expressions {
+          let failures = self.branch(expression);
+          ends.push(self.emit(Instruction::Jump(0)));
+          self.patch_all(failures);
+        }
+
+        let failures = self.branch(last);
+
+        self.patch_all(ends);
+
+        failures
+      }
+      ExpressionKind::Intrinsic {
+        mut arguments,
+        intrinsic: Intrinsic::Not,
+      } => {
+        let failures = self.branch(arguments.pop().unwrap());
+
+        let end = self.emit(Instruction::Jump(0));
+
+        self.patch_all(failures);
+
+        vec![end]
+      }
+      kind => {
+        let next = self.next;
+
+        let operand = self.operand(Expression { kind, span });
+
+        self.next = next;
+
+        vec![self.jump_if_false(operand)]
+      }
+    };
+
+    self.span = outer;
+
+    failures
   }
 
   fn captured(&self, variable: &Rc<Variable>) -> Option<usize> {
@@ -158,6 +346,105 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.patch(end);
   }
 
+  fn effect(&mut self, expression: Expression) {
+    let Expression { kind, span } = expression;
+
+    let outer = mem::replace(&mut self.span, span);
+
+    self.effect_kind(kind);
+
+    self.span = outer;
+  }
+
+  fn effect_kind(&mut self, kind: ExpressionKind) {
+    match kind {
+      ExpressionKind::Assign { value, variable } => {
+        if self.is_local(&variable) {
+          self.assign(*value, variable.slot.get());
+          return;
+        }
+
+        self.expression(*value, false);
+
+        self.emit(match self.captured(&variable) {
+          Some(capture) => Instruction::StoreCapture(capture),
+          None => Instruction::StoreCell(variable.slot.get()),
+        });
+      }
+      ExpressionKind::Bind { pattern, value } => {
+        if let Pattern::Variable(variable) = &pattern
+          && !variable.is_boxed()
+        {
+          self.assign(*value, variable.slot.get());
+          return;
+        }
+
+        self.expression(*value, false);
+        self.bind(pattern);
+      }
+      ExpressionKind::Constant(_) => {}
+      ExpressionKind::For {
+        body,
+        list,
+        pattern,
+      } => {
+        let next = self.next;
+
+        self.expression(*list, false);
+
+        let rest = self.slot();
+
+        self.emit(Instruction::Store(rest));
+
+        self.declare(&pattern.variables());
+
+        let start = self.code.len();
+
+        self.emit(Instruction::Load(rest));
+
+        let end = self.emit(Instruction::Iterate(0));
+
+        let first = self.slot();
+
+        self.emit(Instruction::Store(first));
+        self.emit(Instruction::Store(rest));
+        self.destructure(pattern, first);
+        self.effect(*body);
+        self.emit(Instruction::Loop(start));
+        self.patch(end);
+
+        self.next = next;
+      }
+      ExpressionKind::If {
+        otherwise,
+        test,
+        then,
+      } => {
+        let failures = self.branch(*test);
+
+        self.effect(*then);
+
+        let end = self.emit(Instruction::Jump(0));
+
+        self.patch_all(failures);
+        self.effect(*otherwise);
+        self.patch(end);
+      }
+      ExpressionKind::While { body, test } => {
+        let start = self.code.len();
+
+        let failures = self.branch(*test);
+        self.effect(*body);
+        self.emit(Instruction::Loop(start));
+        self.patch_all(failures);
+      }
+      kind => {
+        self.expression_kind(kind, false);
+        self.emit(Instruction::Pop);
+      }
+    }
+  }
+
   fn emit(&mut self, instruction: Instruction) -> usize {
     self.code.push(instruction);
     self.spans.push(self.span);
@@ -201,18 +488,11 @@ impl<'a, E: Environment> Generator<'a, E> {
       ExpressionKind::And(expressions) => {
         self.logical(expressions, true, tail);
       }
-      ExpressionKind::Assign { value, variable } => {
-        self.expression(*value, false);
-
-        let boxed = variable.is_boxed();
-
-        let instruction = match self.captured(&variable) {
-          Some(capture) => Instruction::StoreCapture(capture),
-          None if boxed => Instruction::StoreCell(variable.slot.get()),
-          None => Instruction::Store(variable.slot.get()),
-        };
-
-        self.emit(instruction);
+      ExpressionKind::Assign { .. }
+      | ExpressionKind::Bind { .. }
+      | ExpressionKind::For { .. }
+      | ExpressionKind::While { .. } => {
+        self.effect_kind(kind);
         self.constant(&Literal::Nil);
       }
       ExpressionKind::AssignField {
@@ -235,14 +515,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         operator,
         right,
       } => {
-        self.expression(*left, false);
-        self.expression(*right, false);
-        self.emit(Instruction::Binary(operator));
-      }
-      ExpressionKind::Bind { pattern, value } => {
-        self.expression(*value, false);
-        self.bind(pattern);
-        self.constant(&Literal::Nil);
+        self.binary(*left, operator, *right, Target::Stack);
       }
       ExpressionKind::Block {
         expressions,
@@ -266,6 +539,24 @@ impl<'a, E: Environment> Generator<'a, E> {
         arguments,
         function,
       } => {
+        if let ExpressionKind::Variable(variable) = &function.kind
+          && let Some((_, start, slots)) = self
+            .loops
+            .iter()
+            .find(|(other, _, _)| Rc::ptr_eq(other, variable))
+            .cloned()
+        {
+          let arguments = arguments
+            .into_iter()
+            .map(|(_, argument)| argument)
+            .collect();
+
+          self.assign_all(arguments, &slots);
+          self.emit(Instruction::Loop(start));
+
+          return;
+        }
+
         self.expression(*function, false);
 
         let count = arguments.len();
@@ -289,7 +580,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       ExpressionKind::Define { index, once, value } => {
         let defined = once.then(|| {
           self.emit(Instruction::Defined(index));
-          let undefined = self.emit(Instruction::JumpIfFalse(0));
+          let undefined = self.jump_if_false(Operand::Stack);
           let end = self.emit(Instruction::Jump(0));
           self.patch(undefined);
           end
@@ -304,40 +595,6 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         self.constant(&Literal::Nil);
       }
-      ExpressionKind::For {
-        body,
-        list,
-        pattern,
-      } => {
-        let next = self.next;
-
-        self.expression(*list, false);
-
-        let rest = self.slot();
-
-        self.emit(Instruction::Store(rest));
-
-        self.declare(&pattern.variables());
-
-        let start = self.code.len();
-
-        self.emit(Instruction::Load(rest));
-
-        let end = self.emit(Instruction::Iterate(0));
-
-        let first = self.slot();
-
-        self.emit(Instruction::Store(first));
-        self.emit(Instruction::Store(rest));
-        self.destructure(pattern, first);
-        self.expression(*body, false);
-        self.emit(Instruction::Pop);
-        self.emit(Instruction::Loop(start));
-        self.patch(end);
-        self.constant(&Literal::Nil);
-
-        self.next = next;
-      }
       ExpressionKind::Global(index) => {
         self.emit(Instruction::Global(index));
       }
@@ -346,13 +603,14 @@ impl<'a, E: Environment> Generator<'a, E> {
         test,
         then,
       } => {
-        self.expression(*test, false);
-        let test = self.emit(Instruction::JumpIfFalse(0));
-        self.expression(*then, tail);
-        let end = self.emit(Instruction::Jump(0));
-        self.patch(test);
-        self.expression(*otherwise, tail);
-        self.patch(end);
+        let failures = self.branch(*test);
+
+        let end = self.finish(*then, tail);
+
+        self.patch_all(failures);
+        let other = self.finish(*otherwise, tail);
+
+        self.patch_all(end.into_iter().chain(other).collect());
       }
       ExpressionKind::Instance { fields, structure } => {
         for field in fields {
@@ -369,6 +627,12 @@ impl<'a, E: Environment> Generator<'a, E> {
         }
 
         self.emit(Instruction::Interpolate(count));
+      }
+      ExpressionKind::Intrinsic {
+        arguments,
+        intrinsic,
+      } => {
+        self.intrinsic(arguments, intrinsic, Target::Stack);
       }
       ExpressionKind::Invoke {
         arguments,
@@ -402,6 +666,17 @@ impl<'a, E: Environment> Generator<'a, E> {
         let next = self.next;
 
         for (pattern, value) in bindings {
+          if let Pattern::Variable(variable) = &pattern
+            && !variable.is_boxed()
+          {
+            let slot = self.next;
+
+            self.assign(value, slot);
+            self.declare(slice::from_ref(variable));
+
+            continue;
+          }
+
           self.expression(value, false);
           self.declare(&pattern.variables());
           self.bind(pattern);
@@ -422,6 +697,44 @@ impl<'a, E: Environment> Generator<'a, E> {
         } else {
           self.emit(Instruction::ListWith(shape));
         }
+      }
+      ExpressionKind::Loop(named) => {
+        if named.is_inline() {
+          self.inline(named, tail);
+          return;
+        }
+
+        let NamedLoop {
+          arguments,
+          lambda,
+          variable,
+          ..
+        } = named;
+
+        let expression = |kind| Expression {
+          kind,
+          span: self.span,
+        };
+
+        let block = ExpressionKind::Block {
+          expressions: vec![
+            expression(ExpressionKind::Bind {
+              pattern: Pattern::Variable(variable.clone()),
+              value: expression(ExpressionKind::Lambda(lambda)).into(),
+            }),
+            expression(ExpressionKind::Call {
+              arguments: arguments
+                .into_iter()
+                .map(|argument| (Argument::Positional, argument))
+                .collect(),
+              function: expression(ExpressionKind::Variable(variable.clone()))
+                .into(),
+            }),
+          ],
+          variables: vec![variable],
+        };
+
+        self.expression_kind(block, tail);
       }
       ExpressionKind::Map(entries) => {
         let entries = self.entries(entries);
@@ -477,17 +790,6 @@ impl<'a, E: Environment> Generator<'a, E> {
         None => self.catch(*body, catch),
       },
       ExpressionKind::Variable(variable) => self.load(&variable),
-      ExpressionKind::While { body, test } => {
-        let start = self.code.len();
-
-        self.expression(*test, false);
-        let end = self.emit(Instruction::JumpIfFalse(0));
-        self.expression(*body, false);
-        self.emit(Instruction::Pop);
-        self.emit(Instruction::Loop(start));
-        self.patch(end);
-        self.constant(&Literal::Nil);
-      }
       ExpressionKind::With { entries, object } => {
         self.expression(*object, false);
 
@@ -530,12 +832,43 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.emit(Instruction::Load(result));
     self.emit(Instruction::Load(failed));
 
-    let end = self.emit(Instruction::JumpIfFalse(0));
+    let end = self.jump_if_false(Operand::Stack);
 
     self.emit(Instruction::Raise);
     self.patch(end);
 
     self.next = next;
+  }
+
+  fn finish(&mut self, expression: Expression, tail: bool) -> Option<usize> {
+    if !tail {
+      self.expression(expression, false);
+
+      return Some(self.emit(Instruction::Jump(0)));
+    }
+
+    let next = self.next;
+
+    let simple = match &expression.kind {
+      ExpressionKind::Binary { .. }
+      | ExpressionKind::Constant(_)
+      | ExpressionKind::Intrinsic { .. } => true,
+      ExpressionKind::Variable(variable) => self.is_local(variable),
+      _ => false,
+    };
+
+    let operand = if simple {
+      self.operand(expression)
+    } else {
+      self.expression(expression, true);
+      Operand::Stack
+    };
+
+    self.next = next;
+
+    self.emit(Instruction::Return(operand));
+
+    None
   }
 
   pub(crate) fn generate(
@@ -544,6 +877,76 @@ impl<'a, E: Environment> Generator<'a, E> {
     script: &Rc<Script>,
   ) -> usize {
     Self::prototype(environment, lambda, Vec::new(), script, false)
+  }
+
+  fn inline(&mut self, named: NamedLoop, tail: bool) {
+    let NamedLoop {
+      arguments,
+      lambda,
+      variable,
+      ..
+    } = named;
+
+    let next = self.next;
+
+    let slots = arguments
+      .into_iter()
+      .map(|argument| {
+        let slot = self.next;
+
+        self.assign(argument, slot);
+        self.slot()
+      })
+      .collect::<Vec<usize>>();
+
+    self.loops.push((variable, self.code.len(), slots.clone()));
+
+    for (pattern, slot) in lambda.positional.into_iter().zip(slots) {
+      self.parameter(pattern, slot);
+    }
+
+    self.expression(*lambda.body, tail);
+
+    self.loops.pop();
+
+    self.next = next;
+  }
+
+  fn intrinsic(
+    &mut self,
+    arguments: Vec<Expression>,
+    intrinsic: Intrinsic,
+    to: Target,
+  ) {
+    let next = self.next;
+
+    let mut arguments = arguments.into_iter();
+
+    let left = arguments.next().unwrap();
+
+    let (left, right) = if let Some(right) = arguments.next() {
+      self.operands(left, right)
+    } else {
+      let operand = self.operand(left);
+      (operand, operand)
+    };
+
+    self.next = next;
+
+    self.emit(Instruction::Intrinsic {
+      intrinsic,
+      left,
+      right,
+      to,
+    });
+  }
+
+  fn is_local(&self, variable: &Rc<Variable>) -> bool {
+    !variable.is_boxed() && self.captured(variable).is_none()
+  }
+
+  fn jump_if_false(&mut self, operand: Operand) -> usize {
+    self.emit(Instruction::JumpIfFalse { operand, target: 0 })
   }
 
   fn load(&mut self, variable: &Rc<Variable>) {
@@ -556,6 +959,15 @@ impl<'a, E: Environment> Generator<'a, E> {
 
     if variable.is_boxed() {
       self.emit(Instruction::Unbox(variable.name));
+    }
+  }
+
+  fn local(&mut self, slot: usize) -> Operand {
+    if let Ok(slot) = u16::try_from(slot) {
+      Operand::Local(slot)
+    } else {
+      self.emit(Instruction::Load(slot));
+      Operand::Stack
     }
   }
 
@@ -579,7 +991,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
       self.emit(Instruction::Duplicate);
 
-      let test = self.emit(Instruction::JumpIfFalse(0));
+      let test = self.jump_if_false(Operand::Stack);
 
       if and {
         ends.push(test);
@@ -592,6 +1004,73 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
 
     self.patch_all(ends);
+  }
+
+  fn narrow(value: usize) -> u32 {
+    u32::try_from(value).unwrap()
+  }
+
+  fn operand(&mut self, expression: Expression) -> Operand {
+    match expression.kind {
+      ExpressionKind::Constant(literal) => {
+        let constant = self.environment.constant(&literal);
+
+        self.operand_constant(constant)
+      }
+      ExpressionKind::Variable(variable) if self.is_local(&variable) => {
+        self.local(variable.slot.get())
+      }
+      ExpressionKind::Binary { .. } | ExpressionKind::Intrinsic { .. }
+        if u16::try_from(self.next).is_ok() =>
+      {
+        let slot = self.next;
+
+        self.assign(expression, slot);
+
+        self.slot();
+
+        self.local(slot)
+      }
+      _ => {
+        self.expression(expression, false);
+        Operand::Stack
+      }
+    }
+  }
+
+  fn operand_constant(&mut self, constant: usize) -> Operand {
+    if let Ok(constant) = u16::try_from(constant) {
+      Operand::Constant(constant)
+    } else {
+      self.emit(Instruction::Constant(constant));
+      Operand::Stack
+    }
+  }
+
+  fn operands(
+    &mut self,
+    left: Expression,
+    right: Expression,
+  ) -> (Operand, Operand) {
+    let simple = match &right.kind {
+      ExpressionKind::Constant(_) => true,
+      ExpressionKind::Variable(variable) => self.is_local(variable),
+      _ => false,
+    } && self.next < Self::MAX_OPERAND;
+
+    let direct = match &left.kind {
+      ExpressionKind::Variable(variable) => !variable.assigned.get(),
+      _ => true,
+    } && self.next < Self::MAX_OPERAND;
+
+    let left = if simple || direct {
+      self.operand(left)
+    } else {
+      self.expression(left, false);
+      Operand::Stack
+    };
+
+    (left, self.operand(right))
   }
 
   fn parameter(&mut self, pattern: Pattern, slot: usize) {
@@ -617,9 +1096,10 @@ impl<'a, E: Environment> Generator<'a, E> {
       Instruction::Find(target)
       | Instruction::Handler(target)
       | Instruction::Iterate(target)
-      | Instruction::Jump(target)
-      | Instruction::JumpIfFalse(target)
-      | Instruction::Split(target) => *target = end,
+      | Instruction::Jump(target) => *target = end,
+      Instruction::JumpIfFalse { target, .. }
+      | Instruction::JumpUnless { target, .. }
+      | Instruction::Split { target, .. } => *target = Self::narrow(end),
       instruction => unreachable!("{instruction:?} does not jump"),
     }
   }
@@ -639,20 +1119,27 @@ impl<'a, E: Environment> Generator<'a, E> {
     match pattern {
       Pattern::Any => {}
       Pattern::Constant(literal) => {
-        self.emit(Instruction::Load(slot));
-        self.constant(&literal);
-        self.emit(Instruction::Binary(Operator::Equal));
-        failures.push(self.emit(Instruction::JumpIfFalse(0)));
+        let left = self.local(slot);
+
+        let constant = self.environment.constant(&literal);
+
+        let right = self.operand_constant(constant);
+
+        failures.push(self.emit(Instruction::JumpUnless {
+          left,
+          operator: Operator::Equal,
+          right,
+          target: 0,
+        }));
       }
       Pattern::Guard { pattern, test } => {
         self.pattern(*pattern, slot, failures);
-        self.expression(*test, false);
-        failures.push(self.emit(Instruction::JumpIfFalse(0)));
+        failures.extend(self.branch(*test));
       }
       Pattern::Instance { fields, structure } => {
         self.emit(Instruction::Load(slot));
         self.emit(Instruction::Test(structure));
-        failures.push(self.emit(Instruction::JumpIfFalse(0)));
+        failures.push(self.jump_if_false(Operand::Stack));
 
         for (index, pattern) in fields {
           self.emit(Instruction::Load(slot));
@@ -661,37 +1148,54 @@ impl<'a, E: Environment> Generator<'a, E> {
         }
       }
       Pattern::List { items, rest } => {
-        let list = self.slot();
+        let list = if items.is_empty() {
+          if rest.is_some() {
+            self.emit(Instruction::Load(slot));
+            self.emit(Instruction::IsList);
+            failures.push(self.jump_if_false(Operand::Stack));
+          }
 
-        self.emit(Instruction::Load(slot));
-        self.emit(Instruction::Store(list));
+          slot
+        } else {
+          let list = self.slot();
+
+          self.emit(Instruction::Load(slot));
+          self.emit(Instruction::Store(list));
+
+          list
+        };
 
         for item in items {
-          self.emit(Instruction::Load(list));
-          failures.push(self.emit(Instruction::Split(0)));
+          let first = match &item {
+            Pattern::Variable(variable) if !variable.is_boxed() => {
+              variable.slot.get()
+            }
+            _ => self.slot(),
+          };
 
-          let first = self.slot();
+          failures.push(self.emit(Instruction::Split {
+            first: Self::narrow(first),
+            list: Self::narrow(list),
+            target: 0,
+          }));
 
-          self.emit(Instruction::Store(first));
-          self.emit(Instruction::Store(list));
-          self.pattern(item, first, failures);
+          if !matches!(&item, Pattern::Variable(variable) if !variable.is_boxed())
+          {
+            self.pattern(item, first, failures);
+          }
         }
 
-        if let Some(rest) = rest {
-          self.emit(Instruction::Load(list));
-          self.emit(Instruction::IsList);
-          failures.push(self.emit(Instruction::JumpIfFalse(0)));
-          self.pattern(*rest, list, failures);
-        } else {
-          let empty = Pattern::Constant(Literal::List(Vec::new()));
+        let rest = rest.map_or_else(
+          || Pattern::Constant(Literal::List(Vec::new())),
+          |rest| *rest,
+        );
 
-          self.pattern(empty, list, failures);
-        }
+        self.pattern(rest, list, failures);
       }
       Pattern::Map { entries, rest } => {
         self.emit(Instruction::Load(slot));
         self.emit(Instruction::IsMap);
-        failures.push(self.emit(Instruction::JumpIfFalse(0)));
+        failures.push(self.jump_if_false(Operand::Stack));
 
         let mut keys = Vec::new();
 
@@ -766,6 +1270,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       entries: Vec::new(),
       environment,
       locals: parameters,
+      loops: Vec::new(),
       next: parameters,
       script: script.clone(),
       span: body.span,
@@ -801,7 +1306,7 @@ impl<'a, E: Environment> Generator<'a, E> {
 
       if let Some(default) = label.default {
         generator.emit(Instruction::Supplied(slot));
-        let missing = generator.emit(Instruction::JumpIfFalse(0));
+        let missing = generator.jump_if_false(Operand::Stack);
         let end = generator.emit(Instruction::Jump(0));
         generator.patch(missing);
         generator.expression(default, false);
@@ -812,8 +1317,12 @@ impl<'a, E: Environment> Generator<'a, E> {
       generator.parameter(Pattern::Variable(label.variable), slot);
     }
 
-    generator.expression(*body, tail);
-    generator.emit(Instruction::Return);
+    if tail {
+      generator.finish(*body, true);
+    } else {
+      generator.expression(*body, false);
+      generator.emit(Instruction::Return(Operand::Stack));
+    }
 
     let Generator {
       calls,
@@ -844,10 +1353,10 @@ impl<'a, E: Environment> Generator<'a, E> {
     for (i, expression) in expressions.into_iter().enumerate() {
       let last = i + 1 == count;
 
-      self.expression(expression, tail && last);
-
-      if !last {
-        self.emit(Instruction::Pop);
+      if last {
+        self.expression(expression, tail);
+      } else {
+        self.effect(expression);
       }
     }
   }
