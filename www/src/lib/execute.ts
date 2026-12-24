@@ -1,5 +1,7 @@
 import type { Execution } from 'fy-wasm';
 
+import type { Program } from './program';
+
 const LIMIT = 10_000;
 
 const failure = (message: string): Execution => ({
@@ -8,7 +10,7 @@ const failure = (message: string): Execution => ({
   value: undefined,
 });
 
-export function execute(source: string): Promise<Execution> {
+export function execute(program: Program): Promise<Execution> {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), {
     type: 'module',
   });
@@ -29,6 +31,6 @@ export function execute(source: string): Promise<Execution> {
       resolve(failure('the program crashed, which is a bug in fy'));
     };
 
-    worker.postMessage(source);
+    worker.postMessage(program);
   }).finally(() => worker.terminate());
 }

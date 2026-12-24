@@ -38,7 +38,7 @@ export function Mistakes() {
   const [source, setSource] = useState(MISTAKES[0].source);
 
   const execution = useMemo(
-    () => (ready ? run(source) : { output: '', problems: [] }),
+    () => (ready ? run(source, '') : { output: '', problems: [] }),
     [ready, source]
   );
 

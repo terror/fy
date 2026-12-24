@@ -3,30 +3,30 @@ import { useState } from 'react';
 
 import { example } from '../lib/examples';
 import { execute } from '../lib/execute';
-import { encode } from '../lib/share';
+import { pack } from '../lib/program';
 import { BASE } from '../lib/site';
 import { Code } from './code';
 import { Output } from './output';
 import { Panel } from './panel';
 import { Section } from './section';
 
-const NAMES = ['adventure', 'game-of-life', 'words', 'json', 'router'];
+const NAMES = ['adventure', 'game-of-life', 'words', 'json', 'guess'];
 
 export function Taste() {
   const [name, setName] = useState(NAMES[0]);
   const [execution, setExecution] = useState<Execution>();
   const [busy, setBusy] = useState(false);
 
-  const source = example(name);
+  const program = example(name);
 
   const run = async () => {
     setBusy(true);
-    setExecution(await execute(source));
+    setExecution(await execute(program));
     setBusy(false);
   };
 
   const open = async () => {
-    window.location.href = `${BASE}playground/#${await encode(source)}`;
+    window.location.href = `${BASE}playground/#${await pack(program)}`;
   };
 
   return (
@@ -52,7 +52,7 @@ export function Taste() {
       </div>
       <div className='mt-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,350px)]'>
         <Panel title={`${name}.fy`}>
-          <Code className='p-5' source={source} />
+          <Code className='p-5' source={program.source} />
         </Panel>
         <div className='self-start lg:sticky lg:top-6'>
           <div className='flex flex-wrap gap-3'>

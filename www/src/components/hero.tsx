@@ -14,7 +14,7 @@ export function Hero() {
   const [source, setSource] = useState(shapes.trimEnd());
 
   const execution = useMemo(
-    () => (ready ? run(source) : { output: '', problems: [] }),
+    () => (ready ? run(source, '') : { output: '', problems: [] }),
     [ready, source]
   );
 

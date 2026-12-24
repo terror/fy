@@ -1,7 +1,9 @@
 import init, { run } from 'fy-wasm';
 
-self.onmessage = async ({ data }: MessageEvent<string>) => {
+import type { Program } from './program';
+
+self.onmessage = async ({ data }: MessageEvent<Program>) => {
   await init();
 
-  self.postMessage(run(data));
+  self.postMessage(run(data.source, data.input));
 };

@@ -118,6 +118,29 @@ kbd,
   cursor: default;
 }
 
+.divider {
+  position: relative;
+  min-width: 1px;
+  min-height: 1px;
+  background: var(--color-line);
+  outline: none;
+  transition: background 120ms ease-out;
+}
+
+.divider::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 10;
+  transition: background 120ms ease-out;
+}
+
+.divider[data-separator='hover']::after,
+.divider[data-separator='active']::after,
+.divider:focus-visible::after {
+  background: var(--color-glow);
+}
+
 .tab {
   min-height: 40px;
   padding: 0 0.8rem;
