@@ -189,7 +189,7 @@ impl Lowerer {
         }
         NodeOrToken::Token(token) => match token.kind() {
           SyntaxKind::Escape => {
-            text.push(unescape(token.text()).unwrap().0);
+            text.push(functions::unescape(token.text()).unwrap().0);
             line_start = false;
           }
           SyntaxKind::RawString => {

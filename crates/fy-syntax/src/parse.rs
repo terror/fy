@@ -1,20 +1,21 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Parse {
-  pub(crate) errors: Vec<SyntaxError>,
-  pub(crate) green: GreenNode,
-  pub(crate) recovered: bool,
+pub struct Parse {
+  pub errors: Vec<SyntaxError>,
+  pub green: GreenNode,
+  pub recovered: bool,
 }
 
 impl Parse {
-  pub(crate) fn edit(&self, edit: &Edit) -> Self {
+  #[must_use]
+  pub fn edit(&self, edit: &Edit) -> Self {
     self
       .reparse(edit)
       .unwrap_or_else(|| Self::new(&edit.apply(&self.green.to_string())))
   }
 
-  pub(crate) fn new(source: &str) -> Self {
+  pub fn new(source: &str) -> Self {
     let parse = Parser::new(source, false, Vec::new()).parse();
 
     if parse.recovered {
@@ -118,12 +119,12 @@ impl Parse {
     })
   }
 
-  pub(crate) fn root(&self) -> SyntaxNode {
+  pub fn root(&self) -> SyntaxNode {
     SyntaxNode::new_root(self.green.clone())
   }
 }
 
-#[cfg(all(test, not(miri)))]
+#[cfg(test)]
 mod tests {
   use {super::*, std::ptr};
 

@@ -39,7 +39,7 @@ impl Document {
         message: error.kind.to_string(),
         range: self.range(error.span),
         severity: Some(lsp::DiagnosticSeverity::ERROR),
-        source: Some(env!("CARGO_PKG_NAME").into()),
+        source: Some("fy".into()),
         ..lsp::Diagnostic::default()
       })
       .collect()

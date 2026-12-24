@@ -8,9 +8,6 @@ use {
   serde::{Serialize, de::DeserializeOwned},
 };
 
-type Result<T = (), E = Box<dyn std::error::Error + Send + Sync>> =
-  std::result::Result<T, E>;
-
 pub(crate) struct Server {
   connection: Connection,
   documents: BTreeMap<String, Document>,

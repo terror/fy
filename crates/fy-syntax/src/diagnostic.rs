@@ -2,14 +2,14 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
-  message: String,
-  name: String,
-  source: Rc<str>,
-  span: Span,
+  pub message: String,
+  pub name: String,
+  pub source: Rc<str>,
+  pub span: Span,
 }
 
 impl Diagnostic {
-  pub(crate) fn new(
+  pub fn new(
     name: &str,
     source: &Rc<str>,
     span: Span,
@@ -21,38 +21,6 @@ impl Diagnostic {
       source: source.clone(),
       span,
     }
-  }
-
-  #[cfg(feature = "cli")]
-  pub(crate) fn report(&self, color: bool) -> String {
-    let Self {
-      message,
-      name,
-      source,
-      span,
-    } = self;
-
-    let span = (name.as_str(), span.start..span.end);
-
-    let mut buffer = Vec::new();
-
-    Report::build(ReportKind::Error, span.clone())
-      .with_config(
-        ariadne::Config::new()
-          .with_color(color)
-          .with_index_type(IndexType::Byte),
-      )
-      .with_message(message)
-      .with_label(
-        Label::new(span)
-          .with_color(Color::Red)
-          .with_message(message),
-      )
-      .finish()
-      .write((name.as_str(), Source::from(source.as_ref())), &mut buffer)
-      .unwrap();
-
-    String::from_utf8(buffer).unwrap()
   }
 }
 

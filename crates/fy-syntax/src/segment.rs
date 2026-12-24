@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Segment {
+pub enum Segment {
   Hole(Datum),
   Text(String),
 }

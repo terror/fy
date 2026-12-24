@@ -15,7 +15,7 @@ impl Subcommand {
     match self {
       Self::Fmt(fmt) => fmt.run(),
       Self::Server => {
-        Server::run().map_err(|source| error::Server.into_error(source))
+        fy_lsp::run().map_err(|source| error::Server.into_error(source))
       }
     }
   }

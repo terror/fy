@@ -1,6 +1,6 @@
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(u16)]
-pub(crate) enum SyntaxKind {
+pub enum SyntaxKind {
   Accessor,
   Ampersand,
   Arm,
@@ -40,7 +40,7 @@ pub(crate) enum SyntaxKind {
 }
 
 impl SyntaxKind {
-  pub(crate) const ALL: &[Self] = &[
+  pub const ALL: &[Self] = &[
     Self::Accessor,
     Self::Ampersand,
     Self::Arm,
@@ -79,7 +79,7 @@ impl SyntaxKind {
     Self::Whitespace,
   ];
 
-  pub(crate) fn is_trivia(self) -> bool {
+  pub fn is_trivia(self) -> bool {
     matches!(self, Self::Comment | Self::DatumComment | Self::Whitespace)
   }
 }

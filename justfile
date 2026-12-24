@@ -11,11 +11,11 @@ all: build test clippy fmt-check
 
 [group: 'misc']
 build:
-  cargo build
+  cargo build --all
 
 [group: 'check']
 check:
- cargo check
+ cargo check --all
 
 [group: 'check']
 ci: test clippy forbid
@@ -28,7 +28,7 @@ clippy:
 
 [group: 'format']
 fmt:
-  cargo fmt
+  cargo fmt --all
 
 [group: 'format']
 fmt-check:
@@ -52,7 +52,7 @@ publish:
 
 [group: 'test']
 miri:
-  cargo +nightly miri test --lib --no-default-features
+  cargo +nightly miri test --package fy-runtime
 
 [group: 'dev']
 run *args:
@@ -60,7 +60,7 @@ run *args:
 
 [group: 'test']
 test:
-  cargo test
+  cargo test --all
 
 [group: 'test']
 test-release-workflow:

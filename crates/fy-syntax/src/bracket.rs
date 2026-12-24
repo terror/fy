@@ -1,14 +1,14 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Bracket {
+pub enum Bracket {
   Curly,
   Round,
   Square,
 }
 
 impl Bracket {
-  pub(crate) fn close(self) -> char {
+  pub fn close(self) -> char {
     match self {
       Self::Curly => '}',
       Self::Round => ')',
@@ -16,7 +16,7 @@ impl Bracket {
     }
   }
 
-  pub(crate) fn from_kind(kind: SyntaxKind) -> Option<Self> {
+  pub fn from_kind(kind: SyntaxKind) -> Option<Self> {
     match kind {
       SyntaxKind::Form => Some(Self::Round),
       SyntaxKind::List => Some(Self::Square),
@@ -25,7 +25,7 @@ impl Bracket {
     }
   }
 
-  pub(crate) fn from_open(c: char) -> Option<Self> {
+  pub fn from_open(c: char) -> Option<Self> {
     match c {
       '(' => Some(Self::Round),
       '[' => Some(Self::Square),
@@ -34,7 +34,7 @@ impl Bracket {
     }
   }
 
-  pub(crate) fn kind(self) -> SyntaxKind {
+  pub fn kind(self) -> SyntaxKind {
     match self {
       Self::Curly => SyntaxKind::Map,
       Self::Round => SyntaxKind::Form,
@@ -42,7 +42,7 @@ impl Bracket {
     }
   }
 
-  pub(crate) fn open(self) -> char {
+  pub fn open(self) -> char {
     match self {
       Self::Curly => '{',
       Self::Round => '(',

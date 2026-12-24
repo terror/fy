@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum DatumKind {
+pub enum DatumKind {
   Accessor(String),
   Arm {
     pattern: Box<Datum>,

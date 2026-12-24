@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Language;
+pub struct Language;
 
 impl rowan::Language for Language {
   type Kind = SyntaxKind;

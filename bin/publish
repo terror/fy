@@ -24,6 +24,6 @@ VERSION=$(sed -En 's/version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' Cargo.toml 
 git tag -a "$VERSION" -m "Release $VERSION"
 git push origin "$VERSION"
 
-cargo publish
+cargo publish --workspace
 
 cd "$ROOT_DIR"

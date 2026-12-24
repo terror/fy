@@ -1,56 +1,36 @@
 use super::*;
 
-pub fn format(name: &str, source: &str) -> Result<String> {
-  Ok(Printer::new(source).print(parse(name, source)?))
+pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
+  let Diagnostic {
+    message,
+    name,
+    source,
+    span,
+  } = diagnostic;
+
+  let span = (name.as_str(), span.start..span.end);
+
+  let mut buffer = Vec::new();
+
+  Report::build(ReportKind::Error, span.clone())
+    .with_config(
+      ariadne::Config::new()
+        .with_color(color)
+        .with_index_type(IndexType::Byte),
+    )
+    .with_message(message)
+    .with_label(
+      Label::new(span)
+        .with_color(Color::Red)
+        .with_message(message),
+    )
+    .finish()
+    .write((name.as_str(), Source::from(source.as_ref())), &mut buffer)
+    .unwrap();
+
+  String::from_utf8(buffer).unwrap()
 }
 
-pub(crate) fn unescape(text: &str) -> Option<(char, usize)> {
-  let character = text[1..].chars().next()?;
-
-  let unescaped = match character {
-    '"' | '\\' | '{' | '}' => character,
-    'n' => '\n',
-    'r' => '\r',
-    't' => '\t',
-    'u' => {
-      let (digits, _) = text[2..].strip_prefix('{')?.split_once('}')?;
-
-      if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-      }
-
-      let character = char::from_u32(u32::from_str_radix(digits, 16).ok()?)?;
-
-      return Some((character, digits.len() + 4));
-    }
-    _ => return None,
-  };
-
-  Some((unescaped, 2))
-}
-
-pub(crate) fn parse(name: &str, source: &str) -> Result<Module> {
-  let parse = Parse::new(source);
-
-  if parse.errors.is_empty() {
-    return Ok(Lowerer::lower(&parse.root()));
-  }
-
-  let source = Rc::<str>::from(source);
-
-  Err(
-    error::Syntax {
-      diagnostics: parse
-        .errors
-        .iter()
-        .map(|error| Diagnostic::new(name, &source, error.span, &error.kind))
-        .collect::<Vec<Diagnostic>>(),
-    }
-    .build(),
-  )
-}
-
-#[cfg(feature = "cli")]
 pub fn run() -> ExitCode {
   if let Err(err) = <Arguments as clap::Parser>::parse().run() {
     if let Error::Syntax { diagnostics, .. } = &err {
@@ -58,7 +38,7 @@ pub fn run() -> ExitCode {
         io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
 
       for diagnostic in diagnostics {
-        eprint!("{}", diagnostic.report(color));
+        eprint!("{}", report(diagnostic, color));
       }
 
       return ExitCode::FAILURE;
@@ -81,13 +61,4 @@ pub fn run() -> ExitCode {
   }
 
   ExitCode::SUCCESS
-}
-
-pub fn arguments<'scope, const N: usize>(
-  arguments: &[Handle<'scope>],
-) -> Result<[Handle<'scope>; N]> {
-  arguments.try_into().ok().context(error::Arguments {
-    actual: arguments.len(),
-    expected: N,
-  })
 }

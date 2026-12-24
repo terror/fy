@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Snafu)]
 #[snafu(visibility(pub(crate)))]
-pub(crate) enum SyntaxErrorKind {
+pub enum SyntaxErrorKind {
   #[snafu(display("expected a space before `{character}`"))]
   Adjacent { character: char },
   #[snafu(display("line is indented less than the closing `\"\"\"`"))]

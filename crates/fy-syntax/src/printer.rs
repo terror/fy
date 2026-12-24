@@ -302,7 +302,7 @@ impl<'a> Printer<'a> {
   }
 }
 
-#[cfg(all(test, not(miri)))]
+#[cfg(test)]
 mod tests {
   use {super::*, pretty_assertions::assert_eq};
 

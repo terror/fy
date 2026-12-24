@@ -353,7 +353,7 @@ impl<'a> Parser<'a> {
   fn escape(&mut self) -> Child {
     let start = self.position;
 
-    let length = if let Some((_, length)) = unescape(self.rest()) {
+    let length = if let Some((_, length)) = functions::unescape(self.rest()) {
       length
     } else {
       let character = self.rest()[1..].chars().next();
@@ -914,7 +914,7 @@ impl<'a> Parser<'a> {
   }
 }
 
-#[cfg(all(test, not(miri)))]
+#[cfg(test)]
 mod tests {
   use super::*;
 
@@ -1092,7 +1092,7 @@ mod tests {
     #[track_caller]
     fn case(source: &str, expected: &str) {
       assert_eq!(
-        crate::functions::parse("foo", source)
+        parse("foo", source)
           .unwrap()
           .data
           .iter()

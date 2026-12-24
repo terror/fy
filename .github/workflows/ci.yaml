@@ -55,7 +55,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Miri
-      run: cargo miri test --lib --no-default-features
+      run: cargo miri test --package fy-runtime
 
   msrv:
     runs-on: ubuntu-latest
@@ -68,7 +68,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Check
-      run: cargo check
+      run: cargo check --all
 
   test:
     strategy:

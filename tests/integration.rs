@@ -89,7 +89,10 @@ fn examples_are_formatted() {
 
     let source = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
 
-    assert_eq!(fy::format(path.to_str().unwrap(), &source).unwrap(), source);
+    assert_eq!(
+      fy_syntax::format(path.to_str().unwrap(), &source).unwrap(),
+      source
+    );
   }
 }
 

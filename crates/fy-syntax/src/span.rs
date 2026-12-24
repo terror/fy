@@ -7,11 +7,11 @@ pub struct Span {
 }
 
 impl Span {
-  pub(crate) fn new(start: usize, end: usize) -> Self {
+  pub fn new(start: usize, end: usize) -> Self {
     Self { end, start }
   }
 
-  pub(crate) fn text(self, source: &str) -> &str {
+  pub fn text(self, source: &str) -> &str {
     &source[self.start..self.end]
   }
 }

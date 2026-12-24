@@ -213,19 +213,44 @@ name = "fy"
 version = "0.1.0"
 dependencies = [
  "ariadne",
- "bytemuck",
  "camino",
  "clap",
  "executable-path",
- "indexmap",
+ "fy-lsp",
+ "fy-syntax",
+ "pretty_assertions",
+ "snafu",
+ "tempfile",
+]
+
+[[package]]
+name = "fy-lsp"
+version = "0.1.0"
+dependencies = [
+ "fy-syntax",
  "lsp-server",
  "lsp-types",
  "pretty_assertions",
- "rowan",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fy-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "indexmap",
  "snafu",
- "tempfile",
+]
+
+[[package]]
+name = "fy-syntax"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "rowan",
+ "snafu",
 ]
 
 [[package]]

@@ -15,7 +15,8 @@ impl Fmt {
     for path in &paths {
       let source = filesystem::read_to_string(path)?;
 
-      let formatted = format(path.as_str(), &source)?;
+      let formatted = fy_syntax::format(path.as_str(), &source)
+        .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
 
       if formatted == source {
         continue;
