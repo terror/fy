@@ -45,9 +45,8 @@ impl Problem {
       column: before[line..].chars().count() + 1,
       end: start + span.text(source).encode_utf16().count(),
       line: before.matches('\n').count() + 1,
-      message: iter::once(message)
-        .chain(notes)
-        .cloned()
+      message: iter::once(message.clone())
+        .chain(notes.iter().map(Note::to_string))
         .collect::<Vec<String>>()
         .join("\n"),
       start,

@@ -1,6 +1,14 @@
 use super::*;
 
 impl Vm {
+  const MAX_CALLS: usize = 8;
+
+  fn calls(&self, frame: &Frame) -> impl Iterator<Item = Frame> {
+    iter::once(*frame)
+      .chain(self.frames.iter().rev().copied())
+      .filter(|frame| !self.prototypes[frame.prototype].script.internal)
+  }
+
   pub(super) fn error_value(&mut self, error: &Error) -> Value {
     if let Error::Raised { value, .. } = error {
       return value.value.get();
@@ -45,19 +53,17 @@ impl Vm {
       error => error.to_string(),
     };
 
-    let frame = iter::once(frame)
-      .chain(self.frames.iter().rev())
-      .find(|frame| !self.prototypes[frame.prototype].script.internal)
-      .unwrap_or(frame);
+    let origin = self.calls(frame).next().unwrap_or(*frame);
 
-    let prototype = &self.prototypes[frame.prototype];
+    let prototype = &self.prototypes[origin.prototype];
 
     let diagnostic = Diagnostic::new(
       &prototype.script.name,
       &prototype.script.text,
-      prototype.spans[frame.position.previous()],
+      prototype.spans[origin.position.previous()],
       &message,
-    );
+    )
+    .notes(self.trace(frame));
 
     let value = self.root(value);
 
@@ -86,5 +92,42 @@ impl Vm {
       message,
       value: self.root(value),
     }
+  }
+
+  fn trace(&self, frame: &Frame) -> Vec<Note> {
+    let mut calls = self.calls(frame).zip(self.calls(frame).skip(1)).map(
+      |(callee, caller)| {
+        (
+          callee.prototype,
+          caller.prototype,
+          caller.position.previous(),
+        )
+      },
+    );
+
+    let mut traced = calls.by_ref().take(Self::MAX_CALLS).collect::<Vec<(
+      PrototypeId,
+      PrototypeId,
+      Address,
+    )>>();
+
+    traced.dedup();
+
+    let more = calls.next().map(|_| Note::More);
+
+    traced
+      .into_iter()
+      .map(|(callee, caller, position)| {
+        let Prototype { script, spans, .. } = self.prototypes[caller].as_ref();
+
+        Note::Call {
+          function: self.prototypes[callee].name.clone(),
+          name: script.name.clone(),
+          source: script.text.clone(),
+          span: spans[position],
+        }
+      })
+      .chain(more)
+      .collect()
   }
 }

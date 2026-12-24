@@ -54,12 +54,7 @@ impl<E: Environment> Analyzer<'_, E> {
               variable,
             })
           }
-          None => Self::fail(
-            CompileErrorKind::Undefined {
-              name: name.to_string(),
-            },
-            target.span,
-          ),
+          None => Self::fail(self.undefined(name), target.span),
         }
       }
       _ => Self::malformed(form, target.span),

@@ -298,6 +298,8 @@ fn run_error() {
        2 │   (+ x nil))
          │   ────┬────  
          │       ╰────── expected number, found nil
+         │ 
+         │ note: in `foo`, reached from foo.fy:3:1
       ───╯
     "})
     .failure();

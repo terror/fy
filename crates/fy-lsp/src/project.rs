@@ -130,6 +130,13 @@ impl Environment for Project<'_> {
     false
   }
 
+  fn known(&self) -> Vec<String> {
+    Builtin::ALL
+      .iter()
+      .map(|builtin| builtin.name.into())
+      .collect()
+  }
+
   fn mark(&mut self, origin: &Origin) -> Mark {
     let mark = Mark(self.origins.len().try_into().unwrap());
 

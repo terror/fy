@@ -7,8 +7,8 @@ use {
     Referent, Structure, StructureId, Symbol, SymbolId, SymbolKind, Table,
   },
   fy_syntax::{
-    Bracket, Datum, DatumKind, Edit, Mark, Module, Parse, Span, SyntaxElement,
-    SyntaxKind, SyntaxNode, SyntaxToken, format,
+    Bracket, Datum, DatumKind, Edit, Mark, Module, Note, Parse, Span,
+    SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, format,
   },
   lsp_types as lsp,
   module_file::ModuleFile,

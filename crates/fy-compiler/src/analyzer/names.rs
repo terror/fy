@@ -256,9 +256,7 @@ impl<E: Environment> Analyzer<'_, E> {
           Some(form) => CompileErrorKind::Malformed {
             usage: form.usage(),
           },
-          None => CompileErrorKind::Undefined {
-            name: name.to_string(),
-          },
+          None => self.undefined(name),
         },
         span,
       ),
@@ -286,5 +284,22 @@ impl<E: Environment> Analyzer<'_, E> {
     });
 
     self.globals.insert(name.clone(), symbol);
+  }
+
+  pub(super) fn undefined(&self, name: &Name) -> CompileErrorKind {
+    let names = self
+      .scopes
+      .iter()
+      .flat_map(BTreeMap::keys)
+      .chain(self.namespace.bindings.keys())
+      .filter(|name| name.marks.is_empty())
+      .map(Name::to_string)
+      .chain(self.environment.known())
+      .chain(CoreForm::ALL.iter().map(|form| form.name().into()));
+
+    CompileErrorKind::Undefined {
+      name: name.to_string(),
+      suggestion: Suggestion::closest(&name.text, names),
+    }
   }
 }

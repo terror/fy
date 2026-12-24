@@ -11,6 +11,8 @@
 - A runtime you can put in a Rust program, with a moving garbage collector
 - Lending: give a script a mutable borrow of your struct for the length of one
   scope
+- Errors that point at the code, suggest the name you meant and show the calls
+  that led there
 - A limit on how long a script may run
 - `(read-line)`, to read input
 - `(sleep seconds)` and `(clear)`, for programs you run yourself

@@ -4,7 +4,7 @@ use super::*;
 pub struct Diagnostic {
   pub message: String,
   pub name: String,
-  pub notes: Vec<String>,
+  pub notes: Vec<Note>,
   pub source: Rc<str>,
   pub span: Span,
 }
@@ -26,7 +26,7 @@ impl Diagnostic {
   }
 
   #[must_use]
-  pub fn notes(self, notes: Vec<String>) -> Self {
+  pub fn notes(self, notes: Vec<Note>) -> Self {
     Self { notes, ..self }
   }
 }
@@ -41,13 +41,7 @@ impl Display for Diagnostic {
       ..
     } = self;
 
-    let before = &source[..span.start];
-
-    let start = before.rfind('\n').map_or(0, |newline| newline + 1);
-
-    let line = before.matches('\n').count() + 1;
-
-    let column = before[start..].chars().count() + 1;
+    let (line, column) = span.position(source);
 
     write!(f, "{name}:{line}:{column}: {message}")
   }

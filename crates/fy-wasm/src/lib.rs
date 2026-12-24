@@ -1,5 +1,5 @@
 use {
-  fy_runtime::{Diagnostic, Error, HostType, Vm},
+  fy_runtime::{Diagnostic, Error, HostType, Note, Vm},
   js_sys::Function,
   output::Output,
   serde::Serialize,

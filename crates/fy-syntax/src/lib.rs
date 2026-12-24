@@ -32,6 +32,7 @@ pub use {
   measure::Measure,
   module::Module,
   name::Name,
+  note::Note,
   parse::Parse,
   prefix::Prefix,
   segment::Segment,
@@ -62,6 +63,7 @@ mod mark;
 mod measure;
 mod module;
 mod name;
+mod note;
 mod number;
 mod parse;
 mod parser;

@@ -8,7 +8,7 @@ use {
   expression_kind::ExpressionKind,
   fragment::{Fragment, Fragments},
   fy_syntax::{
-    Datum, DatumKind, Key, Mark, Module, Name, Prefix, Segment, Span,
+    Datum, DatumKind, Key, Mark, Module, Name, Note, Prefix, Segment, Span,
   },
   generator::Generator,
   jump::Jump,
@@ -78,6 +78,7 @@ pub use {
   script::Script,
   short::Short,
   structure::Structure,
+  suggestion::Suggestion,
   symbol::Symbol,
   symbol_kind::SymbolKind,
   table::Table,
@@ -133,6 +134,7 @@ mod script;
 mod short;
 mod statement;
 mod structure;
+mod suggestion;
 mod symbol;
 mod symbol_kind;
 mod table;

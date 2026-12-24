@@ -11,6 +11,17 @@ impl Span {
     Self { end, start }
   }
 
+  pub fn position(self, source: &str) -> (usize, usize) {
+    let before = &source[..self.start];
+
+    let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+
+    (
+      before.matches('\n').count() + 1,
+      before[start..].chars().count() + 1,
+    )
+  }
+
   pub fn text(self, source: &str) -> &str {
     &source[self.start..self.end]
   }

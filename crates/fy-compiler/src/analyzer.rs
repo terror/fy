@@ -573,6 +573,16 @@ mod tests {
 
     case("(+ x 1)", "x", "~x~ is not defined");
     case(
+      "(let (foobar 1) foobra)",
+      "foobra",
+      "~foobra~ is not defined, did you mean ~foobar~?",
+    );
+    case(
+      "(struct Foo barbar) (fn ((Foo barbra: 1)) 1)",
+      "barbra:",
+      "~Foo~ has no field ~barbra~, did you mean ~barbar~?",
+    );
+    case(
       "app",
       "app",
       "~app~ is lent by the host, import it with ~(import host/app)~",

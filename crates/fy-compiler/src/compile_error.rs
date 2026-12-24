@@ -16,7 +16,7 @@ impl CompileError {
     }
   }
 
-  pub fn notes(&self) -> Vec<String> {
+  pub fn notes(&self) -> Vec<Note> {
     let mut names = self
       .expansions
       .iter()
@@ -28,7 +28,7 @@ impl CompileError {
 
     names
       .into_iter()
-      .map(|name| format!("in the expansion of `{name}`"))
+      .map(|name| Note::Expansion { name: name.into() })
       .collect()
   }
 }

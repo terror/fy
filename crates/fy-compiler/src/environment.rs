@@ -19,6 +19,8 @@ pub trait Environment {
 
   fn is_defined(&self, global: GlobalId) -> bool;
 
+  fn known(&self) -> Vec<String>;
+
   fn mark(&mut self, origin: &Origin) -> Mark;
 
   fn name(&self, name: NameId) -> &str;

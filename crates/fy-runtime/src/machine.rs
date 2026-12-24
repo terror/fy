@@ -971,6 +971,52 @@ mod tests {
   }
 
   #[test]
+  fn calls_are_traced() {
+    #[track_caller]
+    fn case(source: &str, expected: &[&str]) {
+      let error = Vm::stress()
+        .scope(|scope| scope.run("foo", source).map(|_| ()))
+        .unwrap_err();
+
+      assert_eq!(
+        error.diagnostics()[0]
+          .notes
+          .iter()
+          .map(Note::to_string)
+          .collect::<Vec<String>>(),
+        expected
+          .iter()
+          .map(|note| note.replace('~', "`"))
+          .collect::<Vec<String>>()
+      );
+    }
+
+    case("(+ 1 nil)", &[]);
+    case(
+      "(define (f x) (+ x nil)) (define (g) (f 1) 2) (g)",
+      &[
+        "in ~f~, reached from foo:1:38",
+        "in ~g~, reached from foo:1:47",
+      ],
+    );
+    case(
+      "(map [1] (fn (x) (+ x nil)))",
+      &["in a function, reached from foo:1:1"],
+    );
+    case(
+      "(define (f x) (if (= x 0) nil (+ 1 (f (- x 1))))) (f 3)",
+      &[
+        "in ~f~, reached from foo:1:36",
+        "in ~f~, reached from foo:1:51",
+      ],
+    );
+    case(
+      "(define (f x) (if (= x 0) nil (+ 1 (f (- x 1))))) (f 30)",
+      &["in ~f~, reached from foo:1:36", "and from more calls"],
+    );
+  }
+
+  #[test]
   fn macros() {
     case("(macro (f a) [a a]) (f 1)", "[1 1]");
     case("(macro (f) 1 2) (f)", "2");

@@ -104,6 +104,15 @@ impl Environment for Vm {
     self.globals[global] != Value::UNDEFINED
   }
 
+  fn known(&self) -> Vec<String> {
+    self
+      .builtins
+      .keys()
+      .chain(self.host.keys())
+      .cloned()
+      .collect()
+  }
+
   fn mark(&mut self, origin: &Origin) -> Mark {
     let mark = Mark(self.origins.len().try_into().unwrap());
 

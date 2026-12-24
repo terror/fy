@@ -95,6 +95,13 @@ impl<E: Environment> Analyzer<'_, E> {
             CompileErrorKind::UndefinedField {
               field: name.clone(),
               name: structure.name,
+              suggestion: Suggestion::closest(
+                name,
+                structure
+                  .fields
+                  .iter()
+                  .map(|field| self.environment.name(*field).into()),
+              ),
             },
             *label,
           );
@@ -361,12 +368,7 @@ impl<E: Environment> Analyzer<'_, E> {
             return Self::fail(CompileErrorKind::Pattern, datum.span);
           }
           None => {
-            return Self::fail(
-              CompileErrorKind::Undefined {
-                name: name.to_string(),
-              },
-              datum.span,
-            );
+            return Self::fail(self.undefined(name), datum.span);
           }
         }
       }

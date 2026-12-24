@@ -192,7 +192,7 @@ impl Program {
           };
 
         let message = iter::once(error.kind.to_string())
-          .chain(error.notes())
+          .chain(error.notes().iter().map(Note::to_string))
           .collect::<Vec<String>>()
           .join("\n");
 

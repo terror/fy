@@ -240,12 +240,7 @@ impl<E: Environment> Analyzer<'_, E> {
       };
 
       if !self.namespace.bindings.contains_key(name) {
-        return Self::fail(
-          CompileErrorKind::Undefined {
-            name: name.to_string(),
-          },
-          datum.span,
-        );
+        return Self::fail(self.undefined(name), datum.span);
       }
 
       self.occurrence(name, datum.span, false);
@@ -262,21 +257,12 @@ impl<E: Environment> Analyzer<'_, E> {
     name: &str,
     span: Span,
   ) -> Result<Binding> {
-    let namespace = self
-      .environment
-      .import(module)
-      .ok()
-      .filter(|namespace| namespace.exports.contains(&name.into()));
+    let namespace = self.environment.import(module).unwrap_or_default();
 
-    match namespace {
-      Some(namespace) => Ok(Self::imported(&namespace.bindings[&name.into()])),
-      None => Self::fail(
-        CompileErrorKind::NotExported {
-          module: module.into(),
-          name: name.into(),
-        },
-        span,
-      ),
+    if namespace.exports.contains(&name.into()) {
+      Ok(Self::imported(&namespace.bindings[&name.into()]))
+    } else {
+      Self::fail(Self::not_exported(module, name, &namespace), span)
     }
   }
 
@@ -371,12 +357,9 @@ impl<E: Environment> Analyzer<'_, E> {
           {
             Self::imported(&namespace.bindings[&name.text.as_str().into()])
           }
-          Some(_) => {
+          Some(namespace) => {
             return Err(Self::error(
-              CompileErrorKind::NotExported {
-                module: path.clone(),
-                name: name.to_string(),
-              },
+              Self::not_exported(path, &name.text, namespace),
               datum.span,
             ));
           }
@@ -416,6 +399,21 @@ impl<E: Environment> Analyzer<'_, E> {
           if !Self::is_capitalized(&name.text)
       )
     )
+  }
+
+  fn not_exported(
+    module: &str,
+    name: &str,
+    namespace: &Namespace,
+  ) -> CompileErrorKind {
+    CompileErrorKind::NotExported {
+      module: module.into(),
+      name: name.into(),
+      suggestion: Suggestion::closest(
+        name,
+        namespace.exports.iter().map(Name::to_string),
+      ),
+    }
   }
 
   fn structure(

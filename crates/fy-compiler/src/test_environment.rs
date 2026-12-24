@@ -48,6 +48,10 @@ impl Environment for TestEnvironment {
     false
   }
 
+  fn known(&self) -> Vec<String> {
+    vec!["+".into(), "app".into()]
+  }
+
   fn mark(&mut self, origin: &Origin) -> Mark {
     self.origins.push(origin.clone());
     Mark(u32::try_from(self.origins.len() - 1).unwrap())

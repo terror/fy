@@ -45,8 +45,12 @@ pub enum CompileErrorKind {
   NotAssignable { name: String },
   #[snafu(display("lists and maps can't be called"))]
   NotCallable,
-  #[snafu(display("`{module}` does not export `{name}`"))]
-  NotExported { module: String, name: String },
+  #[snafu(display("`{module}` does not export `{name}`{suggestion}"))]
+  NotExported {
+    module: String,
+    name: String,
+    suggestion: Suggestion,
+  },
   #[snafu(display("patterns inside `or` must bind the same names"))]
   OrNames,
   #[snafu(display("parameters go in order: names, `& rest`, then labels"))]
@@ -72,10 +76,17 @@ pub enum CompileErrorKind {
   StructPattern { name: String },
   #[snafu(display("`{form}` can only be used at the top of a file"))]
   TopLevel { form: &'static str },
-  #[snafu(display("`{name}` is not defined"))]
-  Undefined { name: String },
-  #[snafu(display("`{name}` has no field `{field}`"))]
-  UndefinedField { field: String, name: String },
+  #[snafu(display("`{name}` is not defined{suggestion}"))]
+  Undefined {
+    name: String,
+    suggestion: Suggestion,
+  },
+  #[snafu(display("`{name}` has no field `{field}`{suggestion}"))]
+  UndefinedField {
+    field: String,
+    name: String,
+    suggestion: Suggestion,
+  },
   #[snafu(display("`{text}` can't be used here"))]
   Unexpected { text: &'static str },
   #[snafu(display("`{name}` is used before its definition"))]

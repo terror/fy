@@ -48,7 +48,7 @@ use {
 #[cfg(test)]
 use std::panic::{self, AssertUnwindSafe};
 
-pub use fy_syntax::{Diagnostic, Span};
+pub use fy_syntax::{Diagnostic, Note, Span};
 
 pub use {
   config::Config, error::Error, from_value::FromValue, function::Function,
