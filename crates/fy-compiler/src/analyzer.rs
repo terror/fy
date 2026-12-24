@@ -15,6 +15,8 @@ type Names = Vec<(Name, Span)>;
 
 pub(crate) struct Analyzer<'a, E: Environment> {
   budget: usize,
+  defined: BTreeSet<GlobalId>,
+  definitions: Vec<Definition>,
   depth: usize,
   environment: &'a mut E,
   errors: Vec<CompileError>,
@@ -29,6 +31,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   scope: Span,
   scopes: Vec<BTreeMap<Name, Rc<Variable>>>,
   tolerant: bool,
+  transformers: Vec<Rc<Transformer>>,
 }
 
 impl<'a, E: Environment> Analyzer<'a, E> {
@@ -78,12 +81,17 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let mut expressions = Vec::new();
 
     for Statement { datum, expansions } in &statements {
+      self.transformers.clear();
+
       let result = self.expanding(expansions.clone(), |this| {
         this.isolate(datum.span, |this| this.statement(datum))
       });
 
       match result {
-        Ok(expression) => expressions.push(expression),
+        Ok(expression) => {
+          self.record(datum, &expression);
+          expressions.push(expression);
+        }
         Err(error) => self.report(error),
       }
     }
@@ -128,6 +136,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         rest: None,
       },
       Analysis {
+        defined: self.defined,
+        definitions: self.definitions,
         errors: self.errors,
         failures: self.failures,
         index: self.index,
@@ -511,6 +521,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
   ) -> Self {
     Self {
       budget: Self::BUDGET,
+      defined: BTreeSet::new(),
+      definitions: Vec::new(),
       depth: 0,
       environment,
       errors: Vec::new(),
@@ -525,6 +537,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       scope: Span::default(),
       scopes: Vec::new(),
       tolerant,
+      transformers: Vec::new(),
     }
   }
 

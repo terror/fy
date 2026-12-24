@@ -54,6 +54,7 @@ pub use {
   capture::Capture,
   compile_error::CompileError,
   compile_error_kind::CompileErrorKind,
+  definition::Definition,
   environment::Environment,
   expansion::Expansion,
   failure::Failure,
@@ -99,6 +100,7 @@ mod compile_error_kind;
 mod connective;
 mod core_form;
 mod count;
+mod definition;
 mod environment;
 mod expander;
 mod expansion;

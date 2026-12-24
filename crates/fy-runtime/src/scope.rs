@@ -176,7 +176,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         .vm
         .compile(name, source, namespace, origin.clone(), &names)?;
 
-    *self.vm.namespace_of(&origin)? = program.namespace;
+    self.vm.install(&origin, &program)?;
 
     self.vm.execute(program.prototype, &places)?;
 

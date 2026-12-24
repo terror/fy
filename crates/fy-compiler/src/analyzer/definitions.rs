@@ -131,6 +131,8 @@ impl<E: Environment> Analyzer<'_, E> {
       return Ok(ExpressionKind::Constant(Literal::Nil));
     };
 
+    self.defined.extend(&globals);
+
     for (name, _) in &names {
       self.pending.remove(name);
     }
@@ -414,6 +416,43 @@ impl<E: Environment> Analyzer<'_, E> {
         namespace.exports.iter().map(Name::to_string),
       ),
     }
+  }
+
+  pub(super) fn record(&mut self, datum: &Datum, expression: &Expression) {
+    let ExpressionKind::Define {
+      index,
+      once: false,
+      value,
+    } = &expression.kind
+    else {
+      return;
+    };
+
+    if self.transformers.is_empty()
+      || !matches!(
+        &value.kind,
+        ExpressionKind::Lambda(lambda) if lambda.captures.is_empty()
+      )
+    {
+      return;
+    }
+
+    let Some((_, [target, ..])) = self.core(datum) else {
+      return;
+    };
+
+    let Ok(names) = Self::target_names(target) else {
+      return;
+    };
+
+    self
+      .definitions
+      .extend(names.into_iter().map(|(name, _)| Definition {
+        datum: datum.clone(),
+        index: *index,
+        name,
+        transformers: self.transformers.clone(),
+      }));
   }
 
   fn structure(

@@ -5,11 +5,12 @@ use {
   function_id::FunctionId,
   fy_compiler::{
     Address, Argument, Binding, CallShape, Capture, CaptureId, ConstantId,
-    Environment, Failure, GlobalId, Id, Instruction, Intrinsic, Literal, Local,
-    MapEntry, NameId, Namespace, Operand, Operator, Origin, Program, Prototype,
-    PrototypeId, Script, Structure, StructureId, Table, Target, id,
+    Definition, Environment, Failure, GlobalId, Id, Instruction, Intrinsic,
+    Literal, Local, MapEntry, NameId, Namespace, Operand, Operator, Origin,
+    Program, Prototype, PrototypeId, Script, Structure, StructureId, Table,
+    Target, Transformer, id,
   },
-  fy_syntax::{DatumKind, Key, Mark},
+  fy_syntax::{DatumKind, Key, Mark, Module},
   handler::Handler,
   header::Header,
   heap::Heap,
@@ -74,6 +75,7 @@ mod class;
 mod config;
 mod context;
 mod count;
+mod definitions;
 mod environment;
 mod error;
 mod frame;

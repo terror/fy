@@ -114,3 +114,9 @@ To define something the caller can use, take its name as an argument.
 Macros are defined at the top of a file, and can be used anywhere in it. `export` and `import` work on them like on anything else, and an exported macro may use names its file keeps private.
 
 A macro isn't a value, so it can't be passed to a function.
+
+## Changing one
+
+In the REPL, or [while your program runs](../embedding/live.md), define a macro again and every function that uses it changes too. If one of them no longer fits, you see which, and nothing changes. Define both together then.
+
+A value the old macro worked out stays as it was, and so does a function that a macro defined for you.

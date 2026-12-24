@@ -81,16 +81,12 @@ impl Environment for Vm {
         Origin::Module(module.into()),
         &[],
       )
-      .and_then(
-        |Program {
-           namespace,
-           prototype,
-         }| {
-          self.execute(prototype, &[])?;
-          self.roots.pop();
-          Ok(namespace)
-        },
-      );
+      .and_then(|program| {
+        self.record(&program);
+        self.execute(program.prototype, &[])?;
+        self.roots.pop();
+        Ok(program.namespace)
+      });
 
     match result {
       Ok(namespace) => {

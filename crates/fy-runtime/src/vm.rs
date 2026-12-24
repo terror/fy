@@ -7,6 +7,7 @@ pub struct Vm {
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
   pub(crate) constants: Table<ConstantId, Value>,
+  pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
   pub(crate) fuel: Option<u64>,
@@ -110,14 +111,29 @@ impl Vm {
       text: source.into(),
     });
 
-    fy_compiler::compile(&script, &module, namespace, locals, self).map_err(
+    self.compile_module(&script, &module, namespace, locals)
+  }
+
+  pub(crate) fn compile_module(
+    &mut self,
+    script: &Rc<Script>,
+    module: &Module,
+    namespace: Namespace,
+    locals: &[String],
+  ) -> Result<Program> {
+    fy_compiler::compile(script, module, namespace, locals, self).map_err(
       |failure| match failure {
         Failure::Compile(errors) => error::Syntax {
           diagnostics: errors
             .into_iter()
             .map(|error| {
-              Diagnostic::new(name, &script.text, error.span, &error.kind)
-                .notes(error.notes())
+              Diagnostic::new(
+                &script.name,
+                &script.text,
+                error.span,
+                &error.kind,
+              )
+              .notes(error.notes())
             })
             .collect::<Vec<Diagnostic>>(),
         }
@@ -174,6 +190,7 @@ impl Vm {
     let Program {
       namespace,
       prototype,
+      ..
     } = self
       .compile(
         "prelude.fy",
@@ -344,6 +361,7 @@ impl Vm {
       caught: None,
       classes: BTreeMap::new(),
       constants: Table::default(),
+      definitions: BTreeMap::new(),
       depth: 0,
       frames: Vec::new(),
       fuel: None,

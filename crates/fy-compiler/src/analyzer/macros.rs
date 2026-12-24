@@ -19,6 +19,8 @@ impl<E: Environment> Analyzer<'_, E> {
       return Ok(None);
     };
 
+    self.transformers.push(transformer.clone());
+
     let span = datum.span;
 
     if self.expansions.len() >= Self::MAX_EXPANSIONS {

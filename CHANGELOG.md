@@ -8,6 +8,7 @@
   with `fy::live` from Rust
 - Errors in the REPL wait for you: fix the function and `:retry`, `:return` a
   value instead, or look at the `:stack`
+- Changing a macro in the REPL updates the functions that use it
 - Ctrl-C stops code in the REPL without leaving it
 - `Vm::attach` and `Monitor`, to build your own debugger
 - `Scope::interruptible`, to stop a script from another thread

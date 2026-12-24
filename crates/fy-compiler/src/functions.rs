@@ -20,6 +20,8 @@ pub fn compile<E: Environment>(
   let (
     lambda,
     Analysis {
+      defined,
+      definitions,
       errors,
       failures,
       namespace,
@@ -37,6 +39,8 @@ pub fn compile<E: Environment>(
   }
 
   Ok(Program {
+    defined,
+    definitions,
     namespace,
     prototype: Generator::generate(environment, lambda, script),
   })
