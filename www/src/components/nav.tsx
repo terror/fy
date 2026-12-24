@@ -13,7 +13,7 @@ type Props = {
 
 export function Nav({ current }: Props) {
   return (
-    <nav className='mx-auto flex h-16 max-w-[1080px] items-center justify-between gap-4 px-5'>
+    <nav className='mx-auto flex h-16 w-full max-w-[1080px] shrink-0 items-center justify-between gap-4 px-5'>
       <a
         href={BASE}
         aria-label='fy home'
