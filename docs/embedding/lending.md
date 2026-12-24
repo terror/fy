@@ -5,14 +5,14 @@ Most scripting languages want to own the data they work on, so you end up clonin
 Describe your type once, then lend a value for the length of a scope.
 
 ```rust
-use fy_runtime::{HostType, Vm};
+use fy::{HostType, Vm};
 
 struct Player {
   health: i64,
   name: String,
 }
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.register(
@@ -60,13 +60,13 @@ assert_eq!(player.name, "Ada the rested");
 A script may keep a function that mentions `player`. If it runs while nothing is lent, it gets an error. Lend another player and the same function works on that one.
 
 ```rust
-use fy_runtime::{HostType, Vm};
+use fy::{HostType, Vm};
 
 struct Player {
   health: i64,
 }
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.register(

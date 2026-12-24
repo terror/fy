@@ -115,7 +115,7 @@ fn clear_and_sleep() {
 
 #[test]
 fn documentation_runs() {
-  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
 
   let pages = ["start", "language"]
     .iter()
@@ -157,7 +157,7 @@ fn documentation_runs() {
 
 #[test]
 fn examples_are_formatted() {
-  let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+  let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
 
   for entry in fs::read_dir(examples).unwrap() {
     let path = entry.unwrap().path();
@@ -183,7 +183,7 @@ fn examples_run() {
     let path = entry.unwrap().path();
 
     let example = root
-      .join("examples")
+      .join("../../examples")
       .join(path.file_name().unwrap())
       .with_extension("fy");
 

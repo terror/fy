@@ -3,9 +3,9 @@
 A `Vm` holds everything a script needs. You work with it inside a **scope**, and values stay valid until the scope ends.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 let total = vm.scope(|scope| {
@@ -26,9 +26,9 @@ The first argument to `run` is a name to show in errors. `extract` turns the res
 Definitions stay in the `Vm`, so you can load a script once and call into it for as long as you like.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.scope(|scope| {
@@ -57,9 +57,9 @@ assert_eq!(greeting, "hello, Ada");
 Any Rust function whose arguments and result convert to fy values will do.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.function("shout", |text: String| text.to_uppercase())?;

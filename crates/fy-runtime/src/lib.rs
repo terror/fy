@@ -57,9 +57,6 @@ pub use {
   root::Root, scope::Scope, vm::Vm,
 };
 
-#[cfg(doctest)]
-mod documentation;
-
 type Loader = Rc<dyn Fn(&str) -> Result<String>>;
 
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;

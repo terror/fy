@@ -44,7 +44,7 @@ fuzz target='agree' *args:
 
 [group: 'misc']
 install:
-  cargo install -f fy
+  cargo install -f fy-cli
 
 [group: 'dev']
 install-dev-deps:
@@ -60,7 +60,7 @@ miri:
 
 [group: 'dev']
 run *args:
-  cargo run {{ args }}
+  cargo run --package fy-cli -- {{ args }}
 
 [group: 'test']
 test:

@@ -9,7 +9,7 @@ A script starts with no files, no network and no clock. It can compute, print, a
 Fuel is spent on every call and every turn of a loop. When it runs out the script stops, and it can't catch that error.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
 let mut vm = Vm::new();
 
@@ -27,7 +27,7 @@ Fuel isn't refilled for you. Set it again before each run.
 `memory` sets how many bytes a script may hold on to. Past that it stops, and it can't catch that error either.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
 let mut vm = Vm::new();
 
@@ -47,7 +47,7 @@ This counts what the script still uses, not the garbage it leaves behind. The co
 `print` goes to standard output unless you send it somewhere else. Anything that implements `Write` works.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
 let mut vm = Vm::new();
 
@@ -59,9 +59,9 @@ vm.output(std::io::sink());
 `(read-line)` finds nothing until you give it something to read. Anything that implements `BufRead` works.
 
 ```rust
-use fy_runtime::Vm;
+use fy::Vm;
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.input(std::io::Cursor::new("Ada"));
@@ -82,9 +82,9 @@ assert_eq!(name, "Ada");
 `import` fails until you say where modules come from.
 
 ```rust
-use fy_runtime::{Error, Vm};
+use fy::{Error, Vm};
 
-# fn main() -> fy_runtime::Result {
+# fn main() -> fy::Result {
 let mut vm = Vm::new();
 
 vm.loader(|module| match module {

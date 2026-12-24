@@ -370,6 +370,13 @@ dependencies = [
 name = "fy"
 version = "0.1.0"
 dependencies = [
+ "fy-runtime",
+]
+
+[[package]]
+name = "fy-cli"
+version = "0.1.0"
+dependencies = [
  "ariadne",
  "camino",
  "clap",
