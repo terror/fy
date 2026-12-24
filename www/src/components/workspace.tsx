@@ -21,19 +21,24 @@ export function Workspace({ input, output, program }: Props) {
       orientation={orientation}
       {...outer}
     >
-      <Panel defaultSize={wide ? '60%' : '50%'} id='program' minSize='20%'>
-        <Pane title='Program'>{program}</Pane>
-      </Panel>
+      <Pane
+        defaultSize={wide ? '60%' : '50%'}
+        id='program'
+        sideways={wide}
+        title='Program'
+      >
+        {program}
+      </Pane>
       <Divider label='Resize program' />
       <Panel id='console' minSize='20%'>
         <Group orientation='vertical' {...inner}>
-          <Panel defaultSize='65%' id='output' minSize='20%'>
-            <Pane title='Output'>{output}</Pane>
-          </Panel>
+          <Pane defaultSize='65%' id='output' title='Output'>
+            {output}
+          </Pane>
           <Divider label='Resize output' />
-          <Panel id='input' minSize='20%'>
-            <Pane title='Input'>{input}</Pane>
-          </Panel>
+          <Pane id='input' title='Input'>
+            {input}
+          </Pane>
         </Group>
       </Panel>
     </Group>

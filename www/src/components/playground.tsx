@@ -1,14 +1,15 @@
-import { type Execution, check, format } from 'fy-wasm';
+import { type Problem, check, format } from 'fy-wasm';
 import { useCallback, useEffect, useState } from 'react';
 
 import { EXAMPLES, example } from '../lib/examples';
-import { execute } from '../lib/execute';
+import { useExecution } from '../lib/execution';
 import { type Program, pack, unpack } from '../lib/program';
 import { useWasm } from '../lib/wasm';
 import { Editor } from './editor';
 import { Menu } from './menu';
 import { Nav } from './nav';
 import { Output } from './output';
+import { Run } from './run';
 import { Trouble } from './trouble';
 import { Workspace } from './workspace';
 
@@ -24,9 +25,8 @@ export function Playground() {
   const ready = useWasm();
   const [source, setSource] = useState(saved);
   const [input, setInput] = useState(savedInput);
-  const [execution, setExecution] = useState<Execution>();
-  const [problems, setProblems] = useState<Execution['problems']>([]);
-  const [busy, setBusy] = useState(false);
+  const { busy, execution, reset, start, stop } = useExecution();
+  const [problems, setProblems] = useState<Problem[]>([]);
   const [notice, setNotice] = useState('');
 
   const change = useCallback((source: string) => {
@@ -44,9 +44,9 @@ export function Playground() {
     ({ input, source }: Program) => {
       change(source);
       changeInput(input);
-      setExecution(undefined);
+      reset();
     },
-    [change, changeInput]
+    [change, changeInput, reset]
   );
 
   useEffect(() => {
@@ -78,17 +78,9 @@ export function Playground() {
     return () => window.clearTimeout(timer);
   }, [ready, source]);
 
-  const run = async () => {
-    if (busy) return;
-
-    setBusy(true);
+  const run = () => {
     setNotice('');
-
-    const execution = await execute({ input, source });
-
-    setExecution(execution);
-    setProblems(execution.problems);
-    setBusy(false);
+    start({ input, source }, ({ problems }) => setProblems(problems));
   };
 
   const tidy = () => {
@@ -118,14 +110,7 @@ export function Playground() {
       <Nav current='playground' />
       <main className='mx-auto flex min-h-0 w-full max-w-[1080px] flex-1 flex-col px-5 pt-3 pb-5'>
         <div className='flex flex-wrap items-center gap-2 sm:gap-3'>
-          <button
-            type='button'
-            className='button button-glow'
-            disabled={!ready || busy}
-            onClick={run}
-          >
-            {busy ? 'Running' : 'Run'}
-          </button>
+          <Run busy={busy} disabled={!ready} onRun={run} onStop={stop} />
           <button
             type='button'
             className='button button-plain'

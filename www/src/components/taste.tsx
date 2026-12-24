@@ -1,29 +1,22 @@
-import type { Execution } from 'fy-wasm';
 import { useState } from 'react';
 
 import { example } from '../lib/examples';
-import { execute } from '../lib/execute';
+import { useExecution } from '../lib/execution';
 import { pack } from '../lib/program';
 import { BASE } from '../lib/site';
 import { Code } from './code';
 import { Output } from './output';
 import { Panel } from './panel';
+import { Run } from './run';
 import { Section } from './section';
 
 const NAMES = ['adventure', 'game-of-life', 'words', 'json', 'guess'];
 
 export function Taste() {
   const [name, setName] = useState(NAMES[0]);
-  const [execution, setExecution] = useState<Execution>();
-  const [busy, setBusy] = useState(false);
+  const { busy, execution, reset, start, stop } = useExecution();
 
   const program = example(name);
-
-  const run = async () => {
-    setBusy(true);
-    setExecution(await execute(program));
-    setBusy(false);
-  };
 
   const open = async () => {
     window.location.href = `${BASE}playground/#${await pack(program)}`;
@@ -32,7 +25,7 @@ export function Taste() {
   return (
     <Section
       title='Examples'
-      text='Complete programs from the repository. They run as tests on every change.'
+      text='Complete programs from the repository. They are tested on every change.'
     >
       <div className='flex flex-wrap gap-1'>
         {NAMES.map((option) => (
@@ -43,7 +36,7 @@ export function Taste() {
             className='tab'
             onClick={() => {
               setName(option);
-              setExecution(undefined);
+              reset();
             }}
           >
             {option}
@@ -56,14 +49,7 @@ export function Taste() {
         </Panel>
         <div className='self-start lg:sticky lg:top-6'>
           <div className='flex flex-wrap gap-3'>
-            <button
-              type='button'
-              className='button button-glow'
-              disabled={busy}
-              onClick={run}
-            >
-              Run
-            </button>
+            <Run busy={busy} onRun={() => start(program)} onStop={stop} />
             <button
               type='button'
               className='button button-plain'

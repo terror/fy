@@ -6,6 +6,8 @@ import {
   Trigger,
 } from '@radix-ui/react-dropdown-menu';
 
+import { Chevron } from './chevron';
+
 type Props = {
   items: string[];
   label: string;
@@ -17,18 +19,7 @@ export function Menu({ items, label, onSelect }: Props) {
     <Root modal={false}>
       <Trigger className='button button-plain group'>
         {label}
-        <svg
-          aria-hidden='true'
-          className='text-haze size-3 transition-transform group-data-[state=open]:rotate-180'
-          fill='none'
-          stroke='currentColor'
-          strokeLinecap='round'
-          strokeLinejoin='round'
-          strokeWidth='1.75'
-          viewBox='0 0 12 12'
-        >
-          <path d='M2.5 4.5 6 8l3.5-3.5' />
-        </svg>
+        <Chevron className='text-haze transition-transform group-data-[state=open]:rotate-180' />
       </Trigger>
       <Portal>
         <Content
