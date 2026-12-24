@@ -26,6 +26,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "expand"
+path = "fuzz_targets/expand.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "format"
 path = "fuzz_targets/format.rs"
 test = false

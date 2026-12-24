@@ -68,6 +68,28 @@ fn evaluate(source: &str) -> (Result<String, Error>, String) {
   (result, output.text())
 }
 
+pub fn expand(input: &[u8]) {
+  let source = generate(input);
+
+  let rewritten =
+    Rewriter::rewrite(&source, &fy_syntax::parse("foo", &source).unwrap().data);
+
+  let results = [&source, &rewritten].map(|source| {
+    let (result, output) = evaluate(source);
+
+    match result {
+      Err(Error::OutOfFuel { .. }) => None,
+      Err(Error::Raised { message, .. }) => Some((Err(message), output)),
+      Err(error) => panic!("{error}\n{source}"),
+      Ok(value) => Some((Ok(value), output)),
+    }
+  });
+
+  if let [Some(expected), Some(actual)] = results {
+    assert_eq!(actual, expected, "\n{rewritten}");
+  }
+}
+
 pub fn format(source: &str) {
   let Ok(formatted) = fy_syntax::format("foo", source) else {
     return;
@@ -133,8 +155,9 @@ mod tests {
       prop::sample::select(vec![
         "(", ")", "[", "]", "{", "}", "\"", "\"\"\"", ";", "#;", "'", "`", ",",
         ",@", ":", "a:", ".", ".b", "&", "=>", "...", " ", "\n", "\r\n", "\\",
-        "\\{", "r\"", "a", "b.c", "define", "let", "fn", "if", "match", "try",
-        "catch", "nil", "true", "1", "-2.5", "1e9", "+nan", "_", "ō", "\t",
+        "\\{", "r\"", "a", "b.c", "define", "let", "fn", "if", "macro",
+        "match", "try", "catch", "nil", "true", "1", "-2.5", "1e9", "+nan",
+        "_", "ō", "\t",
       ])
       .prop_map(String::from),
       any::<char>().prop_map(String::from),
@@ -167,6 +190,13 @@ mod tests {
     #[test]
     fn interpreters_agree(input in prop::collection::vec(any::<u8>(), 0..2000)) {
       agree(&input);
+    }
+
+    #[test]
+    fn macros_preserve_programs(
+      input in prop::collection::vec(any::<u8>(), 0..2000),
+    ) {
+      expand(&input);
     }
 
     #[test]

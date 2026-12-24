@@ -9,6 +9,7 @@ use {
   kind::Kind,
   output::Output,
   raised::Raised,
+  rewriter::Rewriter,
   std::{
     cell::RefCell,
     cmp::Ordering,
@@ -21,7 +22,7 @@ use {
   value::Value,
 };
 
-pub use functions::{agree, edit, format, generate, run, syntax};
+pub use functions::{agree, edit, expand, format, generate, run, syntax};
 
 mod closure;
 mod frame;
@@ -31,6 +32,7 @@ mod interpreter;
 mod kind;
 mod output;
 mod raised;
+mod rewriter;
 mod value;
 
 type Result<T = (), E = Raised> = std::result::Result<T, E>;
