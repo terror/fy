@@ -12,7 +12,11 @@ workspace = true
 
 [dependencies]
 rowan = "0.17.0"
+serde = { version = "1.0.230", features = ["derive", "rc"], optional = true }
 snafu = "0.9.2"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
+
+[features]
+serde = ["dep:serde"]

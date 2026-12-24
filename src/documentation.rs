@@ -1,4 +1,5 @@
 #[doc = include_str!("../docs/embedding/first-script.md")]
 #[doc = include_str!("../docs/embedding/lending.md")]
 #[doc = include_str!("../docs/embedding/limits.md")]
+#[cfg_attr(feature = "live", doc = include_str!("../docs/embedding/live.md"))]
 pub struct Documentation;

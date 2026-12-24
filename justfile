@@ -64,7 +64,7 @@ run *args:
 
 [group: 'test']
 test:
-  cargo test --all
+  cargo test --all --features live
 
 [group: 'test']
 test-release-workflow:

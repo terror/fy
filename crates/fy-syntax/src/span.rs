@@ -1,6 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct Span {
   pub end: usize,
   pub start: usize,
