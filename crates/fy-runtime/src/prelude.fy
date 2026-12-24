@@ -14,9 +14,9 @@
     [first & rest] => (and (matches? first) (all? rest matches?))))
 
 (define (drop list count)
-  (if (or (empty? list) (<= count 0))
-    list
-    (drop (rest list) (- count 1))))
+  (match list
+    [] => []
+    [_ & rest] => (if (<= count 0) list (drop rest (- count 1)))))
 
 (define (filter list keep?)
   (reverse
@@ -75,9 +75,12 @@
 
 (define (take list count)
   (let loop (list list count count taken [])
-    (if (or (empty? list) (<= count 0))
-      (reverse taken)
-      (loop (rest list) (- count 1) (cons (first list) taken)))))
+    (match list
+      [] => (reverse taken)
+      [first & rest] =>
+        (if (<= count 0)
+          (reverse taken)
+          (loop rest (- count 1) (cons first taken))))))
 
 (define (zip a b)
   (let loop (a a b b pairs [])

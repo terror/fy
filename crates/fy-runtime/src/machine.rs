@@ -509,13 +509,21 @@ impl Vm {
 
           let start = self.roots.len() - shape.arguments.len();
 
+          ensure! {
+            !shape.arguments.iter().zip(&self.roots[start..]).any(
+              |(argument, value)| {
+                matches!(argument, Argument::Spread)
+                  && self.kind(*value) == Kind::Map
+              }
+            ),
+            error::SpreadMap,
+          }
+
           let count = self.count(start, Some(shape));
 
           self.reserve(count * Header::Pair.size());
 
-          let (items, labels) = self.gather(start, Some(shape))?;
-
-          ensure!(labels.is_empty(), error::SpreadMap);
+          let (items, _) = self.gather(start, Some(shape))?;
 
           self.roots.truncate(start);
 
@@ -1473,7 +1481,9 @@ mod tests {
     );
     error("(match 1 2 => 3)", "foo:1:1: no pattern matches 1");
     error("(map [1] (fn (x) (error \"bar {x}\")))", "foo:1:18: bar 1");
+    error("(drop {} 0)", "foo:1:1: no pattern matches {}");
     error("(map 1 not)", "foo:1:1: no pattern matches 1");
+    error("(take {} 0)", "foo:1:1: no pattern matches {}");
     error("(raise [1])", "foo:1:1: uncaught [1]");
     error("{a: 1}.b", "foo:1:7: expected a space before ~.~");
     error("(define m {a: 1}) m.b", "foo:1:19: missing key ~b~");
@@ -1491,7 +1501,7 @@ mod tests {
       "foo:1:19: ~a~ can't be assigned because a map never changes, use ~with~ for a changed copy",
     );
     error("(define (f) (+ 1 (f))) (f)", "foo:1:18: too much recursion");
-    error("[& {a: 1}]", "foo:1:1: maps can't be spread into lists");
+    error("[& {}]", "foo:1:1: maps can't be spread into lists");
     error(
       "(foo) (bar)",
       "foo:1:2: ~foo~ is not defined\nfoo:1:8: ~bar~ is not defined",
