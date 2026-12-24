@@ -1,0 +1,63 @@
+# Limits
+
+A script starts with no files, no network and no clock. It can compute, print, and use what you give it.
+
+> fy hasn't had a security review. Limits keep honest scripts in line. Don't rely on them to contain hostile ones yet.
+
+## Time
+
+Fuel is spent on every call and every turn of a loop. When it runs out the script stops, and it can't catch that error.
+
+```rust
+use fy_runtime::Vm;
+
+let mut vm = Vm::new();
+
+vm.fuel(Some(10_000));
+
+let error = vm.scope(|scope| scope.run("loop", "(while true)").map(|_| ()));
+
+assert_eq!(error.unwrap_err().to_string(), "out of fuel");
+```
+
+Fuel isn't refilled for you. Set it again before each run.
+
+There is no limit on memory yet.
+
+## Output
+
+`print` goes to standard output unless you send it somewhere else. Anything that implements `Write` works.
+
+```rust
+use fy_runtime::Vm;
+
+let mut vm = Vm::new();
+
+vm.output(std::io::sink());
+```
+
+## Modules
+
+`import` fails until you say where modules come from.
+
+```rust
+use fy_runtime::{Error, Vm};
+
+# fn main() -> fy_runtime::Result {
+let mut vm = Vm::new();
+
+vm.loader(|module| match module {
+  "colors" => Ok(r#"(define red "f00") (export red)"#.into()),
+  module => Err(Error::undefined_module(module)),
+});
+
+let red = vm.scope(|scope| {
+  let value = scope.run("main", "(import colors) colors.red")?;
+
+  scope.extract::<String>(value)
+})?;
+
+assert_eq!(red, "f00");
+# Ok(())
+# }
+```

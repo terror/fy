@@ -89,6 +89,48 @@ impl Test {
 }
 
 #[test]
+fn documentation_runs() {
+  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+
+  let pages = ["start", "language"]
+    .iter()
+    .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
+    .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap());
+
+  for page in pages {
+    let page = page.replace("\r\n", "\n");
+
+    for block in page.split("```fy\n").skip(1) {
+      let (source, rest) = block.split_once("```\n").unwrap();
+
+      let expected = rest
+        .strip_prefix("\n```output\n")
+        .map_or("", |output| output.split_once("```").unwrap().0);
+
+      let tempdir = TempDir::new().unwrap();
+
+      fs::write(tempdir.path().join("foo.fy"), source).unwrap();
+
+      let output = Command::new(executable_path("fy"))
+        .arg("foo.fy")
+        .current_dir(tempdir.path())
+        .output()
+        .unwrap();
+
+      let actual = [&output.stdout, &output.stderr]
+        .into_iter()
+        .flat_map(|stream| {
+          str::from_utf8(stream).unwrap().split_inclusive('\n')
+        })
+        .take_while(|line| !line.contains('╭'))
+        .collect::<String>();
+
+      assert_eq!(actual, expected, "{source}");
+    }
+  }
+}
+
+#[test]
 fn examples_are_formatted() {
   let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
 
