@@ -32,9 +32,9 @@
   (match (skip-space input)
     ["}" & rest] => [map rest]
     ["," & rest] => (read-map rest map)
-    ["\"" & rest] =>
+    ["\"" & input] =>
       (begin
-        (define [key after] (read-string rest ""))
+        (define [key after] (read-string input ""))
         (define [value rest] (read-value (skip-colon after)))
         (read-map rest (put map key value)))
     _ => (raise (ParseError "expected a key"))))

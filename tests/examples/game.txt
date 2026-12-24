@@ -1,0 +1,2 @@
+ann is at 6 with 10 health
+cat is at 17 with 4 health

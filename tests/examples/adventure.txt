@@ -1,0 +1,5 @@
+You are in a dusty hall.
+You can't go north.
+You are in a quiet library.
+You don't know how to "dance".
+You made 1 move and carry lamp and book.

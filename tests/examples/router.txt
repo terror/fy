@@ -1,0 +1,5 @@
+GET / 200 try example.com/users/{id}
+GET /users/2 200 bob
+GET /users/3 404 no user 3
+POST /users/2 405 method not allowed
+GET /missing 404 not found

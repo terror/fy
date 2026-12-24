@@ -1,5 +1,32 @@
 use super::*;
 
+pub(crate) fn print_error(err: &Error) {
+  let diagnostics = err.diagnostics();
+
+  let color = io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
+
+  for diagnostic in diagnostics {
+    eprint!("{}", report(diagnostic, color));
+  }
+
+  if !diagnostics.is_empty() {
+    return;
+  }
+
+  eprintln!("error: {err}");
+
+  for cause in snafu::ErrorCompat::iter_chain(err).skip(1) {
+    eprintln!("  because: {cause}");
+  }
+
+  if let Some(backtrace) = snafu::ErrorCompat::backtrace(err)
+    && backtrace.status() == BacktraceStatus::Captured
+  {
+    eprintln!("backtrace:");
+    eprintln!("{backtrace}");
+  }
+}
+
 pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
   let Diagnostic {
     message,
@@ -35,32 +62,23 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
 pub fn run() -> ExitCode {
   if let Err(err) = <Arguments as clap::Parser>::parse().run() {
-    if let Error::Syntax { diagnostics, .. } = &err {
-      let color =
-        io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none();
-
-      for diagnostic in diagnostics {
-        eprint!("{}", report(diagnostic, color));
-      }
-
-      return ExitCode::FAILURE;
-    }
-
-    eprintln!("error: {err}");
-
-    for cause in snafu::ErrorCompat::iter_chain(&err).skip(1) {
-      eprintln!("  because: {cause}");
-    }
-
-    if let Some(backtrace) = snafu::ErrorCompat::backtrace(&err)
-      && backtrace.status() == BacktraceStatus::Captured
-    {
-      eprintln!("backtrace:");
-      eprintln!("{backtrace}");
-    }
+    print_error(&err);
 
     return ExitCode::FAILURE;
   }
 
   ExitCode::SUCCESS
+}
+
+pub(crate) fn vm(directory: &Utf8Path) -> Vm {
+  let mut vm = Vm::new();
+
+  let directory = directory.to_owned();
+
+  vm.loader(move |module| {
+    fs::read_to_string(directory.join(format!("{module}.fy")))
+      .map_err(|_| fy_runtime::Error::undefined_module(module))
+  });
+
+  vm
 }

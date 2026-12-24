@@ -1,0 +1,3 @@
+fy 12 7
+["lisp" "rust"]
+error: expected a colon

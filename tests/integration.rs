@@ -1,5 +1,6 @@
 use {
   executable_path::executable_path,
+  indoc::indoc,
   pretty_assertions::assert_eq,
   std::{fs, path::Path, process::Command, str},
   tempfile::TempDir,
@@ -60,6 +61,13 @@ impl Test {
     }
   }
 
+  fn stdout(self, stdout: &str) -> Self {
+    Self {
+      stdout: stdout.into(),
+      ..self
+    }
+  }
+
   #[track_caller]
   fn success(self) -> Self {
     self.status(0)
@@ -97,6 +105,25 @@ fn examples_are_formatted() {
 }
 
 #[test]
+fn examples_run() {
+  let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+  for entry in fs::read_dir(root.join("tests/examples")).unwrap() {
+    let path = entry.unwrap().path();
+
+    let example = root
+      .join("examples")
+      .join(path.file_name().unwrap())
+      .with_extension("fy");
+
+    Test::new()
+      .argument(example.to_str().unwrap())
+      .stdout(&fs::read_to_string(path).unwrap())
+      .success();
+  }
+}
+
+#[test]
 fn fmt() {
   Test::new()
     .write("foo.fy", "( foo )")
@@ -118,18 +145,57 @@ fn fmt() {
 #[test]
 fn fmt_syntax_error() {
   Test::new()
-    .write("foo.fy", "(foo\n  bar(1))")
+    .write(
+      "foo.fy",
+      indoc! {"
+        (foo
+          bar(1))
+      "},
+    )
     .argument("fmt")
     .argument("foo.fy")
-    .stderr(
-      "error: calls are written `(bar ...)`
-   ╭─[ foo.fy:2:3 ]
-   │
- 2 │   bar(1))
-   │   ─┬─  
-   │    ╰─── calls are written `(bar ...)`
-───╯
-",
+    .stderr(indoc! {"
+      error: calls are written `(bar ...)`
+         ╭─[ foo.fy:2:3 ]
+         │
+       2 │   bar(1))
+         │   ─┬─  
+         │    ╰─── calls are written `(bar ...)`
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
+fn run() {
+  Test::new()
+    .write("foo.fy", "(import bar) (print (bar.baz 1) \"foo\")")
+    .write("bar.fy", "(define (baz x) [x]) (export baz)")
+    .argument("foo.fy")
+    .stdout("[1] foo\n")
+    .success();
+}
+
+#[test]
+fn run_error() {
+  Test::new()
+    .write(
+      "foo.fy",
+      indoc! {"
+        (define (foo x)
+          (+ x nil))
+        (foo 1)
+      "},
     )
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: expected number, found nil
+         ╭─[ foo.fy:2:3 ]
+         │
+       2 │   (+ x nil))
+         │   ────┬────  
+         │       ╰────── expected number, found nil
+      ───╯
+    "})
     .failure();
 }

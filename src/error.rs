@@ -15,6 +15,16 @@ pub(crate) enum Error {
     path: String,
     source: io::Error,
   },
+  #[snafu(display("failed to read input"))]
+  Repl {
+    backtrace: Option<Backtrace>,
+    source: ReadlineError,
+  },
+  #[snafu(transparent)]
+  Runtime {
+    backtrace: Option<Backtrace>,
+    source: fy_runtime::Error,
+  },
   #[snafu(display("language server failed"))]
   Server {
     backtrace: Option<Backtrace>,
@@ -30,4 +40,14 @@ pub(crate) enum Error {
     backtrace: Option<Backtrace>,
     path: String,
   },
+}
+
+impl Error {
+  pub(crate) fn diagnostics(&self) -> &[Diagnostic] {
+    match self {
+      Self::Runtime { source, .. } => source.diagnostics(),
+      Self::Syntax { diagnostics, .. } => diagnostics,
+      _ => &[],
+    }
+  }
 }

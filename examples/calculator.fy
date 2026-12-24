@@ -29,4 +29,4 @@
 (print
   (try (evaluate '(/ 1 2) globals)
     (catch
-      message => message)))
+      (Error message) => message)))

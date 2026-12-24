@@ -1,0 +1,4 @@
+localhost:80 (3 retries)
+false none
+debug C:\logs
+["host" "port" "verbose" "log"]
