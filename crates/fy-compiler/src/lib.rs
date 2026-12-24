@@ -12,7 +12,7 @@ use {
   named_loop::NamedLoop,
   pattern::Pattern,
   reference::Reference,
-  snafu::Snafu,
+  snafu::{OptionExt, Snafu, ensure},
   std::{
     cell::{Cell, OnceCell},
     collections::{BTreeMap, BTreeSet},
@@ -24,7 +24,13 @@ use {
     slice,
   },
   variable::Variable,
+  verifier::Verifier,
+  verifier_state::VerifierState,
+  verify_error::VerifyError,
 };
+
+#[cfg(test)]
+use test_environment::TestEnvironment;
 
 #[macro_use]
 mod macros;
@@ -109,4 +115,9 @@ mod symbol;
 mod symbol_kind;
 mod table;
 mod target;
+#[cfg(test)]
+mod test_environment;
 mod variable;
+mod verifier;
+mod verifier_state;
+mod verify_error;

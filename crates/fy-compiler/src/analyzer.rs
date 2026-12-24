@@ -2531,85 +2531,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 mod tests {
   use super::*;
 
-  #[derive(Default)]
-  struct Foo {
-    globals: usize,
-    names: Table<NameId, String>,
-    prototypes: usize,
-    structures: Table<StructureId, Structure>,
-  }
-
-  impl Environment for Foo {
-    type Error = ();
-
-    fn add_structure(&mut self, structure: Structure) -> StructureId {
-      self.structures.push(structure)
-    }
-
-    fn constant(&mut self, _literal: &Literal) -> ConstantId {
-      ConstantId::new(0)
-    }
-
-    fn global(&mut self, _name: &str) -> GlobalId {
-      self.globals += 1;
-      GlobalId::new(self.globals - 1)
-    }
-
-    fn host(&mut self, name: &str) -> GlobalId {
-      self.global(name)
-    }
-
-    fn import(&mut self, _module: &str) -> Result<Namespace, ()> {
-      Err(())
-    }
-
-    fn intern(&mut self, name: &str) -> NameId {
-      self
-        .names
-        .position(|n| n == name)
-        .unwrap_or_else(|| self.names.push(name.into()))
-    }
-
-    fn is_builtin(&self, name: &str) -> bool {
-      name == "+"
-    }
-
-    fn is_defined(&self, _global: GlobalId) -> bool {
-      false
-    }
-
-    fn name(&self, name: NameId) -> &str {
-      &self.names[name]
-    }
-
-    fn prototype(&mut self, _prototype: Prototype) -> PrototypeId {
-      self.prototypes += 1;
-      PrototypeId::new(self.prototypes - 1)
-    }
-
-    fn resolve(&self, name: &str) -> Option<Binding> {
-      match name {
-        "+" => Some(Binding::Global {
-          assignable: false,
-          index: GlobalId::new(0),
-        }),
-        "app" => Some(Binding::Host),
-        _ => None,
-      }
-    }
-
-    fn set_constructor(
-      &mut self,
-      _structure: StructureId,
-      _prototype: PrototypeId,
-    ) {
-    }
-
-    fn structure(&self, structure: StructureId) -> &Structure {
-      &self.structures[structure]
-    }
-  }
-
   #[test]
   fn errors() {
     #[track_caller]
@@ -2622,9 +2543,12 @@ mod tests {
         text: source.into(),
       });
 
-      let Err(Failure::Compile(errors)) =
-        compile(&script, &module, Namespace::default(), &mut Foo::default())
-      else {
+      let Err(Failure::Compile(errors)) = compile(
+        &script,
+        &module,
+        Namespace::default(),
+        &mut TestEnvironment::default(),
+      ) else {
         panic!("{source} compiled");
       };
 
@@ -2735,7 +2659,7 @@ mod tests {
     fn case(source: &str, expected: &[(&str, SymbolKind, &[usize])]) {
       let module = fy_syntax::parse("foo", source).unwrap();
 
-      let index = analyze(&module, &mut Foo::default()).index;
+      let index = analyze(&module, &mut TestEnvironment::default()).index;
 
       assert_eq!(
         index
@@ -2805,7 +2729,7 @@ mod tests {
     let module = fy_syntax::parse("foo", "(fn (x) (+ a (if x)) x b)").unwrap();
 
     assert_eq!(
-      analyze(&module, &mut Foo::default())
+      analyze(&module, &mut TestEnvironment::default())
         .errors
         .into_iter()
         .map(|error| error.kind.to_string())

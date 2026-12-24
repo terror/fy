@@ -1334,6 +1334,8 @@ impl<'a, E: Environment> Generator<'a, E> {
     prototype.locals = locals;
     prototype.spans = spans;
 
+    debug_assert_eq!(Verifier::verify(&*environment, &prototype), Ok(()));
+
     environment.prototype(prototype)
   }
 
