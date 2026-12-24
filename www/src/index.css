@@ -280,6 +280,7 @@ kbd,
 }
 
 .prose table {
+  table-layout: fixed;
   width: 100%;
   font-size: 16px;
   line-height: 1.5;
@@ -299,6 +300,10 @@ kbd,
 }
 
 .prose td:first-child {
+  width: 45%;
+}
+
+.prose td code {
   white-space: nowrap;
 }
 
@@ -315,12 +320,12 @@ kbd,
 }
 
 @media (width < 40rem) {
-  .prose td:first-child {
-    white-space: normal;
+  .prose table {
+    table-layout: auto;
   }
 
-  .prose td:first-child code {
-    white-space: nowrap;
+  .prose td code {
+    white-space: normal;
   }
 }
 
