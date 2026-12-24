@@ -6,12 +6,15 @@ use {
   camino::{Utf8Path, Utf8PathBuf},
   current::Current,
   functions::bridge,
-  fy_runtime::{Context, Handle, Interrupt, Kind, Monitor, Restart, Scope, Vm},
+  fy_runtime::{
+    Context, Entry, Handle, Interrupt, Kind, Monitor, Restart, Scope, Vm,
+  },
   fy_syntax::Diagnostic,
   listener::Listener,
   message::Message,
   output::Output,
   peer::Peer,
+  replay::Replay,
   serde::{Deserialize, Serialize, de::DeserializeOwned},
   session::Session,
   snafu::{Backtrace, ResultExt, Snafu, ensure},
@@ -19,7 +22,7 @@ use {
   std::{
     cell::{Cell, RefCell},
     fmt::{self, Display, Formatter},
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
     mem,
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
@@ -40,7 +43,7 @@ pub use {
   client::Client,
   error::Error,
   event::Event,
-  functions::{attach, spawn},
+  functions::{attach, read, record, replay, spawn},
   report::Report,
   request::Request,
 };
@@ -56,6 +59,7 @@ mod listener;
 mod message;
 mod output;
 mod peer;
+mod replay;
 mod report;
 mod request;
 mod session;

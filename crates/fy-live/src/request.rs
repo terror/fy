@@ -15,4 +15,5 @@ pub enum Request {
     call: usize,
     source: String,
   },
+  Travel(u64),
 }

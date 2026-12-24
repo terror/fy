@@ -399,6 +399,89 @@ fn repl() {
 }
 
 #[test]
+fn replay() {
+  let tempdir = TempDir::new().unwrap();
+
+  let input = tempdir.path().join("input");
+
+  let commands = tempdir.path().join("commands");
+
+  fs::write(&input, "bar\n").unwrap();
+
+  fs::write(
+    &commands,
+    indoc! {"
+      x
+      :back 2
+      (+ total 1)
+      :goto 1
+      :step
+      :retry
+    "},
+  )
+  .unwrap();
+
+  Test::with_tempdir(tempdir)
+    .write(
+      "foo.fy",
+      indoc! {"
+        (define total 1)
+        (define (f x)
+          (sleep 0)
+          (set! total (+ total x)))
+        (f 2)
+        (print total)
+        (f (read-line))
+      "},
+    )
+    .argument("foo.fy")
+    .argument("--record")
+    .argument("foo")
+    .stdin(File::open(input).unwrap())
+    .stdout("3\n")
+    .stderr(indoc! {"
+      error: expected number, found string
+         ╭─[ foo.fy:4:15 ]
+         │
+       4 │   (set! total (+ total x)))
+         │               ─────┬─────  
+         │                    ╰─────── expected number, found string
+         │ 
+         │ note: in `f`, reached from foo.fy:7:1
+      ───╯
+    "})
+    .failure()
+    .argument("replay")
+    .argument("foo")
+    .stdin(File::open(commands).unwrap())
+    .stdout(indoc! {"
+      step 11 of 11, `f` at foo.fy:4:18
+      4 │   (set! total (+ total x)))
+      \"bar\"
+      step 9 of 11, top level at foo.fy:7:2
+      7 │ (f (read-line))
+      4
+      step 1 of 11, top level at foo.fy:1:15
+      1 │ (define total 1)
+      step 2 of 11, top level at foo.fy:2:1
+      2 │ (define (f x)
+    "})
+    .stderr(indoc! {"
+      error: expected number, found string
+         ╭─[ foo.fy:4:15 ]
+         │
+       4 │   (set! total (+ total x)))
+         │               ─────┬─────  
+         │                    ╰─────── expected number, found string
+         │ 
+         │ note: in `f`, reached from foo.fy:7:1
+      ───╯
+      error: a recording can't change
+    "})
+    .success();
+}
+
+#[test]
 fn run() {
   Test::new()
     .write("foo.fy", "(import bar) (print (bar.baz 1) \"foo\")")

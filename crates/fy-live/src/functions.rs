@@ -58,7 +58,50 @@ where
   Ok((sender, receiver))
 }
 
+pub fn read(path: impl AsRef<Utf8Path>) -> Result<Vec<Entry>> {
+  let path = path.as_ref();
+
+  let text = fs::read_to_string(path).context(error::Read { path })?;
+
+  let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+
+  complete
+    .lines()
+    .map(|line| serde_json::from_str(line).context(error::Recording { path }))
+    .collect()
+}
+
+pub fn record(vm: &mut Vm, path: impl AsRef<Utf8Path>) -> Result {
+  let path = path.as_ref();
+
+  let mut file = File::create(path).context(error::Write { path })?;
+
+  vm.record(move |entry| {
+    let mut line = serde_json::to_vec(&entry).unwrap();
+
+    line.push(b'\n');
+
+    file.write_all(&line)
+  })?;
+
+  Ok(())
+}
+
+pub fn replay(recording: Vec<Entry>) -> Client {
+  thread(move |session| session.replay(&recording))
+}
+
 pub fn spawn(f: impl FnOnce() -> Vm + Send + 'static) -> Client {
+  thread(|session| {
+    let mut vm = f();
+
+    vm.attach(session.clone());
+
+    session.serve(&mut vm);
+  })
+}
+
+fn thread(f: impl FnOnce(Session) + Send + 'static) -> Client {
   let (requests, incoming) = mpsc::channel();
 
   let (outgoing, events) = mpsc::channel();
@@ -68,13 +111,7 @@ pub fn spawn(f: impl FnOnce() -> Vm + Send + 'static) -> Client {
 
     Peer::join(0, outgoing, incoming, messages);
 
-    let session = Session::new(inbox, None);
-
-    let mut vm = f();
-
-    vm.attach(session.clone());
-
-    session.serve(&mut vm);
+    f(Session::new(inbox, None));
   });
 
   Client { events, requests }
@@ -82,14 +119,18 @@ pub fn spawn(f: impl FnOnce() -> Vm + Send + 'static) -> Client {
 
 #[cfg(test)]
 mod tests {
-  use {super::*, pretty_assertions::assert_eq, tempfile::TempDir};
+  use {
+    super::*, pretty_assertions::assert_eq, std::assert_matches,
+    tempfile::TempDir,
+  };
 
-  fn call(function: &str, variables: &[(&str, &str)]) -> Call {
+  fn call(function: &str, text: &str, variables: &[(&str, &str)]) -> Call {
     Call {
       function: function.into(),
       name: "foo".into(),
       position: (1, 15),
       restartable: true,
+      text: text.into(),
       variables: variables
         .iter()
         .map(|(name, value)| ((*name).into(), (*value).into()))
@@ -126,7 +167,7 @@ mod tests {
       match client.events.recv_timeout(TIMEOUT).unwrap() {
         Event::Begin => {}
         Event::Done { .. } => return events,
-        event @ Event::Pause { .. } => {
+        event @ (Event::Pause { .. } | Event::Stop { .. }) => {
           events.push(event);
           return events;
         }
@@ -242,7 +283,10 @@ mod tests {
       panic!("unexpected events: {events:?}");
     };
 
-    assert_eq!(calls[0], call("f", &[("x", "2")]));
+    assert_eq!(
+      calls[0],
+      call("f", "(define (f x) (+ x nil)) (+ 1 (f 2))", &[("x", "2")])
+    );
     assert_eq!(report.message, "foo:1:15: expected number, found nil");
 
     assert_eq!(
@@ -280,6 +324,78 @@ mod tests {
     request(&client, evaluate("(f 2)"));
 
     assert_eq!(request(&client, Request::Abort), []);
+  }
+
+  #[test]
+  fn replays() {
+    #[track_caller]
+    fn case(client: &Client, request: Request, expected: (u64, usize)) {
+      let events = super::tests::request(client, request);
+
+      let [Event::Stop { calls, step, total }] = events.as_slice() else {
+        panic!("unexpected events: {events:?}");
+      };
+
+      assert_eq!(
+        (*step, calls[0].position.0, *total),
+        (expected.0, expected.1, 3)
+      );
+    }
+
+    let tempdir = TempDir::new().unwrap();
+
+    let path = path(&tempdir);
+
+    let mut vm = Vm::new();
+
+    vm.function("g", || 5).unwrap();
+
+    record(&mut vm, &path).unwrap();
+
+    vm.scope(|scope| {
+      scope
+        .run("foo", "(define (f x)\n(+ x nil))\n(f (g))")
+        .map(|_| ())
+        .unwrap_err()
+    });
+
+    OpenOptions::new()
+      .append(true)
+      .open(&path)
+      .unwrap()
+      .write_all(b"{")
+      .unwrap();
+
+    let client = replay(read(&path).unwrap());
+
+    assert_matches!(client.events.recv().unwrap(), Event::Begin);
+    assert_matches!(client.events.recv().unwrap(), Event::Report(_));
+    assert_matches!(client.events.recv().unwrap(), Event::Stop { step: 3, .. });
+
+    assert_eq!(
+      request(
+        &client,
+        Request::Evaluate {
+          call: Some(0),
+          name: "foo".into(),
+          source: "x".into(),
+        }
+      ),
+      [Event::Value("5".into())]
+    );
+
+    case(&client, Request::Travel(2), (2, 3));
+    case(&client, Request::Travel(0), (1, 1));
+    case(&client, Request::Travel(9), (3, 2));
+
+    assert_eq!(
+      request(&client, Request::Retry(0)),
+      [message("a recording can't change")]
+    );
+
+    drop(client.requests);
+
+    client.events.recv_timeout(TIMEOUT).unwrap_err();
   }
 
   #[test]

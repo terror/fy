@@ -4,9 +4,19 @@ use super::*;
 #[serde(rename_all = "kebab-case")]
 pub enum Event {
   Begin,
-  Done { paused: bool },
+  Done {
+    paused: bool,
+  },
   Output(String),
-  Pause { calls: Vec<Call>, report: Report },
+  Pause {
+    calls: Vec<Call>,
+    report: Report,
+  },
   Report(Report),
+  Stop {
+    calls: Vec<Call>,
+    step: u64,
+    total: u64,
+  },
   Value(String),
 }

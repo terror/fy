@@ -13,6 +13,11 @@ pub(crate) enum Error {
     argument: String,
     backtrace: Option<Backtrace>,
   },
+  #[snafu(display("`{argument}` is not a number of steps"))]
+  CommandSteps {
+    argument: String,
+    backtrace: Option<Backtrace>,
+  },
   #[snafu(display("failed to read `{path}`"))]
   FilesystemRead {
     backtrace: Option<Backtrace>,

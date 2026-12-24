@@ -19,6 +19,34 @@ Two extra functions are there for programs you run yourself, here and in the pla
 
 Together they make animations. Try `examples/game-of-life.fy`.
 
+## Record and replay
+
+Some bugs only show up once. Record the run, and you can go back through it as often as you like.
+
+```sh
+fy program.fy --record program.run
+fy replay program.run
+```
+
+The replay starts where the program stopped, and `:back` goes to the line before.
+
+```text
+error: expected number, found string
+step 11 of 11, `f` at program.fy:4:18
+4 │   (set! total (+ total x)))
+paused> x
+"bar"
+paused> :back 2
+step 9 of 11, top level at program.fy:7:2
+7 │ (f (read-line))
+```
+
+`:step` goes forward, and `:goto 1` jumps to a step. What you type sees the variables as they were at that step. If you change one, the change is gone once you move.
+
+The file holds your program, the input it read, and what `sleep` and other functions from Rust returned. A replay reads those from the file, so it needs nothing else and doesn't wait. Don't share a recording of a program that read something secret.
+
+Every move runs the program again from the start, so moving through a long run takes about as long as the run did.
+
 ## Format
 
 `fy fmt program.fy` rewrites a file in the one true style. It has no options. Add `--check` to only say whether a file needs it, which is handy in CI.

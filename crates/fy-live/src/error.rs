@@ -31,6 +31,17 @@ pub enum Error {
     path: Utf8PathBuf,
     source: io::Error,
   },
+  #[snafu(display("`{path}` isn't a recording"))]
+  Recording {
+    backtrace: Option<Backtrace>,
+    path: Utf8PathBuf,
+    source: serde_json::Error,
+  },
+  #[snafu(transparent)]
+  Runtime {
+    backtrace: Option<Backtrace>,
+    source: fy_runtime::Error,
+  },
   #[snafu(display("failed to create a secret"))]
   Secret {
     backtrace: Option<Backtrace>,

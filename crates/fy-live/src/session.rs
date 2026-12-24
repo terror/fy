@@ -14,13 +14,23 @@ impl Monitor for Session {
       self.poll(scope);
     }
 
-    if self.0.paused.get() || self.0.peer.borrow().is_none() {
+    if self.0.replay.get().is_some()
+      || self.0.paused.get()
+      || self.0.peer.borrow().is_none()
+    {
       return Restart::Abort;
     }
 
     self.0.paused.set(true);
 
-    let restart = self.paused(scope, error, calls);
+    let restart = self.paused(
+      scope,
+      Event::Pause {
+        calls: calls.iter().map(Call::from).collect(),
+        report: error.into(),
+      },
+      calls,
+    );
 
     self.0.paused.set(false);
 
@@ -32,9 +42,40 @@ impl Monitor for Session {
   }
 
   fn poll(&self, scope: &mut Scope) {
+    if self.0.replay.get().is_some() {
+      return;
+    }
+
     while let Ok(message) = self.0.inbox.try_recv() {
       self.handle(scope, message);
     }
+  }
+
+  fn stop(&self, scope: &mut Scope, calls: &[fy_runtime::Call]) {
+    let Some(Replay {
+      step: Some(step),
+      total,
+      ..
+    }) = self.0.replay.get()
+    else {
+      return;
+    };
+
+    self.travel(None, Some(step), total);
+
+    self.0.paused.set(true);
+
+    self.paused(
+      scope,
+      Event::Stop {
+        calls: calls.iter().map(Call::from).collect(),
+        step,
+        total,
+      },
+      calls,
+    );
+
+    self.0.paused.set(false);
   }
 }
 
@@ -95,14 +136,10 @@ impl Session {
         self.send(Event::Begin);
 
         match request {
-          Request::Abort | Request::Retry(_) | Request::Return { .. } => {
-            self.send(Event::Report(Report {
-              diagnostics: Vec::new(),
-              message: "nothing is paused".into(),
-            }));
-
-            self.done();
-          }
+          Request::Abort
+          | Request::Retry(_)
+          | Request::Return { .. }
+          | Request::Travel(_) => self.refuse("nothing is paused"),
           Request::Evaluate { name, source, .. } => {
             self.show(scope, Context::Main, &name, &source);
           }
@@ -133,19 +170,17 @@ impl Session {
       listener,
       paused: Cell::new(false),
       peer: RefCell::new(None),
+      replay: Cell::new(None),
     }))
   }
 
   fn paused(
     &self,
     scope: &mut Scope,
-    error: &fy_runtime::Error,
+    pause: Event,
     calls: &[fy_runtime::Call],
   ) -> Restart {
-    let pause = Event::Pause {
-      calls: calls.iter().map(Call::from).collect(),
-      report: error.into(),
-    };
+    let replay = self.0.replay.get();
 
     self.send(pause.clone());
 
@@ -175,6 +210,11 @@ impl Session {
         |call: usize| calls.get(call).map_or(Context::Main, Context::Call);
 
       match request {
+        Request::Abort | Request::Retry(_) | Request::Return { .. }
+          if replay.is_some() =>
+        {
+          self.refuse("a recording can't change");
+        }
         Request::Abort => {
           self.0.aborted.set(self.0.evaluating.get());
           return Restart::Abort;
@@ -199,10 +239,94 @@ impl Session {
             Ok(root) => return Restart::Return(call, root),
           }
         }
+        Request::Travel(step) => {
+          let Some(Replay { total, .. }) = replay else {
+            self.refuse("only a recording can go back");
+            continue;
+          };
+
+          self.travel(Some(step.clamp(1, total)), None, total);
+
+          return Restart::Abort;
+        }
       }
     }
 
     Restart::Abort
+  }
+
+  fn refuse(&self, message: &str) {
+    self.send(Event::Report(Report {
+      diagnostics: Vec::new(),
+      message: message.into(),
+    }));
+
+    self.done();
+  }
+
+  pub(crate) fn replay(&self, recording: &[Entry]) {
+    let Ok(Message::Connect(peer)) = self.0.inbox.recv() else {
+      return;
+    };
+
+    let switch = peer.switch.clone();
+
+    self.connect(peer);
+    self.send(Event::Begin);
+
+    self.travel(None, None, 0);
+
+    let (result, total) = self.rerun(recording, None, &switch);
+
+    if let Err(error) = result {
+      self.send(Event::Report((&error).into()));
+    }
+
+    if total == 0 {
+      self.refuse("nothing ran in this recording");
+      return;
+    }
+
+    let mut step = total;
+
+    loop {
+      self.travel(Some(1), Some(step), total);
+
+      self.rerun(recording, Some(step), &switch).0.ok();
+
+      let Some(next) = self.0.replay.get().and_then(|replay| replay.next)
+      else {
+        return;
+      };
+
+      step = next;
+    }
+  }
+
+  fn rerun(
+    &self,
+    recording: &[Entry],
+    step: Option<u64>,
+    switch: &Switch,
+  ) -> (fy_runtime::Result, u64) {
+    let interrupt = Interrupt::default();
+
+    let outer = switch.replace(interrupt.clone());
+
+    let mut vm = Vm::new();
+
+    vm.output(io::sink());
+    vm.attach(self.clone());
+
+    let result = vm.scope(|scope| {
+      scope.interruptible(&interrupt, |scope| {
+        scope.replay(recording.iter().cloned(), step)
+      })
+    });
+
+    switch.replace(outer);
+
+    (result, vm.steps())
   }
 
   fn send(&self, event: Event) {
@@ -237,5 +361,9 @@ impl Session {
     }
 
     self.done();
+  }
+
+  fn travel(&self, next: Option<u64>, step: Option<u64>, total: u64) {
+    self.0.replay.set(Some(Replay { next, step, total }));
   }
 }

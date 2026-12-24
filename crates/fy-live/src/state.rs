@@ -8,4 +8,5 @@ pub(crate) struct State {
   pub(crate) listener: Option<Listener>,
   pub(crate) paused: Cell<bool>,
   pub(crate) peer: RefCell<Option<Peer>>,
+  pub(crate) replay: Cell<Option<Replay>>,
 }

@@ -31,12 +31,14 @@ pub(crate) struct Repl {
   events: Receiver<Event>,
   frame: usize,
   requests: Sender<Request>,
+  step: u64,
 }
 
 impl Repl {
   fn execute(&mut self, command: Command) -> Result<bool> {
     let request = match command {
       Command::Abort => Request::Abort,
+      Command::Back(steps) => Request::Travel(self.step.saturating_sub(steps)),
       Command::Evaluate(source) => Request::Evaluate {
         call: self.calls.get(self.frame).map(|_| self.frame),
         name: "repl".into(),
@@ -52,6 +54,7 @@ impl Repl {
 
         return Ok(true);
       }
+      Command::Goto(step) => Request::Travel(step),
       Command::Help => {
         println!("{}", Command::HELP);
 
@@ -73,6 +76,7 @@ impl Repl {
 
         return Ok(true);
       }
+      Command::Step(steps) => Request::Travel(self.step.saturating_add(steps)),
     };
 
     Ok(self.requests.send(request).is_ok() && self.wait())
@@ -120,6 +124,7 @@ impl Repl {
       events: receiver,
       frame: 0,
       requests,
+      step: 0,
     })
   }
 
@@ -129,6 +134,11 @@ impl Repl {
       Event::Pause { calls, .. } => {
         self.calls = calls;
         self.frame = 0;
+      }
+      Event::Stop { calls, step, .. } => {
+        self.calls = calls;
+        self.frame = 0;
+        self.step = step;
       }
       Event::Begin
       | Event::Done { paused: true }
@@ -190,7 +200,7 @@ impl Repl {
     }
   }
 
-  fn wait(&mut self) -> bool {
+  pub(crate) fn wait(&mut self) -> bool {
     while let Ok(event) = self.events.recv() {
       if event == Event::Begin {
         break;
@@ -200,7 +210,10 @@ impl Repl {
     }
 
     while let Ok(event) = self.events.recv() {
-      let finished = matches!(event, Event::Done { .. } | Event::Pause { .. });
+      let finished = matches!(
+        event,
+        Event::Done { .. } | Event::Pause { .. } | Event::Stop { .. }
+      );
 
       self.receive(event);
 

@@ -6,6 +6,7 @@ pub struct Call {
   pub name: String,
   pub position: (usize, usize),
   pub restartable: bool,
+  pub text: String,
   pub variables: Vec<(String, String)>,
 }
 
@@ -36,6 +37,7 @@ impl From<&fy_runtime::Call> for Call {
       name: call.name.clone(),
       position: call.position,
       restartable: call.restartable,
+      text: call.text.clone(),
       variables: call
         .variables
         .iter()
@@ -59,6 +61,7 @@ mod tests {
           name: "foo".into(),
           position: (1, 2),
           restartable,
+          text: String::new(),
           variables: Vec::new(),
         }
         .to_string(),

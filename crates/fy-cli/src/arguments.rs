@@ -16,6 +16,14 @@ pub(crate) struct Arguments {
   live: Option<Utf8PathBuf>,
   #[arg(help = "Run <PATH>, or start a REPL without it", value_name = "PATH")]
   path: Option<Utf8PathBuf>,
+  #[arg(
+    conflicts_with = "live",
+    help = "Record the run in <FILE>, for `fy replay <FILE>`",
+    long,
+    requires = "path",
+    value_name = "FILE"
+  )]
+  record: Option<Utf8PathBuf>,
   #[command(subcommand)]
   subcommand: Option<Subcommand>,
 }
@@ -25,6 +33,7 @@ impl Arguments {
     let Self {
       live,
       path,
+      record,
       subcommand,
     } = self;
 
@@ -44,6 +53,10 @@ impl Arguments {
 
         if let Some(live) = live {
           fy_live::attach(&mut vm, live)?;
+        }
+
+        if let Some(record) = record {
+          fy_live::record(&mut vm, record)?;
         }
 
         vm.scope(|scope| scope.run(path.as_str(), &source).map(|_| ()))?;

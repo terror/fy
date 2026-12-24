@@ -61,6 +61,16 @@ impl Terminal {
         }
       }
       Event::Report(report) => self.report(report),
+      Event::Stop { calls, step, total } => {
+        if let Some(call) = calls.first() {
+          let line = call.position.0;
+
+          self.output(format!(
+            "step {step} of {total}, {call}\n{line} │ {}\n",
+            call.text
+          ));
+        }
+      }
       Event::Value(value) => self.output(format!("{value}\n")),
     }
   }

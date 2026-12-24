@@ -2,6 +2,7 @@ use super::*;
 
 mod attach;
 mod fmt;
+mod replay;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Subcommand {
@@ -9,6 +10,8 @@ pub(crate) enum Subcommand {
   Attach(attach::Attach),
   #[command(about = "Format source files")]
   Fmt(fmt::Fmt),
+  #[command(about = "Step through a recorded program")]
+  Replay(replay::Replay),
   #[command(about = "Run language server over stdio")]
   Server,
 }
@@ -18,6 +21,7 @@ impl Subcommand {
     match self {
       Self::Attach(attach) => attach.run(),
       Self::Fmt(fmt) => fmt.run(),
+      Self::Replay(replay) => replay.run(),
       Self::Server => {
         fy_lsp::run().map_err(|source| error::Server.into_error(source))
       }
