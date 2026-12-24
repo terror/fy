@@ -10,7 +10,10 @@ export function Changelog() {
         <div className='mt-12 max-w-[720px] space-y-16'>
           {RELEASES.map(({ groups, name }) => (
             <section key={name}>
-              <h2 className='heading text-[26px]'>{name}</h2>
+              <h2
+                className='heading text-[26px]'
+                dangerouslySetInnerHTML={{ __html: name }}
+              />
               {groups.map(({ items, name }) => (
                 <div key={name} className='prose mt-6'>
                   <h3>{name}</h3>

@@ -12,7 +12,10 @@ export function releases(markdown: string): Release[] {
 
   return marked.lexer(markdown).reduce<Release[]>((releases, token) => {
     if (token.type === 'heading' && token.depth === 2) {
-      return [...releases, { groups: [], name: token.text }];
+      return [
+        ...releases,
+        { groups: [], name: marked.parseInline(token.text) as string },
+      ];
     }
 
     const release = releases.at(-1);
