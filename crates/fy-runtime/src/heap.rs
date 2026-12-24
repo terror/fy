@@ -20,6 +20,14 @@ impl Heap {
     self.words.push(header.encode());
 
     match object {
+      Object::Cell(value) => self.words.push(value.bits()),
+      Object::Closure {
+        captures: values, ..
+      }
+      | Object::Instance { fields: values, .. }
+      | Object::Map(values) => {
+        self.words.extend_from_slice(bytemuck::cast_slice(values));
+      }
       Object::Integer(value) => self.words.push(value.cast_unsigned()),
       Object::Pair { first, rest } => {
         self.words.extend([first.bits(), rest.bits()]);
@@ -112,10 +120,20 @@ impl Heap {
     let body = &self.words[start + 1..start + header.size()];
 
     match header {
+      Header::Cell => Object::Cell(Value::from_bits(body[0])),
+      Header::Closure { prototype, .. } => Object::Closure {
+        captures: bytemuck::cast_slice(body),
+        prototype,
+      },
       Header::Forward(_) => {
         unreachable!("forwarded objects only exist during collection")
       }
+      Header::Instance { structure, .. } => Object::Instance {
+        fields: bytemuck::cast_slice(body),
+        structure,
+      },
       Header::Integer => Object::Integer(body[0].cast_signed()),
+      Header::Map(_) => Object::Map(bytemuck::cast_slice(body)),
       Header::Pair => Object::Pair {
         first: Value::from_bits(body[0]),
         rest: Value::from_bits(body[1]),
@@ -145,6 +163,14 @@ impl Heap {
       capacity: Self::INITIAL_CAPACITY,
       words: Vec::new(),
     }
+  }
+
+  pub(crate) fn set_cell(&mut self, address: u64, value: Value) {
+    let start = self.index(address);
+
+    assert_eq!(Header::decode(self.words[start]), Header::Cell);
+
+    self.words[start + 1] = value.bits();
   }
 }
 
@@ -183,6 +209,54 @@ mod tests {
     heap.collect([], Heap::INITIAL_CAPACITY + 1);
 
     assert_eq!(heap.capacity, (Heap::INITIAL_CAPACITY + 1) * 2);
+  }
+
+  #[test]
+  fn cells_and_aggregates_are_traced() {
+    let mut heap = Heap::new();
+
+    let string = heap.allocate(Object::String("foo"));
+
+    let cell = heap.allocate(Object::Cell(Value::NIL));
+
+    heap.set_cell(address(cell), string);
+
+    let closure = heap.allocate(Object::Closure {
+      captures: &[cell],
+      prototype: 1,
+    });
+
+    let instance = heap.allocate(Object::Instance {
+      fields: &[closure],
+      structure: 2,
+    });
+
+    let mut root = heap.allocate(Object::Map(&[string, instance]));
+
+    heap.collect([&mut root], 0);
+
+    let Object::Map(&[string, instance]) = heap.get(address(root)) else {
+      panic!("not a map");
+    };
+
+    let Object::Instance {
+      fields: &[closure],
+      structure: 2,
+    } = heap.get(address(instance))
+    else {
+      panic!("not an instance");
+    };
+
+    let Object::Closure {
+      captures: &[cell],
+      prototype: 1,
+    } = heap.get(address(closure))
+    else {
+      panic!("not a closure");
+    };
+
+    assert_eq!(heap.get(address(cell)), Object::Cell(string));
+    assert_eq!(heap.get(address(string)), Object::String("foo"));
   }
 
   #[test]

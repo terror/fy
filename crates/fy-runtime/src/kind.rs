@@ -8,8 +8,12 @@ pub enum Kind {
   Host,
   Integer,
   List,
+  Map,
   Nil,
+  Number,
   String,
+  Struct,
+  Symbol,
 }
 
 impl Display for Kind {
@@ -21,8 +25,12 @@ impl Display for Kind {
       Self::Host => "host value",
       Self::Integer => "integer",
       Self::List => "list",
+      Self::Map => "map",
       Self::Nil => "nil",
+      Self::Number => "number",
       Self::String => "string",
+      Self::Struct => "struct",
+      Self::Symbol => "symbol",
     })
   }
 }

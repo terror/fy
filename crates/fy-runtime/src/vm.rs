@@ -1,16 +1,31 @@
 use super::*;
 
 pub struct Vm {
+  pub(crate) builtins: BTreeMap<String, Binding>,
+  pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
-  pub(crate) functions: Vec<Native>,
-  pub(crate) globals: BTreeMap<String, Value>,
+  pub(crate) constants: Vec<Value>,
+  pub(crate) depth: usize,
+  pub(crate) frames: Vec<Frame>,
+  pub(crate) fuel: Option<u64>,
+  pub(crate) functions: Vec<(String, Native)>,
+  pub(crate) global_names: Vec<usize>,
+  pub(crate) globals: Vec<Value>,
+  pub(crate) handlers: Vec<Handler>,
   pub(crate) heap: Heap,
+  pub(crate) host: BTreeMap<String, usize>,
   pub(crate) id: u64,
+  pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
-  names: IndexSet<String>,
+  pub(crate) main: Namespace,
+  pub(crate) modules: BTreeMap<String, Option<Namespace>>,
+  pub(crate) names: IndexSet<String>,
+  pub(crate) output: Box<dyn Write>,
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
+  pub(crate) prototypes: Vec<Rc<Prototype>>,
   pub(crate) roots: Vec<Value>,
   stress: bool,
+  pub(crate) structures: Vec<Structure>,
 }
 
 impl Default for Vm {
@@ -20,14 +35,57 @@ impl Default for Vm {
 }
 
 impl Vm {
-  pub(crate) fn define(&mut self, name: &str, value: Value) -> Result {
-    match self.globals.entry(name.into()) {
-      Entry::Occupied(_) => Err(error::DuplicateName { name }.build()),
-      Entry::Vacant(entry) => {
-        entry.insert(value);
-        Ok(())
+  pub(crate) const ERROR: usize = 0;
+
+  pub(crate) fn compile(
+    &mut self,
+    name: &str,
+    source: &str,
+    namespace: Namespace,
+    internal: bool,
+  ) -> Result<Program> {
+    let module = fy_syntax::parse(name, source)
+      .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
+
+    let script = Rc::new(Script {
+      internal,
+      name: name.into(),
+      text: source.into(),
+    });
+
+    fy_compiler::compile(&script, &module, namespace, self).map_err(|failure| {
+      match failure {
+        Failure::Compile(errors) => error::Syntax {
+          diagnostics: errors
+            .into_iter()
+            .map(|CompileError { kind, span }| {
+              Diagnostic::new(name, &script.text, span, kind)
+            })
+            .collect::<Vec<Diagnostic>>(),
+        }
+        .build(),
+        Failure::Import(error) => error,
       }
+    })
+  }
+
+  pub(crate) fn define(&mut self, name: &str, value: Value) -> Result {
+    ensure! {
+      !self.host.contains_key(name),
+      error::DuplicateName { name },
     }
+
+    let index = self.global(name);
+
+    self.globals[index] = value;
+
+    self.host.insert(name.into(), index);
+
+    Ok(())
+  }
+
+  pub fn fuel(&mut self, fuel: Option<u64>) {
+    self.fuel = fuel;
   }
 
   pub fn function<Signature>(
@@ -40,16 +98,52 @@ impl Vm {
     })
   }
 
-  pub(crate) fn intern(&mut self, name: &str) -> usize {
-    self.names.insert_full(name.into()).0
+  pub(crate) fn load_prelude(&mut self) {
+    if !self.structures.is_empty() {
+      return;
+    }
+
+    let Program {
+      namespace,
+      prototype,
+    } = self
+      .compile(
+        "prelude.fy",
+        include_str!("prelude.fy"),
+        Namespace::default(),
+        true,
+      )
+      .unwrap();
+
+    self.execute(prototype).unwrap();
+
+    self.roots.pop();
+
+    self.builtins.extend(namespace.bindings.into_iter().map(
+      |(name, binding)| {
+        let binding = match binding {
+          Binding::Global { index, .. } => Binding::Global {
+            assignable: false,
+            index,
+          },
+          binding => binding,
+        };
+
+        (name, binding)
+      },
+    ));
   }
 
-  pub(crate) fn name(&self, index: usize) -> &str {
-    &self.names[index]
+  pub fn loader(&mut self, loader: impl Fn(&str) -> Result<String> + 'static) {
+    self.loader = Some(Rc::new(loader));
   }
 
   pub fn new() -> Self {
     Self::with_config(Config::default())
+  }
+
+  pub fn output(&mut self, output: impl Write + 'static) {
+    self.output = Box::new(output);
   }
 
   pub fn raw_function(
@@ -63,7 +157,7 @@ impl Vm {
   ) -> Result {
     self.define(name, Value::function(self.functions.len()))?;
 
-    self.functions.push(Native::new(function));
+    self.functions.push((name.into(), Native::new(function)));
 
     Ok(())
   }
@@ -121,15 +215,29 @@ impl Vm {
     let mut values =
       cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
 
-    self
-      .heap
-      .collect(self.roots.iter_mut().chain(&mut values), words);
+    self.heap.collect(
+      self
+        .roots
+        .iter_mut()
+        .chain(&mut self.constants)
+        .chain(&mut self.globals)
+        .chain(&mut values),
+      words,
+    );
 
     for (cell, value) in cells.iter().zip(values) {
       cell.set(value);
     }
 
     self.persistent = cells.iter().map(Rc::downgrade).collect();
+  }
+
+  pub(crate) fn root(&mut self, value: Value) -> Root {
+    let value = Rc::new(Cell::new(value));
+
+    self.persistent.push(Rc::downgrade(&value));
+
+    Root { value, vm: self.id }
   }
 
   pub fn scope<'env, T>(
@@ -154,18 +262,37 @@ impl Vm {
 
     let Config { stress } = config;
 
-    Self {
+    let mut vm = Self {
+      builtins: BTreeMap::new(),
+      caught: None,
       classes: BTreeMap::new(),
+      constants: Vec::new(),
+      depth: 0,
+      frames: Vec::new(),
+      fuel: None,
       functions: Vec::new(),
-      globals: BTreeMap::new(),
+      global_names: Vec::new(),
+      globals: Vec::new(),
+      handlers: Vec::new(),
       heap: Heap::new(),
+      host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
+      loader: None,
       loans: Vec::new(),
+      main: Namespace::default(),
+      modules: BTreeMap::new(),
       names: IndexSet::new(),
+      output: Box::new(io::stdout()),
       persistent: Vec::new(),
+      prototypes: Vec::new(),
       roots: Vec::new(),
       stress,
-    }
+      structures: Vec::new(),
+    };
+
+    vm.load_builtins();
+
+    vm
   }
 }
 

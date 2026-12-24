@@ -53,13 +53,45 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     function: Handle,
     arguments: &[Handle],
   ) -> Result<Handle<'scope>> {
-    let Unpacked::Function(index) = self.resolve(function).unpack() else {
-      return Err(self.unexpected_kind(Kind::Function, function));
-    };
+    let function = self.resolve(function);
 
-    let native = self.vm.functions[index].clone();
+    let arguments = arguments
+      .iter()
+      .map(|argument| self.resolve(*argument))
+      .collect::<Vec<Value>>();
 
-    self.enter(arguments, |scope, arguments| native.call(scope, arguments))
+    self.vm.roots.push(function);
+
+    let start = self.vm.roots.len();
+
+    self.vm.roots.extend(arguments);
+
+    self.vm.apply(start)?;
+
+    let value = self.vm.roots.pop().unwrap();
+
+    Ok(self.push(value))
+  }
+
+  pub(crate) fn column(
+    &mut self,
+    map: Handle,
+    index: usize,
+  ) -> Result<Handle<'scope>> {
+    let count = self.vm.map_entries(self.resolve(map))?.len() / 2;
+
+    self.vm.reserve(count * Header::Pair.size());
+
+    let column = self
+      .vm
+      .map_entries(self.resolve(map))?
+      .chunks(2)
+      .map(|entry| entry[index])
+      .collect::<Vec<Value>>();
+
+    let list = self.vm.list(&column);
+
+    Ok(self.push(list))
   }
 
   pub fn cons(
@@ -75,6 +107,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       first: scope.resolve(first),
       rest: scope.resolve(rest),
     }))
+  }
+
+  pub fn display(&self, handle: Handle) -> String {
+    self.vm.display(self.resolve(handle), true)
   }
 
   pub(crate) fn enter(
@@ -145,11 +181,31 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn global(&mut self, name: &str) -> Result<Handle<'scope>> {
-    let value = *self
+    let binding = self
       .vm
-      .globals
+      .main
+      .bindings
       .get(name)
+      .cloned()
+      .or_else(|| {
+        self.vm.host.get(name).map(|index| Binding::Global {
+          assignable: false,
+          index: *index,
+        })
+      })
+      .or_else(|| self.vm.builtins.get(name).cloned())
       .context(error::UndefinedName { name })?;
+
+    let value = match binding {
+      Binding::Global { index, .. } => self.vm.globals[index],
+      Binding::Structure(index) => Value::structure(index),
+      Binding::Host | Binding::Module(_) => Value::UNDEFINED,
+    };
+
+    ensure! {
+      value != Value::UNDEFINED,
+      error::UndefinedName { name },
+    }
 
     Ok(self.push(value))
   }
@@ -158,6 +214,16 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     assert_eq!(root.vm, self.vm.id, "root belongs to a different VM");
 
     self.push(root.value.get())
+  }
+
+  pub(crate) fn handles(&self, start: usize) -> Vec<Handle<'scope>> {
+    (start..self.vm.roots.len())
+      .map(|index| Handle {
+        index,
+        marker: PhantomData,
+        vm: self.vm.id,
+      })
+      .collect()
   }
 
   pub fn invoke(
@@ -181,22 +247,22 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     }
   }
 
+  pub(crate) fn is_method(&self, object: Handle, name: &str) -> Result<bool> {
+    let class = self.locate(object)?.class;
+
+    Ok(matches!(class.member(name)?, Member::Method(_)))
+  }
+
+  pub(crate) fn join(&self, handles: &[Handle], separator: &str) -> String {
+    handles
+      .iter()
+      .map(|handle| self.vm.display(self.resolve(*handle), false))
+      .collect::<Vec<String>>()
+      .join(separator)
+  }
+
   pub fn kind(&self, handle: Handle) -> Kind {
-    match self.resolve(handle).unpack() {
-      Unpacked::Boolean(_) => Kind::Boolean,
-      Unpacked::EmptyList => Kind::List,
-      Unpacked::Float(_) => Kind::Float,
-      Unpacked::Function(_) => Kind::Function,
-      Unpacked::Integer(_) => Kind::Integer,
-      Unpacked::Nil => Kind::Nil,
-      Unpacked::Object(address) => match self.vm.heap.get(address) {
-        Object::Integer(_) => Kind::Integer,
-        Object::Pair { .. } => Kind::List,
-        Object::Place { .. } => Kind::Host,
-        Object::String(_) => Kind::String,
-      },
-      Unpacked::Slot(_) => Kind::Host,
-    }
+    self.vm.kind(self.resolve(handle))
   }
 
   pub fn lend<T: 'static>(
@@ -218,7 +284,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       error::AlreadyLent { name },
     }
 
-    if self.vm.globals.get(name) != Some(&slot) {
+    if self.vm.host.get(name).map(|index| self.vm.globals[*index]) != Some(slot)
+    {
       self.vm.define(name, slot)?;
     }
 
@@ -342,14 +409,24 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn root(&mut self, handle: Handle) -> Root {
-    let value = Rc::new(Cell::new(self.resolve(handle)));
+    self.vm.root(self.resolve(handle))
+  }
 
-    self.vm.persistent.push(Rc::downgrade(&value));
+  pub fn run(&mut self, name: &str, source: &str) -> Result<Handle<'scope>> {
+    self.vm.load_prelude();
 
-    Root {
-      value,
-      vm: self.vm.id,
-    }
+    let Program {
+      namespace,
+      prototype,
+    } = self.vm.compile(name, source, self.vm.main.clone(), false)?;
+
+    self.vm.main = namespace;
+
+    self.vm.execute(prototype)?;
+
+    let value = self.vm.roots.pop().unwrap();
+
+    Ok(self.push(value))
   }
 
   pub fn scope<'inner, T>(

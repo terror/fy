@@ -1,6 +1,14 @@
 use {
   class::Class,
   count::Count,
+  frame::Frame,
+  fy_compiler::{
+    Argument, Binding, CallShape, Capture, CompileError, Environment, Failure,
+    Instruction, Literal, MapEntry, Namespace, Operator, Program, Prototype,
+    Script, Structure,
+  },
+  fy_syntax::{DatumKind, Key},
+  handler::Handler,
   header::Header,
   heap::Heap,
   indexmap::IndexSet,
@@ -8,18 +16,24 @@ use {
   location::Location,
   member::Member,
   native::Native,
+  number::Number,
   object::Object,
+  piece::Piece,
   projection::Projection,
-  snafu::{Backtrace, OptionExt, Snafu, ensure},
+  snafu::{Backtrace, OptionExt, ResultExt, Snafu, ensure},
   std::{
     any::{Any, TypeId, type_name},
     cell::Cell,
-    collections::{BTreeMap, btree_map::Entry},
+    cmp::Ordering,
+    collections::BTreeMap,
     fmt::{self, Display, Formatter},
+    io::{self, Write},
     iter,
     marker::PhantomData,
     mem,
     rc::{Rc, Weak},
+    slice,
+    str::FromStr,
     sync::atomic::{self, AtomicU64},
   },
   unpacked::Unpacked,
@@ -29,6 +43,8 @@ use {
 #[cfg(test)]
 use std::panic::{self, AssertUnwindSafe};
 
+pub use fy_syntax::{Diagnostic, Span};
+
 pub use {
   config::Config, error::Error, from_value::FromValue, function::Function,
   functions::arguments, handle::Handle, host_type::HostType,
@@ -36,16 +52,22 @@ pub use {
   root::Root, scope::Scope, vm::Vm,
 };
 
+type Loader = Rc<dyn Fn(&str) -> Result<String>>;
+
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
+mod builtins;
 mod class;
 mod config;
 mod count;
+mod environment;
 mod error;
+mod frame;
 mod from_value;
 mod function;
 mod functions;
 mod handle;
+mod handler;
 mod header;
 mod heap;
 mod host_type;
@@ -53,14 +75,18 @@ mod into_value;
 mod kind;
 mod loan;
 mod location;
+mod machine;
 mod member;
 mod method;
 mod native;
+mod number;
 mod object;
+mod piece;
 mod present;
 mod projection;
 mod root;
 mod scope;
 mod unpacked;
 mod value;
+mod values;
 mod vm;

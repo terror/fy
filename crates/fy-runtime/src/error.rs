@@ -14,8 +14,21 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     expected: usize,
   },
+  #[snafu(display("expected at least {}, found {actual}", Count::new(*expected, "argument")))]
+  ArgumentsMinimum {
+    actual: usize,
+    backtrace: Option<Backtrace>,
+    expected: usize,
+  },
   #[snafu(display("`{name}` is already borrowed"))]
   Borrowed {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("division by zero"))]
+  DivisionByZero { backtrace: Option<Backtrace> },
+  #[snafu(display("`{name}:` is given more than once"))]
+  DuplicateLabel {
     backtrace: Option<Backtrace>,
     name: String,
   },
@@ -42,11 +55,55 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     message: String,
   },
+  #[snafu(display(
+    "`{name}` can't be assigned because a {kind} never changes, use `with` for a changed copy"
+  ))]
+  Immutable {
+    backtrace: Option<Backtrace>,
+    kind: Kind,
+    name: String,
+  },
+  #[snafu(display("`{module}` imports itself"))]
+  ImportCycle {
+    backtrace: Option<Backtrace>,
+    module: String,
+  },
   #[snafu(display("integer {value} is out of range for `{target}`"))]
   IntegerRange {
     backtrace: Option<Backtrace>,
     target: &'static str,
     value: i128,
+  },
+  #[snafu(display("`{text}` is not a number"))]
+  InvalidNumber {
+    backtrace: Option<Backtrace>,
+    text: String,
+  },
+  #[snafu(display("missing key `{key}`"))]
+  MissingKey {
+    backtrace: Option<Backtrace>,
+    key: String,
+  },
+  #[snafu(display("missing `{name}:`"))]
+  MissingLabel {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`{name}` has no fields, write it without parentheses"))]
+  NoConstructor {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("{kind} has no field `{name}`"))]
+  NoFields {
+    backtrace: Option<Backtrace>,
+    kind: Kind,
+    name: String,
+  },
+  #[snafu(display("no pattern matches {value}"))]
+  NoMatch {
+    backtrace: Option<Backtrace>,
+    value: String,
   },
   #[snafu(display("`{name}` of `{class}` can't be assigned"))]
   NotAssignable {
@@ -58,6 +115,44 @@ pub enum Error {
   NotLent {
     backtrace: Option<Backtrace>,
     name: String,
+  },
+  #[snafu(display("out of fuel"))]
+  OutOfFuel { backtrace: Option<Backtrace> },
+  #[snafu(display("failed to write output"))]
+  Output {
+    backtrace: Option<Backtrace>,
+    source: io::Error,
+  },
+  #[snafu(display("integer overflow"))]
+  Overflow { backtrace: Option<Backtrace> },
+  #[snafu(display("{}", diagnostic.as_ref().map_or_else(|| message.clone(), ToString::to_string)))]
+  Raised {
+    diagnostic: Option<Box<Diagnostic>>,
+    message: String,
+    value: Root,
+  },
+  #[snafu(display("too much recursion"))]
+  Recursion { backtrace: Option<Backtrace> },
+  #[snafu(display(
+    "slice from {start} to {end} is out of range for length {length}"
+  ))]
+  SliceRange {
+    backtrace: Option<Backtrace>,
+    end: usize,
+    length: usize,
+    start: usize,
+  },
+  #[snafu(display("only lists and maps can be spread, found {kind}"))]
+  Spread {
+    backtrace: Option<Backtrace>,
+    kind: Kind,
+  },
+  #[snafu(display("maps can't be spread into lists"))]
+  SpreadMap { backtrace: Option<Backtrace> },
+  #[snafu(display("{}", diagnostics.iter().map(Diagnostic::to_string).collect::<Vec<String>>().join("\n")))]
+  Syntax {
+    backtrace: Option<Backtrace>,
+    diagnostics: Vec<Diagnostic>,
   },
   #[snafu(display("`{name}` is a method of `{class}` and must be called"))]
   UncalledMethod {
@@ -71,6 +166,11 @@ pub enum Error {
     class: String,
     name: String,
   },
+  #[snafu(display("module `{module}` was not found"))]
+  UndefinedModule {
+    backtrace: Option<Backtrace>,
+    module: String,
+  },
   #[snafu(display("`{name}` is not defined"))]
   UndefinedName {
     backtrace: Option<Backtrace>,
@@ -82,9 +182,49 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     expected: Kind,
   },
+  #[snafu(display(
+    "built-in and host functions take no labels, found `{name}:`"
+  ))]
+  UnexpectedLabel {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`{function}` takes no `{name}:`"))]
+  UnknownLabel {
+    backtrace: Option<Backtrace>,
+    function: String,
+    name: String,
+  },
   #[snafu(display("type `{name}` is not registered"))]
   UnregisteredType {
     backtrace: Option<Backtrace>,
     name: String,
   },
+  #[snafu(display("`{name}` is used before its definition"))]
+  UsedEarly {
+    backtrace: Option<Backtrace>,
+    name: String,
+  },
+  #[snafu(display("`with` changes structs and maps, found {kind}"))]
+  With {
+    backtrace: Option<Backtrace>,
+    kind: Kind,
+  },
+}
+
+impl Error {
+  pub fn diagnostics(&self) -> &[Diagnostic] {
+    match self {
+      Self::Raised {
+        diagnostic: Some(diagnostic),
+        ..
+      } => slice::from_ref(diagnostic),
+      Self::Syntax { diagnostics, .. } => diagnostics,
+      _ => &[],
+    }
+  }
+
+  pub fn undefined_module(module: &str) -> Self {
+    error::UndefinedModule { module }.build()
+  }
 }
