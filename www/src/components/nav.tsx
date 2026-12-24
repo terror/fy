@@ -3,7 +3,7 @@ import { Logo } from './logo';
 
 const LINKS = [
   ['playground', 'Playground'],
-  ['docs', 'Docs'],
+  ['docs', 'Documentation'],
   ['changelog', 'Changelog'],
 ] as const;
 
@@ -21,7 +21,7 @@ export function Nav({ current }: Props) {
       >
         <Logo className='h-7 w-auto' />
       </a>
-      <div className='text-haze flex items-center gap-1 text-[15px] sm:gap-3'>
+      <div className='text-haze flex items-center gap-1 text-[14px] sm:gap-3 sm:text-[15px]'>
         {LINKS.map(([path, name]) => (
           <a
             key={path}
@@ -34,7 +34,7 @@ export function Nav({ current }: Props) {
         ))}
         <a
           href={REPOSITORY}
-          className='hover:text-cream flex min-h-11 items-center px-2'
+          className='hover:text-cream flex min-h-11 items-center px-2 max-[400px]:hidden'
         >
           GitHub
         </a>
