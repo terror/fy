@@ -68,6 +68,11 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     module: String,
   },
+  #[snafu(display("{value} can't be converted to a float exactly"))]
+  Inexact {
+    backtrace: Option<Backtrace>,
+    value: String,
+  },
   #[snafu(display("integer {value} is out of range for `{target}`"))]
   IntegerRange {
     backtrace: Option<Backtrace>,

@@ -28,11 +28,17 @@ impl FromValue for bool {
 
 impl FromValue for f64 {
   fn from_value(handle: Handle, scope: &mut Scope) -> Result<Self> {
-    if let Unpacked::Float(value) = scope.resolve(handle).unpack() {
-      Ok(value)
-    } else {
-      Err(scope.unexpected_kind(Kind::Float, handle))
+    let number = Number::from_value(handle, scope)?;
+
+    let value = number.to_float();
+
+    ensure! {
+      value.is_nan()
+        || number.compare(Number::Float(value)) == Some(Ordering::Equal),
+      error::Inexact { value: number.to_string() },
     }
+
+    Ok(value)
   }
 }
 
