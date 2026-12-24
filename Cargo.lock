@@ -224,6 +224,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fy-compiler"
+version = "0.1.0"
+dependencies = [
+ "fy-syntax",
+ "snafu",
+]
+
+[[package]]
 name = "fy-lsp"
 version = "0.1.0"
 dependencies = [
