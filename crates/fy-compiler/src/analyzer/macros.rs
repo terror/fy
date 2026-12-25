@@ -6,7 +6,7 @@ impl<E: Environment> Analyzer<'_, E> {
   pub(super) fn expand(
     &mut self,
     datum: &Datum,
-  ) -> Result<Option<(Expansion, Datum)>> {
+  ) -> Result<Option<(Rc<Expansion>, Datum)>> {
     let DatumKind::Form(items) = &datum.kind else {
       return Ok(None);
     };
@@ -23,8 +23,9 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let span = datum.span;
 
-    self.runaway = !self.expansions.is_empty()
-      && (self.runaway || self.expansions.len() >= Self::MAX_EXPANSIONS);
+    self.runaway = self.expansion.as_ref().is_some_and(|expansion| {
+      self.runaway || expansion.depth >= Self::MAX_EXPANSIONS
+    });
 
     if self.runaway {
       return Self::fail(CompileErrorKind::MacroDepth, span);
@@ -78,24 +79,21 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     Ok(Some((
-      Expansion {
-        name: transformer.name.clone(),
-        span,
-      },
+      Expansion::new(&transformer.name, self.expansion.clone()),
       expanded,
     )))
   }
 
   pub(super) fn expanding<T>(
     &mut self,
-    expansions: Vec<Expansion>,
+    expansion: Option<Rc<Expansion>>,
     f: impl FnOnce(&mut Self) -> Result<T>,
   ) -> Result<T> {
-    let outer = mem::replace(&mut self.expansions, expansions);
+    let outer = mem::replace(&mut self.expansion, expansion);
 
     let result = f(self).map_err(|error| self.locate(error));
 
-    self.expansions = outer;
+    self.expansion = outer;
 
     result
   }
@@ -111,7 +109,7 @@ impl<E: Environment> Analyzer<'_, E> {
           return vec![statement];
         }
 
-        let Statement { datum, expansions } = statement;
+        let Statement { datum, expansion } = statement;
 
         let items = match datum {
           Cow::Borrowed(Datum {
@@ -125,15 +123,15 @@ impl<E: Environment> Analyzer<'_, E> {
           _ => unreachable!("core forms are forms"),
         };
 
-        self.flatten(Self::statements(items, &expansions))
+        self.flatten(Self::statements(items, expansion.as_ref()))
       })
       .collect()
   }
 
   fn locate(&self, error: CompileError) -> CompileError {
-    if error.expansions.is_empty() {
+    if error.expansion.is_none() {
       CompileError {
-        expansions: self.expansions.clone(),
+        expansion: self.expansion.clone(),
         ..error
       }
     } else {
@@ -255,7 +253,7 @@ impl<E: Environment> Analyzer<'_, E> {
   pub(super) fn report(&mut self, error: CompileError) {
     let error = self.locate(error);
 
-    let repeated = !error.expansions.is_empty()
+    let repeated = error.expansion.is_some()
       && self
         .errors
         .iter()
@@ -268,13 +266,13 @@ impl<E: Environment> Analyzer<'_, E> {
 
   pub(super) fn statements<'d>(
     data: Vec<Cow<'d, Datum>>,
-    expansions: &[Expansion],
+    expansion: Option<&Rc<Expansion>>,
   ) -> Vec<Statement<'d>> {
     data
       .into_iter()
       .map(|datum| Statement {
         datum,
-        expansions: expansions.to_vec(),
+        expansion: expansion.cloned(),
       })
       .collect()
   }
@@ -349,9 +347,9 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     if let Level::Top(declared) = level {
-      for Statement { datum, expansions } in &statements {
+      for Statement { datum, expansion } in &statements {
         let result = self
-          .expanding(expansions.clone(), |this| this.prepare(datum, declared));
+          .expanding(expansion.clone(), |this| this.prepare(datum, declared));
 
         if let Err(error) = result {
           self.report(error);
@@ -380,7 +378,7 @@ impl<E: Environment> Analyzer<'_, E> {
         continue;
       }
 
-      let result = self.expanding(statement.expansions.clone(), |this| {
+      let result = self.expanding(statement.expansion.clone(), |this| {
         this.expand(&statement.datum)
       });
 
@@ -388,12 +386,8 @@ impl<E: Environment> Analyzer<'_, E> {
         Err(error) => self.report(error),
         Ok(None) => unfolded.push(statement),
         Ok(Some((expansion, datum))) => {
-          let Statement { mut expansions, .. } = statement;
-
-          expansions.push(expansion);
-
           let statements =
-            Self::statements(vec![Cow::Owned(datum)], &expansions);
+            Self::statements(vec![Cow::Owned(datum)], Some(&expansion));
 
           unfolded.extend(self.unfold(statements, level, defined));
         }

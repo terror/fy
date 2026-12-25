@@ -21,7 +21,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   depth: usize,
   environment: &'a mut E,
   errors: Vec<CompileError>,
-  expansions: Vec<Expansion>,
+  expansion: Option<Rc<Expansion>>,
   failures: Vec<(Span, E::Error)>,
   functions: Vec<Vec<Rc<Variable>>>,
   globals: BTreeMap<Name, SymbolId>,
@@ -53,7 +53,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let mut level = Level::Top(BTreeSet::new());
 
     let statements = self.unfold(
-      Self::statements(module.data.iter().map(Cow::Borrowed).collect(), &[]),
+      Self::statements(module.data.iter().map(Cow::Borrowed).collect(), None),
       &mut level,
       &mut BTreeSet::new(),
     );
@@ -65,8 +65,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     };
 
     if let Level::Top(mut declared) = level {
-      statements.retain(|Statement { datum, expansions }| {
-        let result = self.expanding(expansions.clone(), |this| {
+      statements.retain(|Statement { datum, expansion }| {
+        let result = self.expanding(expansion.clone(), |this| {
           this.declare(datum, &mut declared)
         });
 
@@ -82,10 +82,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     let mut expressions = Vec::new();
 
-    for Statement { datum, expansions } in &statements {
+    for Statement { datum, expansion } in &statements {
       self.transformers.clear();
 
-      let result = self.expanding(expansions.clone(), |this| {
+      let result = self.expanding(expansion.clone(), |this| {
         this.isolate(datum.span, |this| this.statement(datum))
       });
 
@@ -343,10 +343,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         if let Some((form, items)) = self.core(datum) {
           self.core_form(form, items, span)?
         } else if let Some((expansion, datum)) = self.expand(datum)? {
-          let expansions =
-            self.expansions.iter().cloned().chain([expansion]).collect();
-
-          self.expanding(expansions, |this| Ok(this.expression(&datum).kind))?
+          self.expanding(Some(expansion), |this| {
+            Ok(this.expression(&datum).kind)
+          })?
         } else {
           self.call(items)?
         }
@@ -536,7 +535,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       depth: 0,
       environment,
       errors: Vec::new(),
-      expansions: Vec::new(),
+      expansion: None,
       failures: Vec::new(),
       functions: Vec::new(),
       globals: BTreeMap::new(),

@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Debug, PartialEq)]
 pub struct CompileError {
-  pub expansions: Vec<Expansion>,
+  pub expansion: Option<Rc<Expansion>>,
   pub kind: CompileErrorKind,
   pub span: Span,
 }
@@ -10,19 +10,18 @@ pub struct CompileError {
 impl CompileError {
   pub(crate) fn new(kind: CompileErrorKind, span: Span) -> Self {
     Self {
-      expansions: Vec::new(),
+      expansion: None,
       kind,
       span,
     }
   }
 
   pub fn notes(&self) -> Vec<Note> {
-    let mut names = self
-      .expansions
-      .iter()
-      .rev()
-      .map(|expansion| expansion.name.as_str())
-      .collect::<Vec<&str>>();
+    let mut names = iter::successors(self.expansion.as_deref(), |expansion| {
+      expansion.outer.as_deref()
+    })
+    .map(|expansion| expansion.name.as_str())
+    .collect::<Vec<&str>>();
 
     names.dedup();
 

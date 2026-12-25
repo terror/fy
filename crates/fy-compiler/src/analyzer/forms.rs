@@ -65,7 +65,7 @@ impl<E: Environment> Analyzer<'_, E> {
     let statements = self.unfold(
       Self::statements(
         data.iter().map(Cow::Borrowed).collect(),
-        &self.expansions,
+        self.expansion.as_ref(),
       ),
       &mut Level::Body,
       &mut BTreeSet::new(),
@@ -73,8 +73,8 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let mut names = Names::new();
 
-    for Statement { datum, expansions } in &statements {
-      self.expanding(expansions.clone(), |this| {
+    for Statement { datum, expansion } in &statements {
+      self.expanding(expansion.clone(), |this| {
         match this.core(datum) {
           Some((CoreForm::Define, [target, ..])) => {
             names.extend(Self::target_names(target)?);
@@ -117,8 +117,8 @@ impl<E: Environment> Analyzer<'_, E> {
     let mut expressions = self.scoped(variables.clone(), |this| {
       statements
         .iter()
-        .map(|Statement { datum, expansions }| {
-          this.expanding(expansions.clone(), |this| match this.core(datum) {
+        .map(|Statement { datum, expansion }| {
+          this.expanding(expansion.clone(), |this| match this.core(datum) {
             Some((CoreForm::Define, items)) => this.local(items, datum.span),
             _ => Ok(this.expression(datum)),
           })
