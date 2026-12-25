@@ -17,7 +17,11 @@ impl Raised {
       Value::Instance(structure, fields) if structure.name == "Error" => {
         fields[0].text()
       }
-      value => format!("uncaught {value}"),
+      value => format!("uncaught {}", value.excerpt()),
     }
+  }
+
+  pub(crate) fn mismatch<T>(value: &Value) -> Result<T> {
+    Self::error(format!("no pattern matches {}", value.excerpt()))
   }
 }

@@ -178,7 +178,7 @@ impl Generator<'_, '_> {
   }
 
   fn integer(&mut self, depth: usize) -> String {
-    match self.choose(21) {
+    match self.choose(22) {
       0 => self.call("+", &[Kind::Integer, Kind::Integer], depth),
       1 => self.call("-", &[Kind::Integer, Kind::Integer], depth),
       2 => self.call("*", &[Kind::Integer, Kind::Integer], depth),
@@ -241,6 +241,7 @@ impl Generator<'_, '_> {
         let test = self.function(&[Kind::Integer], Kind::Boolean, depth);
         format!("(find {list} {test})")
       }
+      20 => self.call("parse-number", &[Kind::String], depth),
       18 => self.call("/", &[Kind::Integer, Kind::Integer], depth),
       19 => self.member(depth),
       _ => {

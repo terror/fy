@@ -71,19 +71,15 @@ impl Interpreter {
         value => Value::Float(value.to_float().unwrap().abs()),
       },
       ("all?" | "any?", [list, test]) => {
-        let mut value = Value::Boolean(name == "all?");
-
         for item in Self::matched(list)? {
-          value = self.apply(test, vec![item.clone()])?;
+          let passes = self.apply(test, vec![item.clone()])?.is_truthy();
 
-          if value.is_truthy() == (name == "any?") {
-            break;
+          if passes == (name == "any?") {
+            return Ok(Value::Boolean(passes));
           }
-
-          value = Value::Boolean(name == "all?");
         }
 
-        value
+        Value::Boolean(name == "all?")
       }
       ("append", [left, right]) => {
         let left = Self::spread(left)?;
@@ -201,7 +197,10 @@ impl Interpreter {
           (Some(value), _) => value.clone(),
           (None, [default]) => default.clone(),
           (None, _) => {
-            return Raised::error(format!("missing key `{}`", key.text()));
+            return Raised::error(format!(
+              "missing key `{}`",
+              Value::shorten(key.text())
+            ));
           }
         }
       }
@@ -250,6 +249,25 @@ impl Interpreter {
       }
       ("number?", [value]) => Value::Boolean(value.to_float().is_some()),
       ("not", [value]) => Value::Boolean(!value.is_truthy()),
+      ("parse-number", [text]) => {
+        let text = Self::text(text)?;
+
+        let digits = text.trim_start_matches(['+', '-']);
+
+        if let Ok(value) = text.parse::<i64>() {
+          Value::Integer(value)
+        } else if !digits.is_empty()
+          && digits.chars().all(|c| c.is_ascii_digit())
+        {
+          return Raised::error("integer is out of range");
+        } else if let Ok(value) = text.parse::<f64>()
+          && text.contains(|c: char| c.is_ascii_digit())
+        {
+          Value::Float(value)
+        } else {
+          return Raised::error(format!("`{text}` is not a number"));
+        }
+      }
       ("print", [value]) => {
         let text = value.text();
         self.charge(text.len())?;
@@ -351,14 +369,13 @@ impl Interpreter {
           .map(String::from)
           .collect(),
       ),
-      ("zip", [Value::List(left), Value::List(right)]) => Value::List(
-        left
+      ("zip", [left, right]) => Value::List(
+        Self::matched(left)?
           .iter()
-          .zip(right)
+          .zip(Self::matched(right)?)
           .map(|(left, right)| Value::List(vec![left.clone(), right.clone()]))
           .collect(),
       ),
-      ("zip", [_, _]) => Value::List(Vec::new()),
       ("values", [map]) => Value::List(
         Self::map(map)?
           .iter()
@@ -393,7 +410,7 @@ impl Interpreter {
   fn matched(value: &Value) -> Result<&[Value]> {
     match value {
       Value::List(items) => Ok(items),
-      value => Raised::error(format!("no pattern matches {value}")),
+      value => Raised::mismatch(value),
     }
   }
 

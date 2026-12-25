@@ -17,6 +17,8 @@ pub(crate) enum Value {
 }
 
 impl Value {
+  const MAX_TEXT: usize = 200;
+
   pub(crate) fn compare(&self, other: &Self) -> Option<Ordering> {
     match (self, other) {
       (Self::Float(a), Self::Float(b)) => a.partial_cmp(b),
@@ -77,6 +79,10 @@ impl Value {
     Self::Instance(Rc::new(structure), vec![Self::String(message)])
   }
 
+  pub(crate) fn excerpt(&self) -> String {
+    Self::shorten(self.to_string())
+  }
+
   pub(crate) fn find<'a>(
     entries: &'a [(Self, Self)],
     key: &Self,
@@ -116,6 +122,14 @@ impl Value {
       Self::Map(_) => "map",
       Self::Nil => "nil",
       Self::String(_) => "string",
+    }
+  }
+
+  pub(crate) fn shorten(text: String) -> String {
+    if text.len() <= Self::MAX_TEXT {
+      text
+    } else {
+      format!("{}...", &text[..text.floor_char_boundary(Self::MAX_TEXT)])
     }
   }
 

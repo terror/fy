@@ -10,7 +10,7 @@ pub(crate) struct Interpreter {
 }
 
 impl Interpreter {
-  const BUILTINS: [&'static str; 69] = [
+  const BUILTINS: [&'static str; 70] = [
     "*",
     "+",
     "-",
@@ -57,6 +57,7 @@ impl Interpreter {
     "nil?",
     "not",
     "number?",
+    "parse-number",
     "print",
     "put",
     "raise",
@@ -217,7 +218,7 @@ impl Interpreter {
 
     for (parameter, value) in closure.parameters.iter().zip(arguments) {
       if !self.pattern(parameter, &value, &frame)? {
-        return Raised::error(format!("no pattern matches {value}"));
+        return Raised::mismatch(&value);
       }
     }
 
@@ -385,7 +386,7 @@ impl Interpreter {
         match self.select(&value, arms, frame)? {
           Some(value) => value,
           None => {
-            return Raised::error(format!("no pattern matches {value}"));
+            return Raised::mismatch(&value);
           }
         }
       }
