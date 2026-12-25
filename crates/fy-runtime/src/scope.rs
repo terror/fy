@@ -286,6 +286,25 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .collect()
   }
 
+  pub(crate) fn host(
+    &mut self,
+    f: impl FnOnce(&mut Self) -> Result<Handle<'scope>>,
+  ) -> Result<Handle<'scope>> {
+    if self.vm.depth == 0 || self.vm.tape.is_inside() {
+      return f(self);
+    }
+
+    if let Some(entry) = self.vm.tape.play().transpose()? {
+      return self.play_host(entry);
+    }
+
+    if matches!(self.vm.tape, Tape::Record(_)) {
+      self.record(f)
+    } else {
+      f(self)
+    }
+  }
+
   pub fn interruptible<T>(
     &mut self,
     interrupt: &Interrupt,
@@ -453,6 +472,91 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     }
   }
 
+  fn play(&mut self, entry: Entry) -> Result {
+    match entry {
+      Entry::Call {
+        arguments,
+        module,
+        name,
+      } => {
+        let function = self
+          .vm
+          .exported(module.as_deref(), &name)
+          .context(error::Diverged)?;
+
+        self.scope(|scope| {
+          let function = scope.push(function);
+
+          let arguments = arguments
+            .iter()
+            .map(|argument| {
+              let value = argument.value(scope.vm)?;
+
+              Ok(scope.push(value))
+            })
+            .collect::<Result<Vec<Handle>>>()?;
+
+          scope.call(function, &arguments).map(|_| ())
+        })
+      }
+      Entry::Function(name) => self
+        .vm
+        .raw_function(&name, |_, _| Err(error::Unavailable.build())),
+      Entry::Limits { fuel, memory } => {
+        self.vm.fuel(fuel);
+        self.vm.memory(memory);
+        Ok(())
+      }
+      Entry::Loans(loans) => self.vm.replay_loans(loans),
+      Entry::Run {
+        module,
+        name,
+        source,
+      } => self.scope(|scope| {
+        scope
+          .evaluate(
+            module.as_deref().map_or(Context::Main, Context::Module),
+            &name,
+            &source,
+          )
+          .map(|_| ())
+      }),
+      Entry::Type { members, name } => {
+        self.vm.replay_type(members, name);
+        Ok(())
+      }
+      Entry::Fail(_)
+      | Entry::Input(_)
+      | Entry::Module { .. }
+      | Entry::Raise(_)
+      | Entry::Return(_) => Err(error::Diverged.build()),
+    }
+  }
+
+  fn play_host(&mut self, entry: Entry) -> Result<Handle<'scope>> {
+    match entry {
+      Entry::Fail(message) => Err(error::Host { message }.build()),
+      Entry::Raise(value) => {
+        let value = value.value(self.vm)?;
+
+        Err(self.vm.raised(value))
+      }
+      Entry::Return(value) => {
+        let value = value.value(self.vm)?;
+
+        Ok(self.push(value))
+      }
+      Entry::Call { .. }
+      | Entry::Function(_)
+      | Entry::Input(_)
+      | Entry::Limits { .. }
+      | Entry::Loans(_)
+      | Entry::Module { .. }
+      | Entry::Run { .. }
+      | Entry::Type { .. } => Err(error::Diverged.build()),
+    }
+  }
+
   pub fn poll(&mut self) -> Result {
     self.vm.checkpoint()
   }
@@ -465,6 +569,44 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       marker: PhantomData,
       vm: self.vm.id,
     }
+  }
+
+  fn record(
+    &mut self,
+    f: impl FnOnce(&mut Self) -> Result<Handle<'scope>>,
+  ) -> Result<Handle<'scope>> {
+    let state = (Cell::new(None), true, Cell::new(0));
+
+    let guard = Guard::new(self, state, |scope, (fuel, inside, work)| {
+      mem::swap(&mut scope.vm.fuel, fuel);
+      mem::swap(&mut scope.vm.work, work);
+
+      if let Tape::Record(recorder) = &mut scope.vm.tape {
+        mem::swap(&mut recorder.inside, inside);
+      }
+    });
+
+    let result = f(guard.target);
+
+    drop(guard);
+
+    let result = result.map_err(|error| self.vm.adopt(error));
+
+    let entry = match &result {
+      Err(error) if error.is_fatal() => return result,
+      Err(Error::Raised { value, .. })
+        if let value = self.vm.unroot(value)?
+          && !self.vm.is_instance(value, Vm::ERROR) =>
+      {
+        Entry::Raise(Plain::new(self.vm, value)?)
+      }
+      Err(error) => Entry::Fail(error.to_string()),
+      Ok(value) => Entry::Return(Plain::new(self.vm, self.resolve(*value))?),
+    };
+
+    self.vm.tape.record(|| entry)?;
+
+    result
   }
 
   pub fn redirect<T>(
@@ -482,6 +624,35 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
   pub(crate) fn replace(&mut self, handle: Handle, value: Value) {
     self.vm.roots[handle.index] = value;
+  }
+
+  pub fn replay(
+    &mut self,
+    entries: impl IntoIterator<Item = Entry>,
+    target: Option<u64>,
+  ) -> Result {
+    self.vm.tape = Tape::Play(entries.into_iter().collect());
+
+    self.vm.tracer = Some(Tracer::new(target));
+
+    let mut result = Ok(());
+
+    while let Tape::Play(entries) = &mut self.vm.tape
+      && let Some(entry) = entries.pop_front()
+    {
+      result = self.play(entry);
+
+      if let Err(
+        Error::Diverged { .. }
+        | Error::Interrupted { .. }
+        | Error::RecordingEnd { .. },
+      ) = result
+      {
+        break;
+      }
+    }
+
+    result
   }
 
   pub(crate) fn resolve(&self, handle: Handle) -> Value {

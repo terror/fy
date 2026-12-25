@@ -7,16 +7,6 @@ pub(crate) enum Member<C = ClassId> {
   Object { class: C, projection: Projection },
 }
 
-impl Member {
-  pub(crate) fn shape(&self) -> Shape {
-    match self {
-      Self::Field { .. } => Shape::Field,
-      Self::Method(_) => Shape::Method,
-      Self::Object { class, .. } => Shape::Object(class.index()),
-    }
-  }
-}
-
 impl<C> Member<C> {
   pub(crate) fn resolve(
     self,

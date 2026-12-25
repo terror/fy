@@ -12,7 +12,7 @@ impl Class {
       members: self
         .members
         .iter()
-        .map(|(name, member)| (name.clone(), member.shape()))
+        .map(|(name, member)| (name.clone(), member.into()))
         .collect(),
       name: self.name.clone(),
     }
