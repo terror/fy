@@ -1,13 +1,13 @@
 use super::*;
 
 pub(crate) struct Project<'a> {
-  documents: &'a BTreeMap<String, Document>,
   folder: Option<PathBuf>,
   globals: usize,
   modules: BTreeMap<String, ModuleState>,
   names: Table<NameId, String>,
   origins: Vec<Origin>,
   structures: Table<StructureId, Structure>,
+  workspace: &'a Workspace,
 }
 
 impl<'a> Project<'a> {
@@ -16,34 +16,47 @@ impl<'a> Project<'a> {
       .modules
       .into_iter()
       .filter_map(|(name, module)| match module {
-        ModuleState::Failed => None,
+        ModuleState::Failed(_) | ModuleState::Loading => None,
         ModuleState::Loaded(file) => Some((name, file)),
       })
       .collect()
   }
 
-  fn load(&self, module: &str) -> Option<(PathBuf, String)> {
-    self.folder.as_ref()?.ancestors().find_map(|folder| {
-      let path = folder.join(format!("{module}.fy"));
+  fn load(&mut self, module: &str) -> Result<ModuleFile, String> {
+    let missing = || format!("module `{module}` was not found");
 
-      let source = self
-        .documents
-        .iter()
-        .find(|(uri, _)| functions::path(uri).as_ref() == Some(&path))
-        .map(|(_, document)| document.source().to_string())
-        .or_else(|| fs::read_to_string(&path).ok())?;
+    let path =
+      functions::module_path(self.folder.as_ref().ok_or_else(missing)?, module);
 
-      Some((path, source))
+    let source = self.workspace.read(&path).ok_or_else(missing)?;
+
+    let data = Parse::new(&source)
+      .module()
+      .ok_or_else(|| format!("module `{module}` has errors"))?;
+
+    let Analysis {
+      failures,
+      index,
+      namespace,
+      ..
+    } = fy_compiler::analyze(&data, Origin::Module(module.into()), self);
+
+    Ok(ModuleFile {
+      failure: failures.into_iter().next().map(|(_, failure)| failure),
+      index,
+      namespace,
+      path,
+      source,
     })
   }
 
   pub(crate) fn new(
-    documents: &'a BTreeMap<String, Document>,
+    workspace: &'a Workspace,
     path: Option<&Path>,
+    module: &Module,
   ) -> Self {
     Self {
-      documents,
-      folder: path.and_then(Path::parent).map(Path::to_path_buf),
+      folder: path.and_then(|path| workspace.folder(path, module)),
       globals: 0,
       modules: BTreeMap::new(),
       names: iter::once("message".into()).collect(),
@@ -55,6 +68,7 @@ impl<'a> Project<'a> {
         positional: 1,
       })
       .collect(),
+      workspace,
     }
   }
 }
@@ -80,39 +94,25 @@ impl Environment for Project<'_> {
   }
 
   fn import(&mut self, module: &str) -> Result<Namespace, String> {
-    match self.modules.get(module) {
-      Some(ModuleState::Loaded(file)) => return Ok(file.namespace.clone()),
-      Some(ModuleState::Failed) => {
-        return Err(format!("`{module}` can't be loaded"));
-      }
-      None => {}
+    if !self.modules.contains_key(module) {
+      self.modules.insert(module.into(), ModuleState::Loading);
+
+      let state = self
+        .load(module)
+        .map_or_else(ModuleState::Failed, ModuleState::Loaded);
+
+      self.modules.insert(module.into(), state);
     }
 
-    self.modules.insert(module.into(), ModuleState::Failed);
-
-    let (path, source) = self
-      .load(module)
-      .ok_or_else(|| format!("module `{module}` not found"))?;
-
-    let data = Parse::new(&source)
-      .module()
-      .ok_or_else(|| format!("module `{module}` has errors"))?;
-
-    let Analysis {
-      index, namespace, ..
-    } = fy_compiler::analyze(&data, Origin::Module(module.into()), self);
-
-    self.modules.insert(
-      module.into(),
-      ModuleState::Loaded(ModuleFile {
-        index,
-        namespace: namespace.clone(),
-        path,
-        source,
-      }),
-    );
-
-    Ok(namespace)
+    match &self.modules[module] {
+      ModuleState::Failed(failure)
+      | ModuleState::Loaded(ModuleFile {
+        failure: Some(failure),
+        ..
+      }) => Err(failure.clone()),
+      ModuleState::Loaded(file) => Ok(file.namespace.clone()),
+      ModuleState::Loading => Err(format!("`{module}` imports itself")),
+    }
   }
 
   fn intern(&mut self, name: &str) -> NameId {
@@ -151,7 +151,7 @@ impl Environment for Project<'_> {
 
   fn namespace(&self, module: &str) -> Option<&Namespace> {
     match self.modules.get(module)? {
-      ModuleState::Failed => None,
+      ModuleState::Failed(_) | ModuleState::Loading => None,
       ModuleState::Loaded(file) => Some(&file.namespace),
     }
   }

@@ -17,6 +17,30 @@ pub(crate) fn comment(source: &str, offset: usize) -> String {
   lines.join("\n")
 }
 
+pub(crate) fn forms<'a>(
+  module: &'a Module,
+  name: &'static str,
+) -> impl Iterator<Item = &'a [Datum]> {
+  module.data.iter().filter_map(move |datum| {
+    let DatumKind::Form(items) = &datum.kind else {
+      return None;
+    };
+
+    let (head, items) = items.split_first()?;
+
+    (head.kind == DatumKind::Symbol(name.into())).then_some(items)
+  })
+}
+
+pub(crate) fn imports(module: &Module) -> impl Iterator<Item = &str> {
+  forms(module, "import").filter_map(|items| match &items.first()?.kind {
+    DatumKind::Symbol(name) if !name.text.starts_with("host/") => {
+      Some(name.text.as_str())
+    }
+    _ => None,
+  })
+}
+
 pub(crate) fn markdown(signature: &str, description: &str) -> String {
   let code = format!("```fy\n{signature}\n```");
 
@@ -25,6 +49,10 @@ pub(crate) fn markdown(signature: &str, description: &str) -> String {
   } else {
     format!("{code}\n\n{description}")
   }
+}
+
+pub(crate) fn module_path(folder: &Path, module: &str) -> PathBuf {
+  folder.join(format!("{module}.fy"))
 }
 
 pub(crate) fn path(uri: &str) -> Option<PathBuf> {

@@ -10,7 +10,7 @@ use {
 
 pub(crate) struct Server {
   connection: Connection,
-  documents: BTreeMap<String, Document>,
+  workspace: Workspace,
 }
 
 impl Server {
@@ -61,6 +61,7 @@ impl Server {
     };
 
     let source = self
+      .workspace
       .documents
       .iter()
       .find(|(uri, _)| Self::document_path(uri) == path)
@@ -182,6 +183,7 @@ impl Server {
     let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
 
     let document = self
+      .workspace
       .documents
       .get(uri)
       .ok_or_else(|| format!("`{uri}` is not open"))?;
@@ -206,7 +208,7 @@ impl Server {
 
     let mut locations = Vec::new();
 
-    for (uri, document) in &self.documents {
+    for (uri, document) in &self.workspace.documents {
       let Some(program) = document.current() else {
         continue;
       };
@@ -232,7 +234,8 @@ impl Server {
         {
           let uri = params.text_document.uri;
 
-          if let Some(document) = self.documents.get_mut(uri.as_str()) {
+          if let Some(document) = self.workspace.documents.get_mut(uri.as_str())
+          {
             for change in params.content_changes {
               document.change(change, params.text_document.version);
             }
@@ -247,7 +250,7 @@ impl Server {
         {
           let uri = params.text_document.uri;
 
-          self.documents.remove(uri.as_str());
+          self.workspace.documents.remove(uri.as_str());
 
           self.refresh(uri)?;
         }
@@ -261,6 +264,7 @@ impl Server {
           } = params.text_document;
 
           self
+            .workspace
             .documents
             .insert(uri.as_str().into(), Document::new(text, version));
 
@@ -274,7 +278,7 @@ impl Server {
   }
 
   fn publish(&self, uri: lsp::Uri) -> Result {
-    let document = self.documents.get(uri.as_str());
+    let document = self.workspace.documents.get(uri.as_str());
 
     let params = lsp::PublishDiagnosticsParams {
       diagnostics: document.map_or_default(Document::diagnostics),
@@ -308,6 +312,7 @@ impl Server {
 
   fn refresh(&mut self, uri: lsp::Uri) -> Result {
     let mut stale = self
+      .workspace
       .documents
       .iter()
       .filter(|(other, document)| {
@@ -320,11 +325,11 @@ impl Server {
     stale.insert(0, uri.as_str().into());
 
     for uri in stale {
-      let program = self.documents.get(&uri).and_then(|document| {
-        document.analyze(functions::path(&uri).as_deref(), &self.documents)
+      let program = self.workspace.documents.get(&uri).and_then(|document| {
+        document.analyze(functions::path(&uri).as_deref(), &self.workspace)
       });
 
-      if let Some(document) = self.documents.get_mut(&uri) {
+      if let Some(document) = self.workspace.documents.get_mut(&uri) {
         document.set_program(program);
       }
 
@@ -345,9 +350,26 @@ impl Server {
       ..
     } = serde_json::from_value::<lsp::RenameParams>(params.clone())?;
 
-    let edits = document.rename(text_document_position.position, &new_name)?;
+    let edits = document.rename(
+      text_document_position.position,
+      &new_name,
+      functions::path(uri.as_str()).as_deref(),
+      &self.workspace,
+    )?;
 
     Ok(serde_json::json!({ "changes": { uri.as_str(): edits } }))
+  }
+
+  fn roots(params: &serde_json::Value) -> Vec<PathBuf> {
+    params["workspaceFolders"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .map(|folder| &folder["uri"])
+      .chain([&params["rootUri"]])
+      .filter_map(serde_json::Value::as_str)
+      .filter_map(functions::path)
+      .collect()
   }
 
   pub(crate) fn run() -> Result {
@@ -361,11 +383,15 @@ impl Server {
   }
 
   fn serve(connection: Connection) -> Result {
-    connection.initialize(serde_json::to_value(Self::capabilities())?)?;
+    let params =
+      connection.initialize(serde_json::to_value(Self::capabilities())?)?;
 
     let mut server = Self {
       connection,
-      documents: BTreeMap::new(),
+      workspace: Workspace {
+        documents: BTreeMap::new(),
+        roots: Self::roots(&params),
+      },
     };
 
     while let Ok(message) = server.connection.receiver.recv() {
@@ -407,6 +433,7 @@ impl Server {
 
   fn uri(&self, path: &Path) -> Result<lsp::Uri> {
     if let Some(uri) = self
+      .workspace
       .documents
       .keys()
       .find(|uri| Self::document_path(uri) == path)
@@ -697,7 +724,7 @@ mod tests {
       json!({
         "diagnostics": [
           {
-            "message": "module `nope` not found",
+            "message": "module `nope` was not found",
             "range": range((1, 8), (1, 12)),
             "severity": 1,
             "source": "fy",

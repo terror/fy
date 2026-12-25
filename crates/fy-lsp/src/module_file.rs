@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) struct ModuleFile {
+  pub(crate) failure: Option<String>,
   pub(crate) index: Index,
   pub(crate) namespace: Namespace,
   pub(crate) path: PathBuf,

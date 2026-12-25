@@ -2,6 +2,7 @@ use super::*;
 
 pub(crate) struct Program {
   errors: Vec<(Span, String, lsp::DiagnosticSeverity)>,
+  has_imports: bool,
   index: Index,
   modules: BTreeMap<String, ModuleFile>,
   names: Vec<(Span, Referent)>,
@@ -93,12 +94,7 @@ impl Program {
   }
 
   pub(crate) fn has_imports(&self) -> bool {
-    self.index.symbols.iter().any(|symbol| {
-      matches!(
-        symbol.kind,
-        SymbolKind::Imported { .. } | SymbolKind::Module { .. }
-      )
-    })
+    self.has_imports
   }
 
   pub(crate) fn hover(&self, offset: usize) -> Option<(String, Span)> {
@@ -159,9 +155,9 @@ impl Program {
     module: &Module,
     source: String,
     path: Option<&Path>,
-    documents: &BTreeMap<String, Document>,
+    workspace: &Workspace,
   ) -> Self {
-    let mut project = Project::new(documents, path);
+    let mut project = Project::new(workspace, path, module);
 
     let Analysis {
       errors,
@@ -178,7 +174,7 @@ impl Program {
         !matches!(
           &error.kind,
           CompileErrorKind::NotExported { module, .. }
-            if !modules.contains_key(module)
+            if modules.get(module).is_none_or(|file| file.failure.is_some())
         )
       })
       .map(|error| {
@@ -224,6 +220,7 @@ impl Program {
 
     Self {
       errors,
+      has_imports: functions::imports(module).next().is_some(),
       index,
       modules,
       names,
@@ -246,6 +243,8 @@ impl Program {
     &self,
     offset: usize,
     name: &str,
+    path: Option<&Path>,
+    workspace: &Workspace,
   ) -> Result<Vec<Edit>, String> {
     let (symbol, _) = self.renameable(offset)?;
 
@@ -306,30 +305,21 @@ impl Program {
 
     let module = Parse::new(&renamed).module().ok_or_else(conflict)?;
 
-    let documents = BTreeMap::new();
+    let after = Self::new(&module, renamed, path, workspace);
 
-    let before = fy_compiler::analyze(
-      &Parse::new(&self.source).module().ok_or_else(conflict)?,
-      Origin::Main,
-      &mut Project::new(&documents, None),
-    );
-
-    let after = fy_compiler::analyze(
-      &module,
-      Origin::Main,
-      &mut Project::new(&documents, None),
-    );
-
-    let referents = |index: &Index| {
-      index
+    if self.errors.len() != after.errors.len()
+      || !self
+        .index
         .occurrences
         .iter()
-        .map(|occurrence| occurrence.referent.clone())
-        .collect::<Vec<Referent>>()
-    };
-
-    if before.errors.len() != after.errors.len()
-      || referents(&before.index) != referents(&after.index)
+        .map(|occurrence| &occurrence.referent)
+        .eq(
+          after
+            .index
+            .occurrences
+            .iter()
+            .map(|occurrence| &occurrence.referent),
+        )
     {
       return Err(conflict());
     }

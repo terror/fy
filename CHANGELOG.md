@@ -63,6 +63,8 @@
   it
 - The language server ignores a broken notification instead of stopping
 - The language server answers in a moment on files with thousands of lines
+- The language server finds modules where `fy` finds them, and reports files
+  that import each other in a circle
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

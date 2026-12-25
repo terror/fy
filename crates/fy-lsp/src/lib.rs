@@ -22,6 +22,7 @@ use {
     path::{Path, PathBuf},
   },
   text::Text,
+  workspace::Workspace,
 };
 
 mod builtin;
@@ -33,6 +34,7 @@ mod program;
 mod project;
 mod server;
 mod text;
+mod workspace;
 
 pub type Result<T = (), E = Box<dyn std::error::Error + Send + Sync>> =
   std::result::Result<T, E>;

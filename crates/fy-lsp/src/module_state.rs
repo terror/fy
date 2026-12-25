@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) enum ModuleState {
-  Failed,
+  Failed(String),
   Loaded(ModuleFile),
+  Loading,
 }

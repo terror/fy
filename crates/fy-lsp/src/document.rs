@@ -25,13 +25,13 @@ impl Document {
   pub(crate) fn analyze(
     &self,
     path: Option<&Path>,
-    documents: &BTreeMap<String, Self>,
+    workspace: &Workspace,
   ) -> Option<Program> {
     Some(Program::new(
       &self.parse.module()?,
       self.source().into(),
       path,
-      documents,
+      workspace,
     ))
   }
 
@@ -225,12 +225,14 @@ impl Document {
     &self,
     position: lsp::Position,
     name: &str,
+    path: Option<&Path>,
+    workspace: &Workspace,
   ) -> Result<Vec<lsp::TextEdit>, String> {
     Ok(
       self
         .current()
         .ok_or("fix the errors in this file first")?
-        .rename(self.offset(position), name)?
+        .rename(self.offset(position), name, path, workspace)?
         .into_iter()
         .map(|edit| lsp::TextEdit {
           new_text: edit.text,
