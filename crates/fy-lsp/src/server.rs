@@ -227,40 +227,45 @@ impl Server {
 
     match method.as_str() {
       notification::DidChangeTextDocument::METHOD => {
-        let params =
-          serde_json::from_value::<lsp::DidChangeTextDocumentParams>(params)?;
+        if let Ok(params) =
+          serde_json::from_value::<lsp::DidChangeTextDocumentParams>(params)
+        {
+          let uri = params.text_document.uri;
 
-        let uri = params.text_document.uri;
+          if let Some(document) = self.documents.get_mut(uri.as_str()) {
+            for change in params.content_changes {
+              document.change(change, params.text_document.version);
+            }
 
-        if let Some(document) = self.documents.get_mut(uri.as_str()) {
-          for change in params.content_changes {
-            document.change(change, params.text_document.version);
+            self.refresh(uri)?;
           }
+        }
+      }
+      notification::DidCloseTextDocument::METHOD => {
+        if let Ok(params) =
+          serde_json::from_value::<lsp::DidCloseTextDocumentParams>(params)
+        {
+          let uri = params.text_document.uri;
+
+          self.documents.remove(uri.as_str());
 
           self.refresh(uri)?;
         }
       }
-      notification::DidCloseTextDocument::METHOD => {
-        let uri =
-          serde_json::from_value::<lsp::DidCloseTextDocumentParams>(params)?
-            .text_document
-            .uri;
-
-        self.documents.remove(uri.as_str());
-
-        self.refresh(uri)?;
-      }
       notification::DidOpenTextDocument::METHOD => {
-        let lsp::TextDocumentItem {
-          text, uri, version, ..
-        } = serde_json::from_value::<lsp::DidOpenTextDocumentParams>(params)?
-          .text_document;
+        if let Ok(params) =
+          serde_json::from_value::<lsp::DidOpenTextDocumentParams>(params)
+        {
+          let lsp::TextDocumentItem {
+            text, uri, version, ..
+          } = params.text_document;
 
-        self
-          .documents
-          .insert(uri.as_str().into(), Document::new(text, version));
+          self
+            .documents
+            .insert(uri.as_str().into(), Document::new(text, version));
 
-        self.refresh(uri)?;
+          self.refresh(uri)?;
+        }
       }
       _ => {}
     }
@@ -661,6 +666,19 @@ mod tests {
         .message,
       "unknown method `foo`"
     );
+
+    client.finish();
+  }
+
+  #[test]
+  fn invalid_notifications_are_ignored() {
+    let client = Client::new();
+
+    for method in ["didChange", "didClose", "didOpen"] {
+      client.notify(&format!("textDocument/{method}"), json!({}));
+    }
+
+    client.open("");
 
     client.finish();
   }

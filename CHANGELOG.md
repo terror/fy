@@ -61,6 +61,7 @@
 - `slice` explains what is wrong with a negative position
 - Renaming a name that a macro uses changes the macro too, instead of breaking
   it
+- The language server ignores a broken notification instead of stopping
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
