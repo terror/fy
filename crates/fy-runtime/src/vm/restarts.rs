@@ -1,0 +1,369 @@
+use {super::*, pretty_assertions::assert_eq, std::cell::RefCell};
+
+struct Operator<F>(RefCell<F>);
+
+impl<F: FnMut(&mut Scope, Option<(&Error, &[Call])>) -> Restart> Monitor
+  for Operator<F>
+{
+  fn pause(&self, scope: &mut Scope, error: &Error, calls: &[Call]) -> Restart {
+    self.0.borrow_mut()(scope, Some((error, calls)))
+  }
+
+  fn poll(&self, scope: &mut Scope) {
+    self.0.borrow_mut()(scope, None);
+  }
+}
+
+fn run(
+  source: &str,
+  mut pause: impl FnMut(&mut Scope, &Error, &[Call]) -> Restart + 'static,
+) -> Result<String, String> {
+  let mut vm = Vm::stress();
+
+  vm.attach(Operator(RefCell::new(
+    move |scope: &mut Scope, paused: Option<(&Error, &[Call])>| match paused {
+      None => Restart::Abort,
+      Some((error, calls)) => pause(scope, error, calls),
+    },
+  )));
+
+  let result = vm
+    .scope(|scope| scope.run("foo", source).map(|value| scope.display(value)));
+
+  assert!(vm.frames.is_empty());
+  assert_eq!(vm.store.roots, []);
+
+  result.map_err(|error| error.to_string())
+}
+
+#[test]
+fn abort() {
+  let count = Rc::new(Cell::new(0));
+
+  let pauses = count.clone();
+
+  assert_eq!(
+    run(
+      "(define (f) (+ 1 nil)) (define (g) (f) 1) (g)",
+      move |_, _, _| {
+        pauses.update(|count| count + 1);
+        Restart::Abort
+      }
+    ),
+    Err("foo:1:13: expected number, found nil".into())
+  );
+
+  assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn interrupts() {
+  let interrupt = Interrupt::default();
+
+  interrupt.trigger();
+
+  let mut vm = Vm::new();
+
+  vm.scope(|scope| {
+    assert_eq!(
+      scope
+        .interruptible(&interrupt, |scope| {
+          scope
+            .run("foo", "(try (while true) (catch _ => 1))")
+            .map(|_| ())
+        })
+        .unwrap_err()
+        .to_string(),
+      "interrupted"
+    );
+  });
+
+  assert!(!vm.metered);
+}
+
+#[test]
+fn interrupts_stop_single_steps() {
+  let interrupt = Interrupt::default();
+
+  let mut vm = Vm::new();
+
+  vm.scope(|scope| {
+    let value = scope
+      .run(
+        "foo",
+        "(let loop (n 20 x [1]) (if (= n 0) x (loop (- n 1) [x x])))",
+      )
+      .unwrap();
+
+    interrupt.trigger();
+
+    let string = scope.global("string").unwrap();
+
+    assert_eq!(
+      scope
+        .interruptible(&interrupt, |scope| scope.call(string, &[value]))
+        .unwrap_err()
+        .to_string(),
+      "interrupted"
+    );
+  });
+}
+
+#[test]
+fn invalid_restarts() {
+  let mut errors = Vec::new();
+
+  assert_eq!(
+    run(
+      "(define (f x) (+ x nil)) (define (g) (f 1) 1) (g)",
+      move |scope, error, calls| {
+        errors.push(error.to_string());
+
+        match errors.len() {
+          1 => Restart::Retry(2),
+          2 => Restart::Retry(3),
+          3 => {
+            scope.run("bar", "(define (f) 1)").unwrap();
+            Restart::Retry(0)
+          }
+          _ => {
+            assert_eq!(calls.len(), 3);
+
+            assert_eq!(
+              errors[1..],
+              [
+                "only a call to a function can be retried or returned from",
+                "only a call to a function can be retried or returned from",
+                "expected 0 arguments, found 1",
+              ]
+            );
+
+            Restart::Abort
+          }
+        }
+      }
+    ),
+    Err("foo:1:15: expected number, found nil".into())
+  );
+}
+
+#[test]
+fn modules() {
+  let mut vm = Vm::stress();
+
+  vm.loader(|_| {
+    Ok("(define (f) (g)) (define (g) (+ 1 nil)) (export f)".into())
+  });
+
+  vm.attach(Operator(RefCell::new(
+    |scope: &mut Scope, paused: Option<(&Error, &[Call])>| {
+      if let Some((_, [call, ..])) = paused {
+        scope
+          .evaluate(Context::Call(call), "bar", "(define (g) 2)")
+          .unwrap();
+      }
+
+      Restart::Retry(0)
+    },
+  )));
+
+  vm.scope(|scope| {
+    let value = scope.run("foo", "(import m) (m.f)").unwrap();
+
+    assert_eq!(scope.extract::<i64>(value).unwrap(), 2);
+
+    scope
+      .evaluate(Context::Module("m"), "bar", "(define (f) 3)")
+      .unwrap();
+
+    let value = scope.run("foo", "(m.f)").unwrap();
+
+    assert_eq!(scope.extract::<i64>(value).unwrap(), 3);
+
+    assert_eq!(
+      scope
+        .evaluate(Context::Module("n"), "bar", "1")
+        .unwrap_err()
+        .to_string(),
+      "module `n` was not found"
+    );
+  });
+}
+
+#[test]
+fn poll() {
+  let mut vm = Vm::new();
+
+  vm.attach(Operator(RefCell::new(
+    |scope: &mut Scope, _: Option<(&Error, &[Call])>| {
+      scope.run("bar", "(define (f) false)").unwrap();
+      Restart::Abort
+    },
+  )));
+
+  vm.fuel(Some(5000));
+
+  vm.scope(|scope| {
+    scope
+      .run("foo", "(define (f) true) (while (f))")
+      .map(|_| ())
+      .unwrap();
+  });
+
+  vm.detach();
+
+  assert!(vm.metered);
+}
+
+#[test]
+fn retry() {
+  #[track_caller]
+  fn case(source: &str, fix: &'static str, index: usize, expected: &str) {
+    assert_eq!(
+      run(source, move |scope, _, _| {
+        scope.run("bar", fix).unwrap();
+        Restart::Retry(index)
+      }),
+      Ok(expected.into()),
+      "{source}"
+    );
+  }
+
+  case(
+    "(define (f x) (+ x nil)) (define (g a) (+ 1 (f a))) (g 2)",
+    "(define (f x) (* x 10))",
+    0,
+    "21",
+  );
+  case(
+    "(define (f x) (+ x nil)) (define (g a) (+ 1 (f a))) (+ 1 (g 2))",
+    "(define (g a) a)",
+    1,
+    "3",
+  );
+  case(
+    "(define y nil) (define (f a & r b: c: 2) [a r b c (+ y 1)]) (f 1 [2] 3 b: 4)",
+    "(set! y 5)",
+    0,
+    "[1 [[2] 3] 4 2 6]",
+  );
+  case(
+    "(define y nil) (map [1 2] (fn (x) (+ x y)))",
+    "(set! y 1)",
+    0,
+    "[2 3]",
+  );
+  case(
+    "(define (f x y: 2) (set! x 3) (define (g) (set! y 4)) (g) (+ x nil)) (f 1)",
+    "(define (f x y: 5) [x y])",
+    0,
+    "[1 5]",
+  );
+  case(
+    "(struct A x) (define (f a) a.y) (f (A 1))",
+    "(define f .x)",
+    0,
+    "1",
+  );
+}
+
+#[test]
+fn returns() {
+  assert_eq!(
+    run(
+      "(define (f x) (+ x nil)) (define (g a) (+ 1 (f a))) (g 2)",
+      |scope, _, calls| {
+        let value = scope
+          .evaluate(Context::Call(&calls[0]), "bar", "(+ x 5)")
+          .unwrap();
+
+        Restart::Return(0, scope.root(value))
+      }
+    ),
+    Ok("8".into())
+  );
+}
+
+#[test]
+fn returns_from_other_vms_are_refused() {
+  let mut errors = Vec::new();
+
+  run("(define (f) (+ 1 nil)) (f)", move |_, error, _| {
+    errors.push(error.to_string());
+
+    if let [_, error] = errors.as_slice() {
+      assert_eq!(error, "a value belongs to a different VM");
+      return Restart::Abort;
+    }
+
+    Vm::new().scope(|scope| {
+      let value = scope.value("foo").unwrap();
+
+      Restart::Return(0, scope.root(value))
+    })
+  })
+  .unwrap_err();
+}
+
+#[test]
+fn unpaused() {
+  #[track_caller]
+  fn case(source: &str) {
+    run(source, |_, _, _| panic!("paused")).ok();
+  }
+
+  case("(+ 1 nil)");
+  case("(define (f) (+ 1 nil)) (try (f) (catch _ => 1))");
+  case("(define (f) (f) 1) (f)");
+  case("(define (f) foo)");
+}
+
+#[test]
+fn variables() {
+  #[track_caller]
+  fn case(source: &str, expected: &'static [(&'static str, &'static str)]) {
+    run(source, move |scope, _, calls| {
+      assert_eq!(
+        calls[0]
+          .variables
+          .iter()
+          .map(|Variable { name, value, .. }| (name.as_str(), value.as_str()))
+          .collect::<Vec<(&str, &str)>>(),
+        expected
+      );
+
+      for Variable { name, value, .. } in &calls[0].variables {
+        let actual = scope
+          .evaluate(Context::Call(&calls[0]), "bar", name)
+          .unwrap();
+
+        assert_eq!(scope.display(actual), *value);
+      }
+
+      Restart::Abort
+    })
+    .unwrap_err();
+  }
+
+  case(
+    "(define (f a b: 2) (let (c \"d\") (+ a nil))) (f 1)",
+    &[("a", "1"), ("b", "2"), ("c", "\"d\"")],
+  );
+  case(
+    "(define (f a) (let (b 1) b) (let (a 2 c 3) (+ a nil))) (f 1)",
+    &[("a", "2"), ("c", "3")],
+  );
+  case(
+    "(define (f a) (define b 1) (set! b 2) (define (g c) (+ b a c nil)) (g 3)) (f 1)",
+    &[("a", "1"), ("b", "2"), ("c", "3")],
+  );
+  case(
+    "(define (f [a & b]) (match b [c d] => (+ c nil))) (f [1 2 3])",
+    &[("a", "1"), ("b", "[2 3]"), ("c", "2"), ("d", "3")],
+  );
+  case("(define (f a) (define b (+ a nil)) b) (f 1)", &[("a", "1")]);
+  case(
+    "(define (f) (for (a [1 2]) (when (= a 2) (+ a nil)))) (f)",
+    &[("a", "2")],
+  );
+}

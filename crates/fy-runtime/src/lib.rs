@@ -67,6 +67,7 @@ use {
 
 #[cfg(feature = "jit")]
 use {
+  bridge::Bridge,
   fy_jit::{Exit, Host, Jit, Layout, Registers},
   tier::Tier,
 };
@@ -89,6 +90,8 @@ type Loader = Rc<dyn Fn(&str) -> Result<String>>;
 
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
+#[cfg(feature = "jit")]
+mod bridge;
 mod call;
 mod class;
 mod class_id;
@@ -96,7 +99,6 @@ mod collection;
 mod config;
 mod context;
 mod count;
-mod definitions;
 mod digest;
 mod entry;
 mod environment;
@@ -118,7 +120,6 @@ mod kind;
 mod library;
 mod loan;
 mod location;
-mod machine;
 mod member;
 mod meter;
 mod method;
@@ -135,7 +136,6 @@ mod present;
 mod printer;
 mod projection;
 mod recorder;
-mod recordings;
 mod restart;
 mod resumption;
 mod root;
