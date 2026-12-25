@@ -9,140 +9,252 @@ impl<E: Environment> Analyzer<'_, E> {
     }
   }
 
-  pub(super) fn quasiquote(&mut self, datum: &Datum) -> Result<ExpressionKind> {
-    match &datum.kind {
-      DatumKind::Form(items) | DatumKind::List(items) => {
-        Ok(ExpressionKind::List(
-          items
-            .iter()
-            .map(|item| match &item.kind {
-              DatumKind::Prefixed {
-                datum,
-                prefix: Prefix::Splice,
-              } => Ok((Argument::Spread, self.expression(datum))),
-              _ => Ok((
-                Argument::Positional,
-                Expression {
-                  kind: grow(|| self.quasiquote(item))?,
-                  span: item.span,
-                },
-              )),
-            })
-            .collect::<Result<Vec<(Argument, Expression)>>>()?,
-        ))
-      }
-      DatumKind::Prefixed {
-        datum,
-        prefix: Prefix::Unquote,
-      } => Ok(self.expression(datum).kind),
-      _ => Ok(ExpressionKind::Constant(self.quote(datum)?)),
+  fn list(items: Vec<(Argument, Expression)>) -> ExpressionKind {
+    let constant = items.iter().all(|(argument, expression)| {
+      *argument == Argument::Positional
+        && matches!(expression.kind, ExpressionKind::Constant(_))
+    });
+
+    if !constant {
+      return ExpressionKind::List(items);
     }
+
+    ExpressionKind::Constant(Literal::List(
+      items
+        .into_iter()
+        .filter_map(|(_, expression)| match expression.kind {
+          ExpressionKind::Constant(literal) => Some(literal),
+          _ => None,
+        })
+        .collect(),
+    ))
+  }
+
+  fn map(entries: Vec<(Literal, Expression)>) -> ExpressionKind {
+    let constant = entries
+      .iter()
+      .all(|(_, value)| matches!(value.kind, ExpressionKind::Constant(_)));
+
+    if !constant {
+      return ExpressionKind::Map(
+        entries
+          .into_iter()
+          .map(|(key, value)| (Some(key), value))
+          .collect(),
+      );
+    }
+
+    ExpressionKind::Constant(Literal::Map(
+      entries
+        .into_iter()
+        .filter_map(|(key, value)| match value.kind {
+          ExpressionKind::Constant(literal) => Some((key, literal)),
+          _ => None,
+        })
+        .collect(),
+    ))
+  }
+
+  pub(super) fn quasiquote(&mut self, datum: &Datum) -> Result<ExpressionKind> {
+    Ok(self.quoted(datum, Some(0))?.kind)
   }
 
   pub(super) fn quote(&mut self, datum: &Datum) -> Result<Literal> {
-    grow(|| self.quote_kind(datum))
+    match self.quoted(datum, None)?.kind {
+      ExpressionKind::Constant(literal) => Ok(literal),
+      kind => unreachable!("{kind:?} is not a constant"),
+    }
   }
 
-  fn quote_kind(&mut self, datum: &Datum) -> Result<Literal> {
-    let mut symbol =
-      |name: &str| Literal::Symbol(self.environment.intern(name));
+  fn quoted(
+    &mut self,
+    datum: &Datum,
+    level: Option<usize>,
+  ) -> Result<Expression> {
+    Ok(Expression {
+      kind: grow(|| self.quoted_kind(datum, level))?,
+      span: datum.span,
+    })
+  }
+
+  fn quoted_entry(
+    &mut self,
+    datum: &Datum,
+    level: Option<usize>,
+  ) -> Result<(Literal, Expression)> {
+    match &datum.kind {
+      DatumKind::Pair {
+        key,
+        value: Some(value),
+        ..
+      } => Ok((Self::key(key), self.quoted(value, level)?)),
+      _ => Self::fail(CompileErrorKind::MapEntry, datum.span),
+    }
+  }
+
+  fn quoted_item(
+    &mut self,
+    datum: &Datum,
+    level: Option<usize>,
+  ) -> Result<(Argument, Expression)> {
+    match &datum.kind {
+      DatumKind::Prefixed {
+        datum,
+        prefix: Prefix::Splice,
+      } if level == Some(0) => Ok((Argument::Spread, self.expression(datum))),
+      _ => Ok((Argument::Positional, self.quoted(datum, level)?)),
+    }
+  }
+
+  fn quoted_kind(
+    &mut self,
+    datum: &Datum,
+    level: Option<usize>,
+  ) -> Result<ExpressionKind> {
+    let span = datum.span;
+
+    let constant = ExpressionKind::Constant;
 
     Ok(match &datum.kind {
       DatumKind::Accessor(name) => {
-        Literal::List(vec![symbol("."), symbol(name)])
+        let name = self.quoted_symbol(name, span);
+        self.tagged(".", span, vec![name])
       }
-      DatumKind::Arm { pattern, result } => Literal::List(vec![
-        symbol("=>"),
-        self.quote(pattern)?,
-        self.quote(result)?,
-      ]),
-      DatumKind::Boolean(value) => Literal::Boolean(*value),
-      DatumKind::Ellipsis => symbol("..."),
-      DatumKind::Float(value) => Literal::Float(*value),
-      DatumKind::Form(items) | DatumKind::List(items) => Literal::List(
+      DatumKind::Arm { pattern, result } => {
+        let items =
+          vec![self.quoted(pattern, level)?, self.quoted(result, level)?];
+
+        self.tagged("=>", span, items)
+      }
+      DatumKind::Boolean(value) => constant(Literal::Boolean(*value)),
+      DatumKind::Ellipsis => self.quoted_symbol("...", span).kind,
+      DatumKind::Float(value) => constant(Literal::Float(*value)),
+      DatumKind::Form(items) | DatumKind::List(items) => Self::list(
         items
           .iter()
-          .map(|item| self.quote(item))
-          .collect::<Result<Vec<Literal>>>()?,
+          .map(|item| self.quoted_item(item, level))
+          .collect::<Result<Vec<(Argument, Expression)>>>()?,
       ),
-      DatumKind::Integer(value) => Literal::Integer(*value),
+      DatumKind::Integer(value) => constant(Literal::Integer(*value)),
       DatumKind::Map(items) => {
         Self::distinct_keys(items)?;
 
-        Literal::Map(
+        Self::map(
           items
             .iter()
-            .map(|item| match &item.kind {
-              DatumKind::Pair {
-                key,
-                value: Some(value),
-                ..
-              } => Ok((Self::key(key), self.quote(value)?)),
-              _ => Self::fail(CompileErrorKind::MapEntry, item.span),
-            })
-            .collect::<Result<Vec<(Literal, Literal)>>>()?,
+            .map(|item| self.quoted_entry(item, level))
+            .collect::<Result<Vec<(Literal, Expression)>>>()?,
         )
       }
-      DatumKind::Nil => Literal::Nil,
+      DatumKind::Nil => constant(Literal::Nil),
       DatumKind::Pair { key, value, .. } => {
-        let head = symbol(":");
-
         let key = match key {
-          Key::Integer(key) => Literal::Integer(*key),
-          Key::String(key) => Literal::String(key.clone()),
-          Key::Symbol(key) => symbol(&key.text),
+          Key::Integer(_) | Key::String(_) => Expression {
+            kind: constant(Self::key(key)),
+            span,
+          },
+          Key::Symbol(name) => self.quoted_symbol(&name.text, span),
         };
 
         let value = value
           .as_deref()
-          .map(|value| self.quote(value))
+          .map(|value| self.quoted(value, level))
           .transpose()?;
 
-        Literal::List([head, key].into_iter().chain(value).collect())
+        self.tagged(":", span, iter::once(key).chain(value).collect())
       }
       DatumKind::Path { fields, object } => {
-        let head = symbol(".");
+        let object = self.quoted(object, level)?;
 
-        let fields = fields
-          .iter()
-          .map(|field| symbol(field))
-          .collect::<Vec<Literal>>();
+        let items = iter::once(object)
+          .chain(fields.iter().map(|field| self.quoted_symbol(field, span)))
+          .collect();
 
-        let object = self.quote(object)?;
-
-        Literal::List([head, object].into_iter().chain(fields).collect())
+        self.tagged(".", span, items)
       }
       DatumKind::Prefixed { datum, prefix } => {
-        let head = symbol(match prefix {
-          Prefix::Quasiquote => "quasiquote",
-          Prefix::Quote => "quote",
-          Prefix::Splice => "unquote-splice",
-          Prefix::Unquote => "unquote",
-        });
-
-        Literal::List(vec![head, self.quote(datum)?])
+        self.quoted_prefix(datum, *prefix, level, span)?
       }
       DatumKind::Spread(datum) => {
-        Literal::List(vec![symbol("&"), self.quote(datum)?])
+        let datum = self.quoted(datum, level)?;
+        self.tagged("&", span, vec![datum])
       }
       DatumKind::String(segments) => match segments.as_slice() {
-        [] => Literal::String(String::new()),
-        [Segment::Text(text)] => Literal::String(text.clone()),
+        [] => constant(Literal::String(String::new())),
+        [Segment::Text(text)] => constant(Literal::String(text.clone())),
         segments => {
-          let head = symbol("interpolate");
-
           let segments = segments
             .iter()
             .map(|segment| match segment {
-              Segment::Hole(datum) => self.quote(datum),
-              Segment::Text(text) => Ok(Literal::String(text.clone())),
+              Segment::Hole(datum) => self.quoted(datum, level),
+              Segment::Text(text) => Ok(Expression {
+                kind: constant(Literal::String(text.clone())),
+                span,
+              }),
             })
-            .collect::<Result<Vec<Literal>>>()?;
+            .collect::<Result<Vec<Expression>>>()?;
 
-          Literal::List(iter::once(head).chain(segments).collect())
+          self.tagged("interpolate", span, segments)
         }
       },
-      DatumKind::Symbol(name) => symbol(&name.text),
+      DatumKind::Symbol(name) => self.quoted_symbol(&name.text, span).kind,
     })
+  }
+
+  fn quoted_prefix(
+    &mut self,
+    datum: &Datum,
+    prefix: Prefix,
+    level: Option<usize>,
+    span: Span,
+  ) -> Result<ExpressionKind> {
+    let (name, level) = match (prefix, level) {
+      (Prefix::Quasiquote, level) => {
+        ("quasiquote", level.map(|level| level + 1))
+      }
+      (Prefix::Quote, level) => ("quote", level),
+      (Prefix::Splice, Some(0)) => {
+        return Self::fail(
+          CompileErrorKind::Unexpected {
+            text: prefix.text(),
+          },
+          span,
+        );
+      }
+      (Prefix::Splice, level) => {
+        ("unquote-splice", level.map(|level| level - 1))
+      }
+      (Prefix::Unquote, Some(0)) => return Ok(self.expression(datum).kind),
+      (Prefix::Unquote, level) => ("unquote", level.map(|level| level - 1)),
+    };
+
+    let datum = self.quoted(datum, level)?;
+
+    Ok(self.tagged(name, span, vec![datum]))
+  }
+
+  fn quoted_symbol(&mut self, name: &str, span: Span) -> Expression {
+    Expression {
+      kind: ExpressionKind::Constant(Literal::Symbol(
+        self.environment.intern(name),
+      )),
+      span,
+    }
+  }
+
+  fn tagged(
+    &mut self,
+    name: &str,
+    span: Span,
+    items: Vec<Expression>,
+  ) -> ExpressionKind {
+    let head = self.quoted_symbol(name, span);
+
+    Self::list(
+      iter::once(head)
+        .chain(items)
+        .map(|item| (Argument::Positional, item))
+        .collect(),
+    )
   }
 }

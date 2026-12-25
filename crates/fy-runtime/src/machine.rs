@@ -1592,6 +1592,21 @@ mod tests {
         .as_str(),
       "[1 2 2 3 a]",
     );
+    for (source, expected) in [
+      ("{a: ,x}", "{a: 1}"),
+      ("(a & ,x)", "[a [& 1]]"),
+      ("(a: ,x)", "[[: a 1]]"),
+      ("(,x => [,x])", "[[=> 1 [1]]]"),
+      ("(,x).a", "[. [1] a]"),
+      ("(a ',x)", "[a [quote 1]]"),
+      ("\"{(f ,x)}\"", "[interpolate [f 1]]"),
+      ("(~(,x ,,x))", "[[quasiquote [[unquote x] [unquote 1]]]]"),
+    ] {
+      case(
+        &format!("(define x 1) ~{source}").replace('~', "`"),
+        expected,
+      );
+    }
     case(
       "[(quote a) .b print (fn () 1) sort]",
       "[a .b <print> <fn> <sort>]",

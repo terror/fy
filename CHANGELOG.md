@@ -89,6 +89,8 @@
   longer clashes with a variable of yours
 - Nested macros no longer use memory that grows with how deep they are
 - A quoted map, or `with`, that gives a key twice is an error, as in any other map
+- `,` works everywhere inside a `` ` `` template: in maps, labels, paths, strings and
+  after `&`
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

@@ -809,6 +809,7 @@ mod tests {
       case(source, "a:", "this key is given more than once");
     }
     case("([1] 2)", "[1]", "lists and maps can't be called");
+    case("`{a: ,@[1]}", ",@[1]", "~,@~ can't be used here");
     case("()", "()", "~()~ has nothing to call");
     case("(export x)", "x", "~x~ is not defined");
     case(
