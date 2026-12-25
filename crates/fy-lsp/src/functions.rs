@@ -32,6 +32,10 @@ pub(crate) fn forms<'a>(
   })
 }
 
+fn has_drive(path: &str) -> bool {
+  matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+}
+
 pub(crate) fn imports(module: &Module) -> impl Iterator<Item = &str> {
   forms(module, "import").filter_map(|items| match &items.first()?.kind {
     DatumKind::Symbol(name) if !name.text.starts_with("host/") => {
@@ -71,12 +75,27 @@ pub(crate) fn path(uri: &str) -> Option<PathBuf> {
     }
   }
 
-  Some(String::from_utf8(bytes).ok()?.into())
+  let path = String::from_utf8(bytes).ok()?;
+
+  Some(
+    path
+      .strip_prefix('/')
+      .filter(|path| has_drive(path))
+      .unwrap_or(&path)
+      .into(),
+  )
 }
 
 pub(crate) fn uri(path: &Path) -> Option<lsp::Uri> {
+  let path = path.to_str()?;
+
+  let path = if has_drive(path) {
+    format!("/{}", path.replace('\\', "/"))
+  } else {
+    path.into()
+  };
+
   let path = path
-    .to_str()?
     .bytes()
     .map(|byte| match byte {
       b'-' | b'.' | b'/' | b'_' | b'~' => char::from(byte).to_string(),
@@ -118,12 +137,22 @@ mod tests {
 
   #[test]
   fn uris() {
-    let path = PathBuf::from("/foo bar/ō.fy");
+    #[track_caller]
+    fn case(path: &str, expected: &str, parsed: &str) {
+      let uri = uri(Path::new(path)).unwrap();
 
-    let uri = uri(&path).unwrap();
+      assert_eq!(uri.as_str(), expected);
+      assert_eq!(super::path(uri.as_str()), Some(parsed.into()));
+    }
 
-    assert_eq!(uri.as_str(), "file:///foo%20bar/%C5%8D.fy");
-    assert_eq!(super::path(uri.as_str()), Some(path));
+    case(
+      "/foo bar/ō.fy",
+      "file:///foo%20bar/%C5%8D.fy",
+      "/foo bar/ō.fy",
+    );
+    case(r"C:\foo\bar.fy", "file:///C%3A/foo/bar.fy", "C:/foo/bar.fy");
+
+    assert_eq!(super::path("file:///c:/foo"), Some("c:/foo".into()));
     assert_eq!(super::path("untitled:foo"), None);
   }
 
