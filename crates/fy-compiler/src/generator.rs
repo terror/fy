@@ -102,6 +102,12 @@ impl<'a, E: Environment> Generator<'a, E> {
         self.bind(pattern);
       }
       ExpressionKind::Constant(_) => {}
+      ExpressionKind::Fold {
+        arguments,
+        operator,
+      } => {
+        self.fold(arguments, operator, Target::Stack);
+      }
       ExpressionKind::For {
         body,
         list,
@@ -305,6 +311,12 @@ impl<'a, E: Environment> Generator<'a, E> {
         }
 
         self.constant(&Literal::Nil);
+      }
+      ExpressionKind::Fold {
+        arguments,
+        operator,
+      } => {
+        self.fold(arguments, operator, Target::Stack);
       }
       ExpressionKind::Global(index) => {
         self.emit(Instruction::Global(index));
@@ -523,6 +535,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       let simple = match &expression.kind {
         ExpressionKind::Binary { .. }
         | ExpressionKind::Constant(_)
+        | ExpressionKind::Fold { .. }
         | ExpressionKind::Intrinsic { .. } => true,
         ExpressionKind::Variable(variable) => this.is_local(variable),
         _ => false,

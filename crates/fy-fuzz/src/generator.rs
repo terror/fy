@@ -219,8 +219,13 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn integer(&mut self, depth: usize) -> String {
-    match self.choose(12) {
+    match self.choose(13) {
       10 => self.call("length", &[Kind::Map], depth),
+      11 => {
+        let name = ["*", "+", "-"][self.choose(3)];
+        let count = self.choose(3) + 3;
+        self.call(name, &vec![Kind::Integer; count], depth)
+      }
       0 => self.call("+", &[Kind::Integer, Kind::Integer], depth),
       1 => self.call("-", &[Kind::Integer, Kind::Integer], depth),
       2 => self.call("*", &[Kind::Integer, Kind::Integer], depth),

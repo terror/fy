@@ -19,6 +19,10 @@ impl<E: Environment> Generator<'_, E> {
           operator,
           right,
         } => this.binary(*left, operator, *right, Target::Local(to)),
+        ExpressionKind::Fold {
+          arguments,
+          operator,
+        } => this.fold(arguments, operator, Target::Local(to)),
         ExpressionKind::Intrinsic {
           arguments,
           intrinsic,
@@ -107,6 +111,42 @@ impl<E: Environment> Generator<'_, E> {
     });
   }
 
+  pub(super) fn fold(
+    &mut self,
+    arguments: Vec<Expression>,
+    operator: Operator,
+    to: Target,
+  ) {
+    self.temporary(|this| {
+      let mut terms = arguments
+        .into_iter()
+        .map(|argument| this.term(argument))
+        .collect::<Vec<Term>>();
+
+      let last = terms.pop().unwrap();
+
+      let total = this.slot();
+
+      let mut terms = terms.into_iter();
+
+      let mut left = terms.next().unwrap();
+
+      for right in terms {
+        let to = Short::new(total).map_or(Target::Stack, Target::Local);
+
+        this.step(left, operator, right, to);
+
+        if let Target::Stack = to {
+          this.emit(Instruction::Store(total));
+        }
+
+        left = Term::Slot(total);
+      }
+
+      this.step(left, operator, last, to);
+    });
+  }
+
   pub(super) fn intrinsic(
     &mut self,
     arguments: Vec<Expression>,
@@ -157,7 +197,9 @@ impl<E: Environment> Generator<'_, E> {
       ExpressionKind::Variable(variable) if self.is_local(&variable) => {
         self.local(variable.slot())
       }
-      ExpressionKind::Binary { .. } | ExpressionKind::Intrinsic { .. }
+      ExpressionKind::Binary { .. }
+      | ExpressionKind::Fold { .. }
+      | ExpressionKind::Intrinsic { .. }
         if Short::new(self.next).is_some() =>
       {
         let slot = self.next;
@@ -208,5 +250,44 @@ impl<E: Environment> Generator<'_, E> {
     };
 
     (left, self.operand(right))
+  }
+
+  fn step(&mut self, left: Term, operator: Operator, right: Term, to: Target) {
+    let left = self.term_operand(left);
+    let right = self.term_operand(right);
+
+    self.emit(Instruction::Binary {
+      left,
+      operator,
+      right,
+      to,
+    });
+  }
+
+  fn term(&mut self, expression: Expression) -> Term {
+    match &expression.kind {
+      ExpressionKind::Constant(literal) => {
+        Term::Constant(self.environment.constant(literal))
+      }
+      ExpressionKind::Variable(variable)
+        if !variable.assigned.get() && self.is_local(variable) =>
+      {
+        Term::Slot(variable.slot())
+      }
+      _ => {
+        let slot = self.next;
+
+        self.assign(expression, slot);
+
+        Term::Slot(self.slot())
+      }
+    }
+  }
+
+  fn term_operand(&mut self, term: Term) -> Operand {
+    match term {
+      Term::Constant(constant) => self.operand_constant(constant),
+      Term::Slot(slot) => self.local(slot),
+    }
   }
 }

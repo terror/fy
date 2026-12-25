@@ -21,6 +21,8 @@
 
 - The garbage collector looks at new values first, so a script that holds a lot
   of data pauses far less often
+- Arithmetic with three or more arguments, such as `(* 2 x y)`, is as fast as
+  writing it out in pairs
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

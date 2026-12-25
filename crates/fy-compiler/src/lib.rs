@@ -34,6 +34,7 @@ use {
     slice,
     sync::Arc,
   },
+  term::Term,
   variable::Variable,
   verifier::Verifier,
   verifier_state::VerifierState,
@@ -144,6 +145,7 @@ mod symbol;
 mod symbol_kind;
 mod table;
 mod target;
+mod term;
 #[cfg(test)]
 mod test_environment;
 mod transformer;

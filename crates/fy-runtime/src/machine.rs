@@ -698,6 +698,12 @@ mod tests {
     case("(+ 1 2 3.5)", "6.5");
     case("(- 5)", "-5");
     case("(- 10 1 2)", "7");
+    case("(- 10 1 2 (* 1 3))", "4");
+    case("(* 2 (+ 1 1 1) (- 9 1 1) 1)", "42");
+    case("(+ -0.0 -0.0 -0.0)", "-0.0");
+    case("(+ & [-0.0 -0.0 -0.0])", "-0.0");
+    case("(let (x 1) (+ x (begin (set! x 5) x) x))", "11");
+    case("(try (+ 1 nil (raise \"foo\")) (catch e => e))", "\"foo\"");
     case("(* 2 3 4)", "24");
     case("(/ 6 3)", "2.0");
     case("(/ 2)", "0.5");
@@ -862,6 +868,7 @@ mod tests {
     error("(+ 1 \"a\")", "foo:1:1: expected number, found string");
     error("(* 9223372036854775807 2)", "foo:1:1: integer overflow");
     error("(/ 1 0)", "foo:1:1: division by zero");
+    error("(* 1 2 nil)", "foo:1:1: expected number, found nil");
     error("(1 2)", "foo:1:1: expected function, found integer");
     error("((fn (a) a))", "foo:1:1: expected 1 argument, found 0");
     error(

@@ -315,7 +315,14 @@ impl Vm {
 
     for (operator, identity) in [(Operator::Add, 0), (Operator::Multiply, 1)] {
       self.builtin(operator.name(), move |scope, arguments| {
-        let total = scope.value(identity)?;
+        let (total, arguments) = match arguments {
+          [] | [_] => (scope.value(identity)?, arguments),
+          [first, arguments @ ..] => {
+            let first = scope.resolve(*first);
+
+            (scope.push(first), arguments)
+          }
+        };
 
         for argument in arguments {
           let (left, right) = (scope.resolve(total), scope.resolve(*argument));

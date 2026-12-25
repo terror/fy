@@ -107,7 +107,11 @@ impl Interpreter {
 
   fn builtin(&mut self, name: &str, arguments: &[Value]) -> Result<Value> {
     Ok(match (name, arguments) {
-      ("*" | "+" | "-", [left, right]) => Self::arithmetic(name, left, right)?,
+      ("*" | "+" | "-", [first, second, rest @ ..]) => iter::once(second)
+        .chain(rest)
+        .try_fold(first.clone(), |total, value| {
+          Self::arithmetic(name, &total, value)
+        })?,
       ("<" | "<=" | ">" | ">=", [left, right]) => {
         Value::Boolean(Self::ordered(name, left, right)?)
       }

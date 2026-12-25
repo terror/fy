@@ -43,6 +43,10 @@ pub(crate) enum ExpressionKind {
     once: bool,
     value: Box<Expression>,
   },
+  Fold {
+    arguments: Vec<Expression>,
+    operator: Operator,
+  },
   For {
     body: Box<Expression>,
     list: Box<Expression>,

@@ -178,18 +178,24 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     if let DatumKind::Symbol(name) = &function.kind
       && let Some(operator) = Operator::from_name(&name.text)
-      && let [left, right] = arguments
-      && ![left, right].iter().any(|datum| {
+      && (arguments.len() == 2 || arguments.len() > 2 && operator.is_variadic())
+      && !arguments.iter().any(|datum| {
         matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
       })
       && self.is_builtin(name)
     {
       self.occurrence(name, function.span, false);
 
-      return Ok(ExpressionKind::Binary {
-        left: self.expression(left).into(),
-        operator,
-        right: self.expression(right).into(),
+      return Ok(match arguments {
+        [left, right] => ExpressionKind::Binary {
+          left: self.expression(left).into(),
+          operator,
+          right: self.expression(right).into(),
+        },
+        _ => ExpressionKind::Fold {
+          arguments: self.expressions(arguments),
+          operator,
+        },
       });
     }
 

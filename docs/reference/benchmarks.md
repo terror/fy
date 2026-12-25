@@ -6,7 +6,7 @@ The same small programs, written for four languages you can put inside a Rust pr
 | --- | ---: | ---: | ---: | ---: |
 | `fib`: function calls | 25.89 ms | 35.66 ms | 184.25 ms | 6.57 ms |
 | `loop`: whole numbers | 21.47 ms | 95.78 ms | 145.83 ms | 6.06 ms |
-| `mandelbrot`: decimals | 19.98 ms | 62.08 ms | 116.84 ms | 3.92 ms |
+| `mandelbrot`: decimals | 13.69 ms | 62.08 ms | 116.84 ms | 3.92 ms |
 | `closures` | 17.77 ms | 42.23 ms | 103.09 ms | 4.19 ms |
 | `queens`: search | 1.25 ms | 2.51 ms | 4.89 ms | 0.32 ms |
 | `lists`: map, filter, fold | 19.14 ms | 20.66 ms | 77.29 ms | 2.29 ms |
