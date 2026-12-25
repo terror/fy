@@ -44,6 +44,7 @@
   interrupted
 - Large values are cut short in error messages
 - Functions used as map keys are still found after a garbage collection
+- Spreading large maps and splitting long strings stay within the memory limit
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

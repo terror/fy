@@ -239,32 +239,59 @@ impl Vm {
       return self.allocate_map(&values);
     }
 
-    let mut map = map;
+    let target = self.roots.len();
+
+    self.roots.push(map);
 
     for (index, entry) in entries.iter().enumerate() {
       let value = self.roots[start + index];
 
-      map = match entry {
-        MapEntry::Key(key) => self.map_put(map, self.constants[*key], value)?,
+      match entry {
+        MapEntry::Key(key) => {
+          self.put_at(target, self.constants[*key], value)?;
+        }
         MapEntry::Spread => {
           self.map_kind(value)?;
 
-          if self.length(map)? == 0 {
-            value
+          if self.length(self.roots[target])? == 0 {
+            self.roots[target] = value;
           } else {
-            self
-              .map_entries(value)?
-              .into_owned()
-              .chunks(2)
-              .try_fold(map, |map, entry| {
-                self.map_put(map, entry[0], entry[1])
-              })?
+            self.spread_at(target, value)?;
           }
         }
-      };
+      }
     }
 
-    Ok(map)
+    Ok(self.pop())
+  }
+
+  fn put_at(&mut self, target: usize, key: Value, value: Value) -> Result {
+    self.roots.extend([key, value]);
+
+    self.reserve(Self::MAP_WORDS)?;
+
+    let value = self.pop();
+    let key = self.pop();
+
+    self.roots[target] = self.map_put(self.roots[target], key, value)?;
+
+    Ok(())
+  }
+
+  fn spread_at(&mut self, target: usize, map: Value) -> Result {
+    let entries = self.map_entries(map)?.into_owned();
+
+    let start = self.roots.len();
+
+    self.roots.extend(entries);
+
+    for index in (start..self.roots.len()).step_by(2) {
+      self.put_at(target, self.roots[index], self.roots[index + 1])?;
+    }
+
+    self.roots.truncate(start);
+
+    Ok(())
   }
 
   pub(super) fn with(&mut self, entries: &[MapEntry]) -> Result<Value> {

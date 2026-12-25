@@ -1458,6 +1458,25 @@ mod tests {
   }
 
   #[test]
+  fn merges_stay_within_memory() {
+    let mut vm = Vm::new();
+
+    vm.memory(Some(1 << 20));
+
+    vm.scope(|scope| {
+      scope
+        .run(
+          "foo",
+          "(define (f start) (fold (range start (+ start 2000)) {} (fn (m i) (put m i i))))
+           (let (a (f 0) b (f 2000)) {& a & b})",
+        )
+        .unwrap();
+
+      assert!(scope.vm.heap.size() <= scope.vm.memory);
+    });
+  }
+
+  #[test]
   fn modules() {
     let mut vm = Vm::stress();
 

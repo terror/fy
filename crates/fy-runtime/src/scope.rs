@@ -531,6 +531,26 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|_| ())
   }
 
+  pub(crate) fn strings<'a>(
+    &mut self,
+    items: impl Clone + Iterator<Item = &'a str>,
+  ) -> Result<Handle<'scope>> {
+    let words = items
+      .clone()
+      .map(|item| Header::Pair.size() + Header::String(item.len()).size())
+      .sum();
+
+    self.vm.reserve(words)?;
+
+    let items = items
+      .map(|item| self.vm.heap.allocate(Object::String(item)))
+      .collect::<Vec<Value>>();
+
+    let list = self.vm.list(&items);
+
+    Ok(self.push(list))
+  }
+
   pub(crate) fn unexpected_kind(
     &self,
     expected: Kind,

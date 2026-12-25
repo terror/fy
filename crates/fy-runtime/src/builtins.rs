@@ -413,8 +413,16 @@ impl Vm {
   }
 
   fn load_strings(&mut self) {
-    self.builtin_function("characters", |text: String| {
-      text.chars().map(String::from).collect::<Vec<String>>()
+    self.builtin("characters", |scope, arguments| {
+      let [text] = crate::arguments(arguments)?;
+
+      let text = scope.extract::<String>(text)?;
+
+      scope.strings(
+        text
+          .char_indices()
+          .map(|(start, c)| &text[start..start + c.len_utf8()]),
+      )
     });
 
     self.builtin_function("ends-with?", |text: String, suffix: String| {
@@ -460,11 +468,13 @@ impl Vm {
       Ok::<String, Error>(text.chars().skip(start).take(end - start).collect())
     });
 
-    self.builtin_function("split", |text: String, separator: String| {
-      text
-        .split(&separator)
-        .map(String::from)
-        .collect::<Vec<String>>()
+    self.builtin("split", |scope, arguments| {
+      let [text, separator] = crate::arguments(arguments)?;
+
+      let text = scope.extract::<String>(text)?;
+      let separator = scope.extract::<String>(separator)?;
+
+      scope.strings(text.split(&separator))
     });
 
     self.builtin_function("starts-with?", |text: String, prefix: String| {
@@ -491,11 +501,12 @@ impl Vm {
 
     self.builtin_function("uppercase", |text: String| text.to_uppercase());
 
-    self.builtin_function("words", |text: String| {
-      text
-        .split_whitespace()
-        .map(String::from)
-        .collect::<Vec<String>>()
+    self.builtin("words", |scope, arguments| {
+      let [text] = crate::arguments(arguments)?;
+
+      let text = scope.extract::<String>(text)?;
+
+      scope.strings(text.split_whitespace())
     });
   }
 }
