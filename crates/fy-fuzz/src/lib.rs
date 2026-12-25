@@ -18,7 +18,7 @@ use {
     fmt::{self, Display, Formatter},
     io::{self, Write},
     iter,
-    rc::Rc,
+    rc::{Rc, Weak},
     slice, str,
   },
   value::Value,

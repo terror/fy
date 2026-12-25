@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) struct Interpreter {
+  frames: Vec<Weak<Frame>>,
   output: String,
   steps: usize,
 }
@@ -343,6 +344,12 @@ impl Interpreter {
     }
   }
 
+  fn closure(&mut self, closure: Closure) -> Value {
+    self.frames.push(Rc::downgrade(&closure.frame));
+
+    Value::Function(Rc::new(closure))
+  }
+
   fn evaluate(&mut self, datum: &Datum, frame: &Rc<Frame>) -> Result<Value> {
     self.charge(1)?;
 
@@ -428,11 +435,11 @@ impl Interpreter {
         if let DatumKind::Form(items) = &target.kind {
           frame.define(
             Self::symbol(&items[0]),
-            Value::Function(Rc::new(Closure {
+            self.closure(Closure {
               body: body.to_vec(),
               frame: frame.clone(),
               parameters: items[1..].to_vec(),
-            })),
+            }),
           );
         } else {
           let value = self.evaluate(&body[0], frame)?;
@@ -441,11 +448,11 @@ impl Interpreter {
 
         Value::Nil
       }
-      ("fn", [parameters, body @ ..]) => Value::Function(Rc::new(Closure {
+      ("fn", [parameters, body @ ..]) => self.closure(Closure {
         body: body.to_vec(),
         frame: frame.clone(),
         parameters: Self::items(parameters).to_vec(),
-      })),
+      }),
       ("for", [binding, body @ ..]) => {
         let [name, list] = Self::items(binding) else {
           unreachable!("loops have one binding");
@@ -551,11 +558,11 @@ impl Interpreter {
       .map(|value| self.evaluate(value, &frame))
       .collect::<Result<Vec<Value>>>()?;
 
-    let function = Value::Function(Rc::new(Closure {
+    let function = self.closure(Closure {
       body: body.to_vec(),
       frame: frame.clone(),
       parameters: names,
-    }));
+    });
 
     if let Some(name) = name {
       frame.define(&name.text, function.clone());
@@ -702,11 +709,16 @@ impl Interpreter {
 
   pub(crate) fn run(data: &[Datum]) -> Option<(Result<Value, String>, String)> {
     let mut interpreter = Self {
+      frames: Vec::new(),
       output: String::new(),
       steps: 0,
     };
 
     let result = interpreter.sequence(data, &Rc::default());
+
+    for frame in interpreter.frames.iter().filter_map(Weak::upgrade) {
+      frame.clear();
+    }
 
     (interpreter.steps <= Self::LIMIT).then_some((
       result.map_err(|raised| raised.message()),

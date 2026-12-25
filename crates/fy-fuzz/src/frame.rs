@@ -23,6 +23,14 @@ impl Frame {
     })
   }
 
+  pub(crate) fn clear(&self) {
+    drop(self.variables.take());
+
+    if let Some(parent) = &self.parent {
+      parent.clear();
+    }
+  }
+
   pub(crate) fn define(&self, name: &str, value: Value) {
     self.variables.borrow_mut().insert(name.into(), value);
   }
