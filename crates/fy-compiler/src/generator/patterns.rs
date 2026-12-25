@@ -27,27 +27,6 @@ impl<E: Environment> Generator<'_, E> {
       .collect()
   }
 
-  pub(super) fn bind(&mut self, pattern: Pattern) {
-    if let Pattern::Variable(variable) = pattern {
-      self.store(&variable);
-      return;
-    }
-
-    let slot = self.slot();
-
-    self.emit(Instruction::Store(slot));
-
-    self.destructure(pattern, slot);
-  }
-
-  pub(super) fn declare(&mut self, variables: &[Rc<Variable>]) {
-    for variable in variables {
-      let slot = self.slot();
-
-      variable.slot.set(Some(slot));
-    }
-  }
-
   pub(super) fn destructure(&mut self, pattern: Pattern, slot: Slot) {
     let mut failures = Vec::new();
 
@@ -64,6 +43,137 @@ impl<E: Environment> Generator<'_, E> {
     self.emit(Instruction::NoMatch(slot));
 
     self.patch(end);
+  }
+
+  fn list_pattern(
+    &mut self,
+    items: Vec<Pattern>,
+    rest: Option<Box<Pattern>>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    let list = if items.is_empty() {
+      if rest.is_some() {
+        self.emit(Instruction::Load(slot));
+        self.emit(Instruction::IsList);
+        failures.push(self.jump_if_false(Operand::Stack));
+      }
+
+      slot
+    } else {
+      let list = self.slot();
+
+      self.emit(Instruction::Load(slot));
+      self.emit(Instruction::Store(list));
+
+      list
+    };
+
+    for item in items {
+      let first = match &item {
+        Pattern::Variable(variable) if !variable.is_boxed() => variable.slot(),
+        _ => self.slot(),
+      };
+
+      failures.push(self.jump(Instruction::Split {
+        first,
+        list,
+        target: Address::UNPATCHED,
+      }));
+
+      match item {
+        Pattern::Variable(variable) if !variable.is_boxed() => {
+          self.live(&variable);
+        }
+        item => self.pattern(item, first, failures),
+      }
+    }
+
+    let rest = rest.map_or_else(
+      || Pattern::Constant(Literal::List(Vec::new())),
+      |rest| *rest,
+    );
+
+    self.pattern(rest, list, failures);
+  }
+
+  fn map_pattern(
+    &mut self,
+    entries: Vec<(Literal, Pattern)>,
+    rest: Option<Box<Pattern>>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    self.emit(Instruction::Load(slot));
+    self.emit(Instruction::IsMap);
+    failures.push(self.jump_if_false(Operand::Stack));
+
+    let mut keys = Vec::new();
+
+    for (key, pattern) in entries {
+      keys.push(MapEntry::Key(self.environment.constant(&key)));
+
+      self.emit(Instruction::Load(slot));
+      self.constant(&key);
+      failures.push(self.jump(Instruction::Find(Address::UNPATCHED)));
+      self.subpattern(pattern, failures);
+    }
+
+    if let Some(rest) = rest {
+      let keys = self.entries.push(keys);
+
+      self.emit(Instruction::Load(slot));
+      self.emit(Instruction::Without(keys));
+      self.subpattern(*rest, failures);
+    }
+  }
+
+  pub(super) fn match_form(
+    &mut self,
+    arms: Vec<(Pattern, Expression)>,
+    value: Expression,
+    position: Position,
+  ) {
+    self.temporary(|this| {
+      this.expression(value, Position::Value);
+
+      let slot = this.slot();
+
+      this.emit(Instruction::Store(slot));
+
+      let ends = this.arms(arms, slot, position);
+
+      this.emit(Instruction::NoMatch(slot));
+
+      this.patch_all(ends);
+    });
+  }
+
+  fn or_pattern(
+    &mut self,
+    patterns: Vec<Pattern>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    let count = patterns.len();
+
+    let mut ends = Vec::new();
+
+    for (i, pattern) in patterns.into_iter().enumerate() {
+      if i + 1 == count {
+        self.pattern(pattern, slot, failures);
+      } else {
+        let mut failures = Vec::new();
+
+        self.pattern(pattern, slot, &mut failures);
+
+        ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
+
+        self.patch_all(failures);
+      }
+    }
+
+    self.patch_all(ends);
   }
 
   pub(super) fn parameter(&mut self, pattern: Pattern, slot: Slot) {
@@ -122,96 +232,13 @@ impl<E: Environment> Generator<'_, E> {
         }
       }
       Pattern::List { items, rest } => {
-        let list = if items.is_empty() {
-          if rest.is_some() {
-            self.emit(Instruction::Load(slot));
-            self.emit(Instruction::IsList);
-            failures.push(self.jump_if_false(Operand::Stack));
-          }
-
-          slot
-        } else {
-          let list = self.slot();
-
-          self.emit(Instruction::Load(slot));
-          self.emit(Instruction::Store(list));
-
-          list
-        };
-
-        for item in items {
-          let first = match &item {
-            Pattern::Variable(variable) if !variable.is_boxed() => {
-              variable.slot()
-            }
-            _ => self.slot(),
-          };
-
-          failures.push(self.jump(Instruction::Split {
-            first,
-            list,
-            target: Address::UNPATCHED,
-          }));
-
-          match item {
-            Pattern::Variable(variable) if !variable.is_boxed() => {
-              self.live(&variable);
-            }
-            item => self.pattern(item, first, failures),
-          }
-        }
-
-        let rest = rest.map_or_else(
-          || Pattern::Constant(Literal::List(Vec::new())),
-          |rest| *rest,
-        );
-
-        self.pattern(rest, list, failures);
+        self.list_pattern(items, rest, slot, failures);
       }
       Pattern::Map { entries, rest } => {
-        self.emit(Instruction::Load(slot));
-        self.emit(Instruction::IsMap);
-        failures.push(self.jump_if_false(Operand::Stack));
-
-        let mut keys = Vec::new();
-
-        for (key, pattern) in entries {
-          keys.push(MapEntry::Key(self.environment.constant(&key)));
-
-          self.emit(Instruction::Load(slot));
-          self.constant(&key);
-          failures.push(self.jump(Instruction::Find(Address::UNPATCHED)));
-          self.subpattern(pattern, failures);
-        }
-
-        if let Some(rest) = rest {
-          let keys = self.entries.push(keys);
-
-          self.emit(Instruction::Load(slot));
-          self.emit(Instruction::Without(keys));
-          self.subpattern(*rest, failures);
-        }
+        self.map_pattern(entries, rest, slot, failures);
       }
       Pattern::Or(patterns) => {
-        let count = patterns.len();
-
-        let mut ends = Vec::new();
-
-        for (i, pattern) in patterns.into_iter().enumerate() {
-          if i + 1 == count {
-            self.pattern(pattern, slot, failures);
-          } else {
-            let mut failures = Vec::new();
-
-            self.pattern(pattern, slot, &mut failures);
-
-            ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
-
-            self.patch_all(failures);
-          }
-        }
-
-        self.patch_all(ends);
+        self.or_pattern(patterns, slot, failures);
       }
       Pattern::Variable(variable) => {
         self.emit(Instruction::Load(slot));

@@ -1,5 +1,7 @@
 use super::*;
 
+mod bindings;
+mod calls;
 mod control;
 mod operands;
 mod patterns;
@@ -23,47 +25,35 @@ pub(crate) struct Generator<'a, E> {
 impl<'a, E: Environment> Generator<'a, E> {
   const MAX_OPERAND: usize = 1 << 15;
 
-  fn arguments(
-    &mut self,
-    arguments: Vec<(Argument, Expression)>,
-    name: Option<NameId>,
-  ) -> CallId {
-    let (shape, arguments): (Vec<Argument>, Vec<Expression>) =
-      arguments.into_iter().unzip();
-
-    for argument in arguments {
-      self.expression(argument, Position::Value);
-    }
-
-    self.calls.push(CallShape {
-      arguments: shape,
-      name,
-    })
-  }
-
   fn captured(&self, variable: &Rc<Variable>) -> Option<CaptureId> {
     self
       .captures
       .position(|capture| Rc::ptr_eq(capture, variable))
   }
 
-  fn closure_captures(
-    &self,
-    captures: &[Rc<Variable>],
-  ) -> Table<CaptureId, Capture> {
-    captures
-      .iter()
-      .map(|variable| match self.captured(variable) {
-        Some(capture) => Capture::Capture(capture),
-        None => Capture::Slot(variable.slot()),
-      })
-      .collect()
-  }
-
   fn constant(&mut self, literal: &Literal) {
     let constant = self.environment.constant(literal);
 
     self.emit(Instruction::Constant(constant));
+  }
+
+  fn define(&mut self, index: GlobalId, once: bool, value: Expression) {
+    let defined = once.then(|| {
+      self.emit(Instruction::Defined(index));
+      let undefined = self.jump_if_false(Operand::Stack);
+      let end = self.jump(Instruction::Jump(Address::UNPATCHED));
+      self.patch(undefined);
+      end
+    });
+
+    self.expression(value, Position::Value);
+    self.emit(Instruction::Define(index));
+
+    if let Some(end) = defined {
+      self.patch(end);
+    }
+
+    self.constant(&Literal::Nil);
   }
 
   fn effect(&mut self, expression: Expression) {
@@ -113,30 +103,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         list,
         pattern,
       } => {
-        self.temporary(|this| {
-          this.expression(*list, Position::Value);
-
-          let rest = this.slot();
-
-          this.emit(Instruction::Store(rest));
-
-          this.declare(&pattern.variables());
-
-          let start = this.code.next();
-
-          this.emit(Instruction::Load(rest));
-
-          let end = this.jump(Instruction::Iterate(Address::UNPATCHED));
-
-          let first = this.slot();
-
-          this.emit(Instruction::Store(first));
-          this.emit(Instruction::Store(rest));
-          this.destructure(pattern, first);
-          this.effect(*body);
-          this.emit(Instruction::Loop(start));
-          this.patch(end);
-        });
+        self.for_loop(pattern, *list, *body);
       }
       ExpressionKind::If {
         otherwise,
@@ -239,78 +206,17 @@ impl<'a, E: Environment> Generator<'a, E> {
         expressions,
         variables,
       } => {
-        self.temporary(|this| {
-          this.declare(&variables);
-
-          for variable in
-            variables.iter().filter(|variable| variable.is_boxed())
-          {
-            this.emit(Instruction::Undefine(variable.slot()));
-            this.emit(Instruction::Cell(variable.slot()));
-          }
-
-          this.sequence(expressions, position);
-        });
+        self.block(expressions, &variables, position);
       }
       ExpressionKind::Call {
         arguments,
         function,
       } => {
-        if let ExpressionKind::Variable(variable) = &function.kind
-          && let Some((_, start, slots)) = self
-            .loops
-            .iter()
-            .find(|(other, _, _)| Rc::ptr_eq(other, variable))
-            .cloned()
-        {
-          let arguments = arguments
-            .into_iter()
-            .map(|(_, argument)| argument)
-            .collect();
-
-          self.assign_all(arguments, &slots);
-          self.emit(Instruction::Loop(start));
-
-          return;
-        }
-
-        self.expression(*function, Position::Value);
-
-        let count = arguments.len();
-
-        let shape = self.arguments(arguments, None);
-
-        let simple = self.calls[shape].is_simple();
-
-        if simple {
-          self.calls.pop();
-        }
-
-        self.emit(match (simple, position) {
-          (false, Position::Value) => Instruction::CallWith(shape),
-          (false, Position::Tail) => Instruction::TailCallWith(shape),
-          (true, Position::Value) => Instruction::Call(count),
-          (true, Position::Tail) => Instruction::TailCall(count),
-        });
+        self.call(arguments, *function, position);
       }
       ExpressionKind::Constant(literal) => self.constant(&literal),
       ExpressionKind::Define { index, once, value } => {
-        let defined = once.then(|| {
-          self.emit(Instruction::Defined(index));
-          let undefined = self.jump_if_false(Operand::Stack);
-          let end = self.jump(Instruction::Jump(Address::UNPATCHED));
-          self.patch(undefined);
-          end
-        });
-
-        self.expression(*value, Position::Value);
-        self.emit(Instruction::Define(index));
-
-        if let Some(end) = defined {
-          self.patch(end);
-        }
-
-        self.constant(&Literal::Nil);
+        self.define(index, once, *value);
       }
       ExpressionKind::Fold {
         arguments,
@@ -326,14 +232,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         test,
         then,
       } => {
-        let failures = self.branch(*test);
-
-        let end = self.finish(*then, position);
-
-        self.patch_all(failures);
-        let other = self.finish(*otherwise, position);
-
-        self.patch_all(end.into_iter().chain(other).collect());
+        self.conditional(*test, *then, *otherwise, position);
       }
       ExpressionKind::Instance { fields, structure } => {
         for field in fields {
@@ -362,101 +261,19 @@ impl<'a, E: Environment> Generator<'a, E> {
         name,
         object,
       } => {
-        self.expression(*object, Position::Value);
-
-        let shape = self.arguments(arguments, Some(name));
-
-        self.emit(if position == Position::Tail {
-          Instruction::TailInvoke(shape)
-        } else {
-          Instruction::Invoke(shape)
-        });
+        self.invoke(arguments, name, *object, position);
       }
       ExpressionKind::Lambda(lambda) => {
-        let captures = self.closure_captures(&lambda.captures);
-
-        let prototype = Self::prototype(
-          self.environment,
-          lambda,
-          captures,
-          &self.script,
-          Position::Tail,
-        );
-
-        self.emit(Instruction::Closure(prototype));
+        self.closure(lambda);
       }
       ExpressionKind::Let { bindings, body } => {
-        self.temporary(|this| {
-          for (pattern, value) in bindings {
-            if let Pattern::Variable(variable) = &pattern
-              && !variable.is_boxed()
-            {
-              let slot = this.next;
-
-              this.assign(value, slot);
-              this.declare(slice::from_ref(variable));
-              this.live(variable);
-
-              continue;
-            }
-
-            this.expression(value, Position::Value);
-            this.declare(&pattern.variables());
-            this.bind(pattern);
-          }
-
-          this.expression(*body, position);
-        });
+        self.let_form(bindings, *body, position);
       }
       ExpressionKind::List(items) => {
-        let count = items.len();
-
-        let shape = self.arguments(items, None);
-
-        if self.calls[shape].is_simple() {
-          self.calls.pop();
-          self.emit(Instruction::List(count));
-        } else {
-          self.emit(Instruction::ListWith(shape));
-        }
+        self.list(items);
       }
       ExpressionKind::Loop(named) => {
-        if named.is_inline() {
-          self.inline(named, position);
-          return;
-        }
-
-        let NamedLoop {
-          arguments,
-          lambda,
-          variable,
-          ..
-        } = named;
-
-        let expression = |kind| Expression {
-          kind,
-          span: self.span,
-        };
-
-        let block = ExpressionKind::Block {
-          expressions: vec![
-            expression(ExpressionKind::Bind {
-              pattern: Pattern::Variable(variable.clone()),
-              value: expression(ExpressionKind::Lambda(lambda)).into(),
-            }),
-            expression(ExpressionKind::Call {
-              arguments: arguments
-                .into_iter()
-                .map(|argument| (Argument::Positional, argument))
-                .collect(),
-              function: expression(ExpressionKind::Variable(variable.clone()))
-                .into(),
-            }),
-          ],
-          variables: vec![variable],
-        };
-
-        self.expression_kind(block, position);
+        self.named(named, position);
       }
       ExpressionKind::Map(entries) => {
         let entries = self.entries(entries);
@@ -464,19 +281,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         self.emit(Instruction::Map(entries));
       }
       ExpressionKind::Match { arms, value } => {
-        self.temporary(|this| {
-          this.expression(*value, Position::Value);
-
-          let slot = this.slot();
-
-          this.emit(Instruction::Store(slot));
-
-          let ends = this.arms(arms, slot, position);
-
-          this.emit(Instruction::NoMatch(slot));
-
-          this.patch_all(ends);
-        });
+        self.match_form(arms, *value, position);
       }
       ExpressionKind::Or(expressions) => {
         self.logical(expressions, Connective::Or, position);
@@ -568,29 +373,6 @@ impl<'a, E: Environment> Generator<'a, E> {
     )
   }
 
-  fn live(&mut self, variable: &Rc<Variable>) {
-    if !self
-      .live
-      .iter()
-      .any(|(other, _)| Rc::ptr_eq(other, variable))
-    {
-      self.live.push((variable.clone(), self.code.next()));
-    }
-  }
-
-  fn load(&mut self, variable: &Rc<Variable>) {
-    let instruction = match self.captured(variable) {
-      Some(capture) => Instruction::Capture(capture),
-      None => Instruction::Load(variable.slot()),
-    };
-
-    self.emit(instruction);
-
-    if variable.is_boxed() {
-      self.emit(Instruction::Unbox(variable.name));
-    }
-  }
-
   fn prototype(
     environment: &mut E,
     lambda: Lambda,
@@ -659,17 +441,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     for label in labels {
       let slot = slots.next().unwrap();
 
-      if let Some(default) = label.default {
-        generator.emit(Instruction::Supplied(slot));
-        let missing = generator.jump_if_false(Operand::Stack);
-        let end = generator.jump(Instruction::Jump(Address::UNPATCHED));
-        generator.patch(missing);
-        generator.expression(default, Position::Value);
-        generator.emit(Instruction::Store(slot));
-        generator.patch(end);
-      }
-
-      generator.parameter(Pattern::Variable(label.variable), slot);
+      generator.label(label, slot);
     }
 
     if position == Position::Tail {
@@ -709,22 +481,6 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.code.push(instruction)
   }
 
-  fn release(&mut self, next: Slot) {
-    let end = self.code.next();
-
-    self.variables.extend(
-      self
-        .live
-        .extract_if(.., |(variable, _)| variable.slot().index() >= next.index())
-        .map(|(variable, start)| Local {
-          end,
-          name: variable.name,
-          slot: variable.slot(),
-          start,
-        }),
-    );
-  }
-
   fn sequence(&mut self, expressions: Vec<Expression>, position: Position) {
     let count = expressions.len();
 
@@ -760,24 +516,6 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.span = outer;
 
     value
-  }
-
-  fn store(&mut self, variable: &Rc<Variable>) {
-    let slot = variable.slot();
-
-    if variable.is_boxed() && variable.hoisted {
-      self.emit(Instruction::StoreCell(slot));
-      self.live(variable);
-      return;
-    }
-
-    self.emit(Instruction::Store(slot));
-
-    if variable.is_boxed() {
-      self.emit(Instruction::Cell(slot));
-    }
-
-    self.live(variable);
   }
 
   fn temporary<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

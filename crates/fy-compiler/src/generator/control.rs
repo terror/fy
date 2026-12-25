@@ -97,6 +97,23 @@ impl<E: Environment> Generator<'_, E> {
     });
   }
 
+  pub(super) fn conditional(
+    &mut self,
+    test: Expression,
+    then: Expression,
+    otherwise: Expression,
+    position: Position,
+  ) {
+    let failures = self.branch(test);
+
+    let end = self.finish(then, position);
+
+    self.patch_all(failures);
+    let other = self.finish(otherwise, position);
+
+    self.patch_all(end.into_iter().chain(other).collect());
+  }
+
   pub(super) fn finally(
     &mut self,
     body: Expression,
@@ -131,6 +148,38 @@ impl<E: Environment> Generator<'_, E> {
       let end = this.jump_if_false(Operand::Stack);
 
       this.emit(Instruction::Raise);
+      this.patch(end);
+    });
+  }
+
+  pub(super) fn for_loop(
+    &mut self,
+    pattern: Pattern,
+    list: Expression,
+    body: Expression,
+  ) {
+    self.temporary(|this| {
+      this.expression(list, Position::Value);
+
+      let rest = this.slot();
+
+      this.emit(Instruction::Store(rest));
+
+      this.declare(&pattern.variables());
+
+      let start = this.code.next();
+
+      this.emit(Instruction::Load(rest));
+
+      let end = this.jump(Instruction::Iterate(Address::UNPATCHED));
+
+      let first = this.slot();
+
+      this.emit(Instruction::Store(first));
+      this.emit(Instruction::Store(rest));
+      this.destructure(pattern, first);
+      this.effect(body);
+      this.emit(Instruction::Loop(start));
       this.patch(end);
     });
   }
@@ -216,6 +265,45 @@ impl<E: Environment> Generator<'_, E> {
     }
 
     self.patch_all(ends);
+  }
+
+  pub(super) fn named(&mut self, named: NamedLoop, position: Position) {
+    if named.is_inline() {
+      self.inline(named, position);
+      return;
+    }
+
+    let NamedLoop {
+      arguments,
+      lambda,
+      variable,
+      ..
+    } = named;
+
+    let expression = |kind| Expression {
+      kind,
+      span: self.span,
+    };
+
+    let block = ExpressionKind::Block {
+      expressions: vec![
+        expression(ExpressionKind::Bind {
+          pattern: Pattern::Variable(variable.clone()),
+          value: expression(ExpressionKind::Lambda(lambda)).into(),
+        }),
+        expression(ExpressionKind::Call {
+          arguments: arguments
+            .into_iter()
+            .map(|argument| (Argument::Positional, argument))
+            .collect(),
+          function: expression(ExpressionKind::Variable(variable.clone()))
+            .into(),
+        }),
+      ],
+      variables: vec![variable],
+    };
+
+    self.expression_kind(block, position);
   }
 
   pub(super) fn patch(&mut self, jump: Jump) {

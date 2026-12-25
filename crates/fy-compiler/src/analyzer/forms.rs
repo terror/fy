@@ -71,33 +71,7 @@ impl<E: Environment> Analyzer<'_, E> {
       &mut BTreeSet::new(),
     );
 
-    let mut names = Names::new();
-
-    for Statement { datum, expansion } in &statements {
-      self.expanding(expansion.clone(), |this| {
-        match this.core(datum) {
-          Some((CoreForm::Define, [target, ..])) => {
-            names.extend(Self::target_names(target)?);
-          }
-          Some((
-            form @ (CoreForm::DefineOnce
-            | CoreForm::Export
-            | CoreForm::Import
-            | CoreForm::Macro
-            | CoreForm::Struct),
-            _,
-          )) => {
-            return Self::fail(
-              CompileErrorKind::TopLevel { form: form.name() },
-              datum.span,
-            );
-          }
-          _ => {}
-        }
-
-        Ok(())
-      })?;
-    }
+    let names = self.body_names(&statements)?;
 
     let variables = self.create(names, true)?;
 
@@ -137,6 +111,38 @@ impl<E: Environment> Analyzer<'_, E> {
       },
       span,
     })
+  }
+
+  fn body_names(&mut self, statements: &[Statement]) -> Result<Names> {
+    let mut names = Names::new();
+
+    for Statement { datum, expansion } in statements {
+      self.expanding(expansion.clone(), |this| {
+        match this.core(datum) {
+          Some((CoreForm::Define, [target, ..])) => {
+            names.extend(Self::target_names(target)?);
+          }
+          Some((
+            form @ (CoreForm::DefineOnce
+            | CoreForm::Export
+            | CoreForm::Import
+            | CoreForm::Macro
+            | CoreForm::Struct),
+            _,
+          )) => {
+            return Self::fail(
+              CompileErrorKind::TopLevel { form: form.name() },
+              datum.span,
+            );
+          }
+          _ => {}
+        }
+
+        Ok(())
+      })?;
+    }
+
+    Ok(names)
   }
 
   fn cond(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
@@ -224,17 +230,7 @@ impl<E: Environment> Analyzer<'_, E> {
         ] if !bindings.is_empty() => self.for_loop(bindings, body, span),
         _ => Self::malformed(form, span),
       },
-      CoreForm::If => {
-        let [test, then, otherwise] = items else {
-          return Self::malformed(form, span);
-        };
-
-        Ok(ExpressionKind::If {
-          test: self.expression(test).into(),
-          then: self.expression(then).into(),
-          otherwise: self.expression(otherwise).into(),
-        })
-      }
+      CoreForm::If => self.if_form(items, span),
       CoreForm::Let => match items {
         [
           Datum {
@@ -256,16 +252,7 @@ impl<E: Environment> Analyzer<'_, E> {
         ] => self.named_let((name, *name_span), bindings, body, span),
         _ => Self::malformed(form, span),
       },
-      CoreForm::Match => {
-        let Some((value, arms)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
-
-        Ok(ExpressionKind::Match {
-          value: self.expression(value).into(),
-          arms: self.arms(arms, form, span)?,
-        })
-      }
+      CoreForm::Match => self.match_form(items, span),
       CoreForm::Or => Ok(ExpressionKind::Or(self.expressions(items))),
       CoreForm::Quote => {
         let [datum] = items else {
@@ -283,107 +270,36 @@ impl<E: Environment> Analyzer<'_, E> {
 
         self.assignment(target, value, form)
       }
-      CoreForm::Thread => {
-        let Some((value, steps)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
-
-        if steps.len() > Self::MAX_DEPTH {
-          return Self::fail(CompileErrorKind::Nested, span);
-        }
-
-        let datum = steps.iter().fold(value.clone(), |value, step| {
-          let items = match &step.kind {
-            DatumKind::Form(items) if !items.is_empty() => {
-              let mut items = items.clone();
-              items.insert(1, value);
-              items
-            }
-            _ => vec![step.clone(), value],
-          };
-
-          Datum {
-            kind: DatumKind::Form(items),
-            span: step.span,
-          }
-        });
-
-        Ok(self.expression(&datum).kind)
-      }
+      CoreForm::Thread => self.thread(items, span),
       CoreForm::Try => self.try_form(items, span),
       CoreForm::Unless => {
-        let Some((test, body)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
+        let (test, body) = self.tested(form, items, span)?;
 
         Ok(ExpressionKind::If {
-          test: self.expression(test).into(),
+          otherwise: body.into(),
+          test: test.into(),
           then: Self::nil(span).into(),
-          otherwise: self.body(body, span)?.into(),
         })
       }
-      CoreForm::Update => {
-        let [target, function, arguments @ ..] = items else {
-          return Self::malformed(form, span);
-        };
-
-        if let DatumKind::Path { object, .. } = &target.kind
-          && !matches!(object.kind, DatumKind::Symbol(_))
-        {
-          return Self::malformed(form, target.span);
-        }
-
-        let value = Datum {
-          kind: DatumKind::Form(
-            [function, target]
-              .into_iter()
-              .chain(arguments)
-              .cloned()
-              .collect(),
-          ),
-          span,
-        };
-
-        let value = self.expression(&value);
-
-        self.assignment(target, value, form)
-      }
+      CoreForm::Update => self.update(items, span),
       CoreForm::When => {
-        let Some((test, body)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
+        let (test, body) = self.tested(form, items, span)?;
 
         Ok(ExpressionKind::If {
-          test: self.expression(test).into(),
-          then: self.body(body, span)?.into(),
           otherwise: Self::nil(span).into(),
+          test: test.into(),
+          then: body.into(),
         })
       }
       CoreForm::While => {
-        let Some((test, body)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
+        let (test, body) = self.tested(form, items, span)?;
 
         Ok(ExpressionKind::While {
-          test: self.expression(test).into(),
-          body: self.body(body, span)?.into(),
+          body: body.into(),
+          test: test.into(),
         })
       }
-      CoreForm::With => {
-        let Some((object, entries)) = items.split_first() else {
-          return Self::malformed(form, span);
-        };
-
-        Ok(ExpressionKind::With {
-          object: self.expression(object).into(),
-          entries: self.entries(
-            entries,
-            CompileErrorKind::Malformed {
-              usage: form.usage(),
-            },
-          )?,
-        })
-      }
+      CoreForm::With => self.with_form(items, span),
     }
   }
 
@@ -420,6 +336,18 @@ impl<E: Environment> Analyzer<'_, E> {
       body: body.into(),
       list: list.into(),
       pattern,
+    })
+  }
+
+  fn if_form(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
+    let [test, then, otherwise] = items else {
+      return Self::malformed(CoreForm::If, span);
+    };
+
+    Ok(ExpressionKind::If {
+      test: self.expression(test).into(),
+      then: self.expression(then).into(),
+      otherwise: self.expression(otherwise).into(),
     })
   }
 
@@ -557,6 +485,21 @@ impl<E: Environment> Analyzer<'_, E> {
     })
   }
 
+  fn match_form(
+    &mut self,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<ExpressionKind> {
+    let Some((value, arms)) = items.split_first() else {
+      return Self::malformed(CoreForm::Match, span);
+    };
+
+    Ok(ExpressionKind::Match {
+      value: self.expression(value).into(),
+      arms: self.arms(arms, CoreForm::Match, span)?,
+    })
+  }
+
   fn named_let(
     &mut self,
     (name, name_span): (&Name, Span),
@@ -595,6 +538,47 @@ impl<E: Environment> Analyzer<'_, E> {
     )))
   }
 
+  fn tested(
+    &mut self,
+    form: CoreForm,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<(Expression, Expression)> {
+    let Some((test, body)) = items.split_first() else {
+      return Self::malformed(form, span);
+    };
+
+    Ok((self.expression(test), self.body(body, span)?))
+  }
+
+  fn thread(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
+    let Some((value, steps)) = items.split_first() else {
+      return Self::malformed(CoreForm::Thread, span);
+    };
+
+    if steps.len() > Self::MAX_DEPTH {
+      return Self::fail(CompileErrorKind::Nested, span);
+    }
+
+    let datum = steps.iter().fold(value.clone(), |value, step| {
+      let items = match &step.kind {
+        DatumKind::Form(items) if !items.is_empty() => {
+          let mut items = items.clone();
+          items.insert(1, value);
+          items
+        }
+        _ => vec![step.clone(), value],
+      };
+
+      Datum {
+        kind: DatumKind::Form(items),
+        span: step.span,
+      }
+    });
+
+    Ok(self.expression(&datum).kind)
+  }
+
   fn try_form(
     &mut self,
     items: &[Datum],
@@ -629,6 +613,53 @@ impl<E: Environment> Analyzer<'_, E> {
       finally: finally
         .map(|body| self.body(&body, span).map(Box::new))
         .transpose()?,
+    })
+  }
+
+  fn update(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
+    let [target, function, arguments @ ..] = items else {
+      return Self::malformed(CoreForm::Update, span);
+    };
+
+    if let DatumKind::Path { object, .. } = &target.kind
+      && !matches!(object.kind, DatumKind::Symbol(_))
+    {
+      return Self::malformed(CoreForm::Update, target.span);
+    }
+
+    let value = Datum {
+      kind: DatumKind::Form(
+        [function, target]
+          .into_iter()
+          .chain(arguments)
+          .cloned()
+          .collect(),
+      ),
+      span,
+    };
+
+    let value = self.expression(&value);
+
+    self.assignment(target, value, CoreForm::Update)
+  }
+
+  fn with_form(
+    &mut self,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<ExpressionKind> {
+    let Some((object, entries)) = items.split_first() else {
+      return Self::malformed(CoreForm::With, span);
+    };
+
+    Ok(ExpressionKind::With {
+      object: self.expression(object).into(),
+      entries: self.entries(
+        entries,
+        CompileErrorKind::Malformed {
+          usage: CoreForm::With.usage(),
+        },
+      )?,
     })
   }
 }
