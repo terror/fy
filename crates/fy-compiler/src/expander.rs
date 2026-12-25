@@ -12,6 +12,14 @@ pub(crate) struct Expander<'a> {
 
 impl Expander<'_> {
   fn datum(&mut self, datum: &Datum, fragments: &Bindings) -> Result<Datum> {
+    grow(|| self.datum_kind(datum, fragments))
+  }
+
+  fn datum_kind(
+    &mut self,
+    datum: &Datum,
+    fragments: &Bindings,
+  ) -> Result<Datum> {
     self.spend(1)?;
 
     let kind = match &datum.kind {

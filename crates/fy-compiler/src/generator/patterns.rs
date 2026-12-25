@@ -225,6 +225,6 @@ impl<E: Environment> Generator<'_, E> {
 
     self.emit(Instruction::Store(slot));
 
-    self.pattern(pattern, slot, failures);
+    grow(|| self.pattern(pattern, slot, failures));
   }
 }

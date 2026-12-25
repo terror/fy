@@ -459,7 +459,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
     let outer = mem::replace(&mut self.scope, scope);
 
-    let result = f(self);
+    let result = grow(|| f(self));
 
     self.functions.truncate(functions);
     self.scopes.truncate(scopes);
@@ -747,6 +747,11 @@ mod tests {
     );
     case("(macro (f) (f)) (f)", "(f)", "macros expand too deeply");
     case("(macro (f) (f) (f)) (f)", "(f)", "macros expand too deeply");
+    case(
+      "(macro (f) [(f) (f)]) (f)",
+      "(f)",
+      "macros expand too deeply",
+    );
     case(
       "(macro (f a) (f [a])) (f 1)",
       "(f 1)",

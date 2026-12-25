@@ -22,7 +22,7 @@ impl<E: Environment> Analyzer<'_, E> {
               _ => Ok((
                 Argument::Positional,
                 Expression {
-                  kind: self.quasiquote(item)?,
+                  kind: grow(|| self.quasiquote(item))?,
                   span: item.span,
                 },
               )),
@@ -39,6 +39,10 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   pub(super) fn quote(&mut self, datum: &Datum) -> Result<Literal> {
+    grow(|| self.quote_kind(datum))
+  }
+
+  fn quote_kind(&mut self, datum: &Datum) -> Result<Literal> {
     let mut symbol =
       |name: &str| Literal::Symbol(self.environment.intern(name));
 

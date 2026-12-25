@@ -7,6 +7,7 @@ use {
   expression::Expression,
   expression_kind::ExpressionKind,
   fragment::{Fragment, Fragments},
+  functions::grow,
   fy_syntax::{
     Datum, DatumKind, Key, Mark, Module, Name, Note, Prefix, Segment, Span,
   },

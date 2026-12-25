@@ -228,6 +228,10 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   pub(super) fn pattern(&mut self, datum: &Datum) -> Result<Pattern> {
+    grow(|| self.pattern_kind(datum))
+  }
+
+  fn pattern_kind(&mut self, datum: &Datum) -> Result<Pattern> {
     let span = datum.span;
 
     Ok(match &datum.kind {

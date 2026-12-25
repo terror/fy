@@ -755,7 +755,7 @@ impl<'a, E: Environment> Generator<'a, E> {
   fn spanned<T>(&mut self, span: Span, f: impl FnOnce(&mut Self) -> T) -> T {
     let outer = mem::replace(&mut self.span, span);
 
-    let value = f(self);
+    let value = grow(|| f(self));
 
     self.span = outer;
 
