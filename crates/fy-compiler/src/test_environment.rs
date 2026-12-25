@@ -9,6 +9,30 @@ pub(crate) struct TestEnvironment {
   structures: Table<StructureId, Structure>,
 }
 
+impl TestEnvironment {
+  #[track_caller]
+  pub(crate) fn case(lint: &str, source: &str, expected: &[(&str, &str)]) {
+    let warnings = Self::warnings(source)
+      .into_iter()
+      .filter(|warning| warning.lint == lint)
+      .map(|warning| (warning.span.text(source), warning.message))
+      .collect::<Vec<(&str, String)>>();
+
+    let expected = expected
+      .iter()
+      .map(|(text, message)| (*text, message.to_string()))
+      .collect::<Vec<(&str, String)>>();
+
+    assert_eq!(warnings, expected, "{source}");
+  }
+
+  pub(crate) fn warnings(source: &str) -> Vec<Warning> {
+    let module = fy_syntax::parse("foo", source).unwrap();
+
+    analyze(&module, Origin::Main, &mut Self::default()).warnings
+  }
+}
+
 impl Environment for TestEnvironment {
   type Error = ();
 
@@ -29,8 +53,25 @@ impl Environment for TestEnvironment {
     self.global(name)
   }
 
-  fn import(&mut self, _module: &str) -> Result<Namespace, ()> {
-    Err(())
+  fn import(&mut self, module: &str) -> Result<Namespace, ()> {
+    if module == "missing" {
+      return Err(());
+    }
+
+    let name = Name::from("bar");
+    let mut namespace = Namespace::default();
+
+    namespace.bindings.insert(
+      name.clone(),
+      Binding::Global {
+        assignable: false,
+        index: GlobalId::new(0),
+      },
+    );
+
+    namespace.exports.insert(name);
+
+    Ok(namespace)
   }
 
   fn intern(&mut self, name: &str) -> NameId {
@@ -41,7 +82,7 @@ impl Environment for TestEnvironment {
   }
 
   fn is_builtin(&self, name: &str) -> bool {
-    name == "+"
+    matches!(name, "+" | "print" | "raise")
   }
 
   fn is_defined(&self, _global: GlobalId) -> bool {
@@ -76,7 +117,7 @@ impl Environment for TestEnvironment {
 
   fn resolve(&self, name: &str) -> Option<Binding> {
     match name {
-      "+" => Some(Binding::Global {
+      "+" | "print" | "raise" => Some(Binding::Global {
         assignable: false,
         index: GlobalId::new(0),
       }),

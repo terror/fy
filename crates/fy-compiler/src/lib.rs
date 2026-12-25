@@ -25,6 +25,9 @@ use {
   label_parameter::LabelParameter,
   lambda::Lambda,
   level::Level,
+  lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
+  lint_context::LintContext,
+  linter::Linter,
   named_loop::NamedLoop,
   pattern::Pattern,
   pattern_analyzer::PatternAnalyzer,
@@ -109,6 +112,7 @@ pub use {
   target::Target,
   transformer::Transformer,
   verify_error::VerifyError,
+  warning::Warning,
 };
 
 mod analysis;
@@ -143,6 +147,9 @@ mod jump;
 mod label_parameter;
 mod lambda;
 mod level;
+mod lint;
+mod lint_context;
+mod linter;
 mod literal;
 mod local;
 mod map_entry;
@@ -182,3 +189,4 @@ mod variable;
 mod verifier;
 mod verifier_state;
 mod verify_error;
+mod warning;

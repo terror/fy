@@ -682,6 +682,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         failures: self.failures,
         index: self.resolver.index,
         namespace: self.resolver.namespace,
+        warnings: Vec::new(),
       },
     )
   }

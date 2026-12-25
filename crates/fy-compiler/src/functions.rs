@@ -40,9 +40,24 @@ pub fn analyze<E: Environment>(
   origin: Origin,
   environment: &mut E,
 ) -> Analysis<E::Error> {
-  Analyzer::new(environment, Namespace::default(), origin, true)
-    .analyze(module, &[])
-    .1
+  let (lambda, mut analysis) =
+    Analyzer::new(environment, Namespace::default(), origin, true)
+      .analyze(module, &[]);
+
+  if analysis.errors.iter().all(|error| {
+    matches!(
+      &error.kind,
+      CompileErrorKind::Undefined { name, .. } if !is_capitalized(name)
+    )
+  }) {
+    let is_builtin = |name: &str| environment.is_builtin(name);
+
+    let context = LintContext::new(&lambda.body, &analysis.index, &is_builtin);
+
+    analysis.warnings = Linter::run(&context);
+  }
+
+  analysis
 }
 
 pub(crate) fn claim(

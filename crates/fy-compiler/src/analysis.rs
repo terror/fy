@@ -8,4 +8,5 @@ pub struct Analysis<E> {
   pub failures: Vec<(Span, E)>,
   pub index: Index,
   pub namespace: Namespace,
+  pub warnings: Vec<Warning>,
 }

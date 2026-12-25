@@ -25,6 +25,35 @@ pub(crate) enum Pattern {
 }
 
 impl Pattern {
+  pub(crate) fn expressions(&self) -> Vec<&Expression> {
+    let mut expressions = Vec::<&Expression>::new();
+    let mut stack = vec![self];
+
+    while let Some(pattern) = stack.pop() {
+      match pattern {
+        Self::Any | Self::Constant(_) | Self::Variable(_) => {}
+        Self::Guard { pattern, test } => {
+          expressions.push(test);
+          stack.push(pattern);
+        }
+        Self::Instance { fields, .. } => {
+          stack.extend(fields.iter().map(|(_, pattern)| pattern));
+        }
+        Self::List { items, rest } => {
+          stack.extend(items);
+          stack.extend(rest.as_deref());
+        }
+        Self::Map { entries, rest } => {
+          stack.extend(entries.iter().map(|(_, pattern)| pattern));
+          stack.extend(rest.as_deref());
+        }
+        Self::Or(patterns) => stack.extend(patterns),
+      }
+    }
+
+    expressions
+  }
+
   pub(crate) fn variables(&self) -> Vec<Rc<Variable>> {
     match self {
       Self::Any | Self::Constant(_) => Vec::new(),
