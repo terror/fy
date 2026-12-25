@@ -4,17 +4,29 @@ use super::*;
 pub(crate) struct Heap {
   base: u64,
   capacity: usize,
+  collections: u64,
+  limit: usize,
+  live: usize,
+  old: usize,
+  remembered: Vec<usize>,
+  scratch: Vec<u64>,
   stress: bool,
   words: Vec<u64>,
 }
 
 impl Heap {
-  const INITIAL_CAPACITY: usize = 1 << 12;
+  const FIRST: u64 = Header::STALE + 1;
+  const MIN_NURSERY: usize = 1 << 12;
+  const NURSERY: usize = 1 << 15;
+
+  fn address(&self, index: usize) -> u64 {
+    self.base + u64::try_from(index).unwrap()
+  }
 
   pub(crate) fn allocate(&mut self, object: Object) -> Value {
     let start = self.words.len();
 
-    let address = self.base + u64::try_from(start).unwrap();
+    let address = self.address(start);
 
     let header = Header::from(object);
 
@@ -65,60 +77,120 @@ impl Heap {
 
   pub(crate) fn collect<'a>(
     &mut self,
+    collection: Collection,
     roots: impl IntoIterator<Item = &'a mut Value>,
     additional: usize,
   ) {
-    let end = self.base + u64::try_from(self.words.len()).unwrap();
+    let end = self.words.len();
 
-    let base = if end > Value::PAYLOAD_MAX / 2 { 0 } else { end };
-
-    let mut target = Self {
-      base,
-      capacity: self.capacity,
-      stress: self.stress,
-      words: Vec::with_capacity(self.words.len()),
+    let (base, start) = match collection {
+      Collection::Major => (self.next_base(), 0),
+      Collection::Minor if self.stress => (self.address(end), self.old),
+      Collection::Minor => (self.address(self.old), self.old),
     };
 
+    let mut survivors = Survivors {
+      base,
+      start,
+      words: mem::take(&mut self.scratch),
+    };
+
+    if collection == Collection::Major {
+      survivors.words.reserve(end + Self::NURSERY);
+    }
+
+    let mut count = 0;
+
     for root in roots {
-      *root = self.forward(*root, &mut target);
+      *root = self.forward(*root, &mut survivors);
+      count += 1;
+    }
+
+    for cell in mem::take(&mut self.remembered) {
+      self.words[cell] = Header::Cell { remembered: false }.encode();
+
+      if collection == Collection::Minor {
+        let value = Value::from_bits(self.words[cell + 1]);
+
+        self.words[cell + 1] = self.forward(value, &mut survivors).bits();
+      }
     }
 
     let mut position = 0;
 
-    while position < target.words.len() {
-      let header = Header::decode(target.words[position]);
+    while position < survivors.words.len() {
+      let header = Header::decode(survivors.words[position]);
 
       for index in position + 1..=position + header.values() {
-        let value = Value::from_bits(target.words[index]);
+        let value = Value::from_bits(survivors.words[index]);
 
-        target.words[index] = self.forward(value, &mut target).bits();
+        survivors.words[index] = self.forward(value, &mut survivors).bits();
       }
 
       position += header.size();
     }
 
-    target.capacity =
-      Self::INITIAL_CAPACITY.max((target.words.len() + additional) * 2);
+    let Survivors { mut words, .. } = survivors;
 
-    *self = target;
+    match collection {
+      Collection::Major => {
+        self.base = base;
+        self.live = words.len();
+        self.words = words;
+      }
+      Collection::Minor => {
+        if self.stress {
+          self.words[start..].fill(0);
+        } else {
+          self.words.truncate(start);
+        }
+
+        self.words.extend_from_slice(&words);
+
+        words.clear();
+
+        self.scratch = words;
+      }
+    }
+
+    let survived = self.words.len() - start;
+
+    self.collections += 1;
+    self.old = self.words.len();
+
+    let growth = match collection {
+      Collection::Major => 0,
+      Collection::Minor => (survived * 4)
+        .min(self.old)
+        .min(self.limit.saturating_sub(self.old)),
+    };
+
+    self.capacity =
+      self.old + self.nursery().max(additional).max(count).max(growth);
   }
 
-  fn forward(&mut self, value: Value, target: &mut Self) -> Value {
-    let Unpacked::Object(address) = value.unpack() else {
+  fn forward(&mut self, value: Value, survivors: &mut Survivors) -> Value {
+    let Some(address) = value.as_object() else {
       return value;
     };
 
     let start = self.index(address);
 
+    if start < survivors.start {
+      return value;
+    }
+
     let header = Header::decode(self.words[start]);
 
     if let Header::Forward(address) = header {
+      assert_ne!(address, Header::STALE, "stale value");
+
       return Value::object(address);
     }
 
-    let address = target.base + u64::try_from(target.words.len()).unwrap();
+    let address = survivors.next();
 
-    target
+    survivors
       .words
       .extend_from_slice(&self.words[start..start + header.size()]);
 
@@ -135,7 +207,7 @@ impl Heap {
     let body = &self.words[start + 1..start + header.size()];
 
     match header {
-      Header::Cell => Object::Cell(Value::from_bits(body[0])),
+      Header::Cell { .. } => Object::Cell(Value::from_bits(body[0])),
       Header::Closure { prototype, .. } => Object::Closure {
         captures: bytemuck::cast_slice(body),
         prototype,
@@ -146,7 +218,7 @@ impl Heap {
         value: Value::from_bits(body[1]),
       },
       Header::Forward(_) => {
-        unreachable!("forwarded objects only exist during collection")
+        unreachable!("stale value")
       }
       Header::Instance { structure, .. } => Object::Instance {
         fields: bytemuck::cast_slice(body),
@@ -186,17 +258,64 @@ impl Heap {
       .unwrap()
   }
 
+  pub(crate) fn is_bloated(&self) -> bool {
+    self.old > self.live * 2
+  }
+
   pub(crate) fn is_full(&self, additional: usize) -> bool {
     self.stress || self.words.len() + additional > self.capacity
   }
 
+  pub(crate) fn limit(&mut self, words: usize) {
+    self.limit = words;
+    self.capacity = self.capacity.min(self.old + self.nursery());
+  }
+
+  pub(crate) fn live(&self) -> usize {
+    self.live
+  }
+
   pub(crate) fn new(stress: bool) -> Self {
     Self {
-      base: 0,
-      capacity: Self::INITIAL_CAPACITY,
+      base: Self::FIRST,
+      capacity: Self::NURSERY,
+      collections: 0,
+      limit: usize::MAX,
+      live: 0,
+      old: 0,
+      remembered: Vec::new(),
+      scratch: Vec::new(),
       stress,
       words: Vec::new(),
     }
+  }
+
+  pub(crate) fn next(&self) -> Collection {
+    let major = if self.stress {
+      self.collections.is_multiple_of(2)
+    } else {
+      self.is_bloated() && self.old > Self::NURSERY
+    };
+
+    if major {
+      Collection::Major
+    } else {
+      Collection::Minor
+    }
+  }
+
+  fn next_base(&self) -> u64 {
+    let end = self.address(self.words.len());
+
+    if end > Value::PAYLOAD_MAX / 2 {
+      Self::FIRST
+    } else {
+      end
+    }
+  }
+
+  fn nursery(&self) -> usize {
+    self.limit.clamp(Self::MIN_NURSERY, Self::NURSERY)
   }
 
   pub(crate) fn pair(&self, address: u64) -> Option<(Value, Value)> {
@@ -213,9 +332,22 @@ impl Heap {
   pub(crate) fn set_cell(&mut self, address: u64, value: Value) {
     let start = self.index(address);
 
-    assert_eq!(Header::decode(self.words[start]), Header::Cell);
+    let header = Header::decode(self.words[start]);
+
+    let Header::Cell { remembered } = header else {
+      unreachable!("{header:?} is not a cell");
+    };
 
     self.words[start + 1] = value.bits();
+
+    if start < self.old
+      && !remembered
+      && let Some(address) = value.as_object()
+      && self.index(address) >= self.old
+    {
+      self.words[start] = Header::Cell { remembered: true }.encode();
+      self.remembered.push(start);
+    }
   }
 
   pub(crate) fn shrink(&mut self) {
@@ -247,21 +379,21 @@ mod tests {
 
     let mut root = heap.allocate(Object::String("foo"));
 
-    heap.collect([&mut root], 0);
+    heap.collect(Collection::Major, [&mut root], 0);
 
-    assert_eq!(address(root), 0);
-    assert_eq!(heap.get(0), Object::String("foo"));
+    assert_eq!(address(root), Heap::FIRST);
+    assert_eq!(heap.get(Heap::FIRST), Object::String("foo"));
   }
 
   #[test]
-  fn capacity_fits_live_and_additional_words() {
+  fn capacity_fits_additional_words() {
     let mut heap = Heap::new(false);
 
-    assert!(heap.is_full(Heap::INITIAL_CAPACITY + 1));
+    assert!(heap.is_full(Heap::NURSERY + 1));
 
-    heap.collect([], Heap::INITIAL_CAPACITY + 1);
+    heap.collect(Collection::Major, [], Heap::NURSERY + 1);
 
-    assert_eq!(heap.capacity, (Heap::INITIAL_CAPACITY + 1) * 2);
+    assert_eq!(heap.capacity, Heap::NURSERY + 1);
   }
 
   #[test]
@@ -286,7 +418,7 @@ mod tests {
 
     let mut root = heap.allocate(Object::Map(&[string, instance]));
 
-    heap.collect([&mut root], 0);
+    heap.collect(Collection::Major, [&mut root], 0);
 
     let Object::Map(&[string, instance]) = heap.get(address(root)) else {
       panic!("not a map");
@@ -322,7 +454,7 @@ mod tests {
 
     let mut root = heap.allocate(Object::Integer(i64::MAX));
 
-    heap.collect([&mut root], 0);
+    heap.collect(Collection::Major, [&mut root], 0);
 
     assert_eq!(heap.words.len(), 2);
     assert_eq!(heap.get(address(root)), Object::Integer(i64::MAX));
@@ -339,7 +471,7 @@ mod tests {
       rest: string,
     });
 
-    heap.collect([&mut root], 0);
+    heap.collect(Collection::Major, [&mut root], 0);
 
     let Object::Pair { first, rest } = heap.get(address(root)) else {
       panic!("not a pair");
@@ -357,7 +489,87 @@ mod tests {
 
     let value = heap.allocate(Object::String("foo"));
 
-    heap.collect([], 0);
+    heap.collect(Collection::Major, [], 0);
+
+    heap.get(address(value));
+  }
+
+  #[test]
+  fn limits_shrink_the_nursery() {
+    let mut heap = Heap::new(false);
+
+    heap.limit(0);
+
+    assert!(!heap.is_full(Heap::MIN_NURSERY));
+    assert!(heap.is_full(Heap::MIN_NURSERY + 1));
+  }
+
+  #[test]
+  fn minor_collections_keep_old_objects_in_place() {
+    let mut heap = Heap::new(false);
+
+    let mut old = heap.allocate(Object::String("foo"));
+
+    heap.collect(Collection::Minor, [&mut old], 0);
+
+    heap.allocate(Object::String("bar"));
+
+    let mut root = heap.allocate(Object::Pair {
+      first: old,
+      rest: Value::EMPTY_LIST,
+    });
+
+    let mut kept = old;
+
+    heap.collect(Collection::Minor, [&mut kept, &mut root], 0);
+
+    assert_eq!(kept, old);
+    assert_eq!(heap.words.len(), 5);
+    assert_eq!(heap.pair(address(root)), Some((old, Value::EMPTY_LIST)));
+  }
+
+  #[test]
+  fn old_cells_keep_new_objects() {
+    let mut heap = Heap::new(false);
+
+    let mut cell = heap.allocate(Object::Cell(Value::NIL));
+
+    heap.collect(Collection::Minor, [&mut cell], 0);
+
+    for _ in 0..2 {
+      let string = heap.allocate(Object::String("foo"));
+
+      heap.set_cell(address(cell), Value::NIL);
+      heap.set_cell(address(cell), string);
+      heap.set_cell(address(cell), string);
+
+      assert_eq!(heap.remembered.len(), 1);
+
+      heap.collect(Collection::Minor, [&mut cell], 0);
+
+      let Object::Cell(string) = heap.get(address(cell)) else {
+        panic!("not a cell");
+      };
+
+      assert_eq!(heap.get(address(string)), Object::String("foo"));
+      assert_eq!(heap.remembered.len(), 0);
+    }
+
+    assert_eq!(heap.next(), Collection::Minor);
+
+    heap.collect(Collection::Major, [&mut cell], 0);
+
+    assert_eq!(heap.words.len(), 4);
+  }
+
+  #[test]
+  #[should_panic(expected = "stale value")]
+  fn stale_values_are_detected_after_minor_collections() {
+    let mut heap = Heap::new(true);
+
+    let value = heap.allocate(Object::String("foo"));
+
+    heap.collect(Collection::Minor, [], 0);
 
     heap.get(address(value));
   }

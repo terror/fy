@@ -2,7 +2,9 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Header {
-  Cell,
+  Cell {
+    remembered: bool,
+  },
   Closure {
     captures: usize,
     prototype: PrototypeId,
@@ -27,6 +29,7 @@ pub(crate) enum Header {
 
 impl Header {
   const CELL: u64 = 5;
+  pub(crate) const CELL_SIZE: usize = 2;
   const CLOSURE: u64 = 6;
   const COUNT_BITS: u32 = 24;
   const ENTRY: u64 = 9;
@@ -37,6 +40,7 @@ impl Header {
   const NODE: u64 = 10;
   const PAIR: u64 = 2;
   const PLACE: u64 = 3;
+  pub(crate) const STALE: u64 = 0;
   const STRING: u64 = 4;
   const TAG_BITS: u32 = 8;
   const TRIE: u64 = 11;
@@ -50,7 +54,9 @@ impl Header {
     let index = usize::try_from(payload >> Self::COUNT_BITS).unwrap();
 
     match word & ((1 << Self::TAG_BITS) - 1) {
-      Self::CELL => Self::Cell,
+      Self::CELL => Self::Cell {
+        remembered: payload != 0,
+      },
       Self::CLOSURE => Self::Closure {
         captures: count,
         prototype: PrototypeId::new(index),
@@ -84,7 +90,7 @@ impl Header {
     };
 
     let (tag, payload) = match self {
-      Self::Cell => (Self::CELL, 0),
+      Self::Cell { remembered } => (Self::CELL, u64::from(remembered)),
       Self::Closure {
         captures,
         prototype,
@@ -115,10 +121,10 @@ impl Header {
 
   pub(crate) fn size(self) -> usize {
     1 + match self {
-      Self::Cell | Self::Integer => 1,
+      Self::Cell { .. } | Self::Integer => 1,
       Self::Closure { captures, .. } => captures,
       Self::Entry | Self::Trie => 3,
-      Self::Forward(_) => unreachable!("forwarded objects are never sized"),
+      Self::Forward(_) => unreachable!("stale value"),
       Self::Instance { fields, .. } => fields,
       Self::Map(length) => length,
       Self::Node { children, .. } => children,
@@ -129,7 +135,7 @@ impl Header {
 
   pub(crate) fn values(self) -> usize {
     match self {
-      Self::Cell | Self::Place | Self::Trie => 1,
+      Self::Cell { .. } | Self::Place | Self::Trie => 1,
       Self::Closure { captures, .. } => captures,
       Self::Forward(_) | Self::Integer | Self::String(_) => 0,
       Self::Instance { fields, .. } => fields,
@@ -143,7 +149,7 @@ impl Header {
 impl From<Object<'_>> for Header {
   fn from(object: Object) -> Self {
     match object {
-      Object::Cell(_) => Self::Cell,
+      Object::Cell(_) => Self::Cell { remembered: false },
       Object::Closure {
         captures,
         prototype,

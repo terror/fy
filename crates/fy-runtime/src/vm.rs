@@ -75,30 +75,7 @@ impl Vm {
       return;
     }
 
-    let cells = self
-      .persistent
-      .iter()
-      .filter_map(Weak::upgrade)
-      .collect::<Vec<Rc<Cell<Value>>>>();
-
-    let mut values =
-      cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
-
-    self.heap.collect(
-      self
-        .roots
-        .iter_mut()
-        .chain(self.constants.iter_mut())
-        .chain(self.globals.iter_mut())
-        .chain(&mut values),
-      words,
-    );
-
-    for (cell, value) in cells.iter().zip(values) {
-      cell.set(value);
-    }
-
-    self.persistent = cells.iter().map(Rc::downgrade).collect();
+    self.sweep(self.heap.next(), words);
   }
   pub(crate) fn compile(
     &mut self,
@@ -234,6 +211,7 @@ impl Vm {
 
   pub fn memory(&mut self, bytes: Option<usize>) {
     self.memory = bytes.map_or(usize::MAX, |bytes| bytes / size_of::<u64>());
+    self.heap.limit(self.memory);
   }
 
   pub(crate) fn meter(&mut self) {
@@ -327,9 +305,17 @@ impl Vm {
 
     self.collect(words);
 
-    let used = self.heap.size() + self.roots.len() + self.interned;
+    let other = self.roots.len() + self.interned + words;
 
-    if used + words > self.memory {
+    if self.heap.size() + other <= self.memory {
+      return Ok(());
+    }
+
+    if self.heap.is_bloated() || self.heap.live() + other > self.memory {
+      self.sweep(Collection::Major, words);
+    }
+
+    if self.heap.live() + other > self.memory {
       self.heap.shrink();
 
       return Err(error::OutOfMemory.build());
@@ -361,6 +347,34 @@ impl Vm {
   #[cfg(test)]
   pub(crate) fn stress() -> Self {
     Self::with_config(Config { stress: true })
+  }
+
+  fn sweep(&mut self, collection: Collection, words: usize) {
+    let cells = self
+      .persistent
+      .iter()
+      .filter_map(Weak::upgrade)
+      .collect::<Vec<Rc<Cell<Value>>>>();
+
+    let mut values =
+      cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
+
+    self.heap.collect(
+      collection,
+      self
+        .roots
+        .iter_mut()
+        .chain(self.constants.iter_mut())
+        .chain(self.globals.iter_mut())
+        .chain(&mut values),
+      words,
+    );
+
+    for (cell, value) in cells.iter().zip(values) {
+      cell.set(value);
+    }
+
+    self.persistent = cells.iter().map(Rc::downgrade).collect();
   }
 
   pub fn with_config(config: Config) -> Self {

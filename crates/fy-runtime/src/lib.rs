@@ -1,6 +1,7 @@
 use {
   class::Class,
   class_id::ClassId,
+  collection::Collection,
   count::Count,
   frame::Frame,
   function_id::FunctionId,
@@ -49,6 +50,7 @@ use {
       atomic::{self, AtomicBool, AtomicU64},
     },
   },
+  survivors::Survivors,
   tape::Tape,
   tracer::Tracer,
   unpacked::Unpacked,
@@ -77,6 +79,7 @@ mod builtins;
 mod call;
 mod class;
 mod class_id;
+mod collection;
 mod config;
 mod context;
 mod count;
@@ -120,6 +123,7 @@ mod resumption;
 mod root;
 mod scope;
 mod shape;
+mod survivors;
 mod tape;
 mod tracer;
 mod unpacked;

@@ -17,6 +17,11 @@
 - `Vm::attach` and `Monitor`, to build your own debugger
 - `Scope::interruptible`, to stop a script from another thread
 
+### Changed
+
+- The garbage collector looks at new values first, so a script that holds a lot
+  of data pauses far less often
+
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
 ### Added

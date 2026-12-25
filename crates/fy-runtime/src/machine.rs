@@ -139,7 +139,7 @@ impl Vm {
           self.roots.push(value);
         }
         Instruction::Cell(slot) => {
-          self.reserve(Header::Cell.size())?;
+          self.reserve(Header::CELL_SIZE)?;
 
           let slot = base + slot.index();
 

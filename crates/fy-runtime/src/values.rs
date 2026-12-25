@@ -165,7 +165,7 @@ impl Vm {
       Unpacked::Integer(_) => Kind::Integer,
       Unpacked::Nil => Kind::Nil,
       Unpacked::Object(address) => match self.heap.header(address) {
-        Header::Cell
+        Header::Cell { .. }
         | Header::Entry
         | Header::Forward(_)
         | Header::Node { .. } => {
