@@ -99,6 +99,12 @@ impl Heap {
       survivors.words.reserve(end + Self::NURSERY);
     }
 
+    let remembered = mem::take(&mut self.remembered);
+
+    for cell in &remembered {
+      self.words[*cell] = Header::Cell { remembered: false }.encode();
+    }
+
     let mut count = 0;
 
     for root in roots {
@@ -106,10 +112,8 @@ impl Heap {
       count += 1;
     }
 
-    for cell in mem::take(&mut self.remembered) {
-      self.words[cell] = Header::Cell { remembered: false }.encode();
-
-      if collection == Collection::Minor {
+    if collection == Collection::Minor {
+      for cell in remembered {
         let value = Value::from_bits(self.words[cell + 1]);
 
         self.words[cell + 1] = self.forward(value, &mut survivors).bits();
@@ -565,6 +569,38 @@ mod tests {
     heap.collect(Collection::Major, [&mut cell], 0);
 
     assert_eq!(heap.words.len(), 4);
+  }
+
+  #[test]
+  fn remembered_cells_are_moved_once() {
+    let mut heap = Heap::new(false);
+
+    let mut cell = heap.allocate(Object::Cell(Value::NIL));
+
+    heap.collect(Collection::Minor, [&mut cell], 0);
+
+    let mut pair = heap.allocate(Object::Pair {
+      first: cell,
+      rest: Value::EMPTY_LIST,
+    });
+
+    heap.set_cell(address(cell), pair);
+
+    heap.collect(Collection::Major, [&mut cell, &mut pair], 0);
+
+    assert_eq!(
+      heap.get(address(pair)),
+      Object::Pair {
+        first: cell,
+        rest: Value::EMPTY_LIST,
+      }
+    );
+
+    let string = heap.allocate(Object::String("foo"));
+
+    heap.set_cell(address(cell), string);
+
+    assert_eq!(heap.remembered.len(), 1);
   }
 
   #[test]
