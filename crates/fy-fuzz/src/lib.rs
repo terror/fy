@@ -16,7 +16,7 @@ use {
     cell::RefCell,
     cmp::{self, Ordering},
     collections::BTreeMap,
-    fmt::{self, Display, Formatter},
+    fmt::{self, Debug, Display, Formatter},
     io::{self, Write},
     iter,
     panic::{self, AssertUnwindSafe},

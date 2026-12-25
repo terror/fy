@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Frame {
   parent: Option<Rc<Self>>,
   variables: RefCell<BTreeMap<String, Value>>,
@@ -42,5 +42,11 @@ impl Frame {
       .get(name)
       .cloned()
       .or_else(|| self.parent.as_ref().and_then(|parent| parent.get(name)))
+  }
+}
+
+impl Debug for Frame {
+  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+    f.debug_struct("Frame").finish_non_exhaustive()
   }
 }

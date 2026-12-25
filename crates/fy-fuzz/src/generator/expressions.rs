@@ -182,8 +182,18 @@ impl Generator<'_, '_> {
       0 => self.call("+", &[Kind::Integer, Kind::Integer], depth),
       1 => self.call("-", &[Kind::Integer, Kind::Integer], depth),
       2 => self.call("*", &[Kind::Integer, Kind::Integer], depth),
-      3 => self.call("div", &[Kind::Integer, Kind::Integer], depth),
-      4 => self.call("mod", &[Kind::Integer, Kind::Integer], depth),
+      3 | 4 => {
+        let name = self.pick(&["div", "mod"]);
+        let left = self.expression(Kind::Integer, depth);
+
+        let right = if self.choose(2) == 0 {
+          self.pick(&["-3", "2", "3", "7"]).into()
+        } else {
+          self.expression(Kind::Integer, depth)
+        };
+
+        format!("({name} {left} {right})")
+      }
       5 => self.call("length", &[Kind::List], depth),
       6 => self.call("length", &[Kind::String], depth),
       7 => self.call("first", &[Kind::List], depth),
@@ -202,7 +212,7 @@ impl Generator<'_, '_> {
         let default = self.expression(Kind::Integer, depth);
         format!("(get {map} \"{key}\" {default})")
       }
-      10 => self.call("length", &[Kind::Map], depth),
+      10 => format!("(length {})", self.large_map(depth)),
       11 => {
         let name = self.pick(&["*", "+", "-", "/"]);
         let count = self.choose(3) + 3;
@@ -250,6 +260,14 @@ impl Generator<'_, '_> {
         format!("(get {map} \"{key}\")")
       }
     }
+  }
+
+  fn large_map(&mut self, depth: usize) -> String {
+    let map = self.expression(Kind::Map, depth);
+    let count = self.choose(41);
+    let key = self.map_key("i");
+
+    format!("(fold (range 0 {count}) {map} (fn (m i) (put m {key} i)))")
   }
 
   pub(super) fn leaf(&mut self, kind: Kind) -> String {
@@ -392,12 +410,7 @@ impl Generator<'_, '_> {
         let value = self.expression(Kind::Integer, depth);
         format!("{{& {map} {key}: {value}}}")
       }
-      4 => {
-        let map = self.expression(Kind::Map, depth);
-        let count = self.choose(41);
-        let key = self.map_key("i");
-        format!("(fold (range 0 {count}) {map} (fn (m i) (put m {key} i)))")
-      }
+      4 => self.large_map(depth),
       5 => {
         let map = self.expression(Kind::Map, depth);
         let count = self.choose(41);
@@ -424,7 +437,7 @@ impl Generator<'_, '_> {
       1 => format!("(* {name} 1.0)"),
       2 => format!("(* {name} 0.5)"),
       3 => format!("[{name} {{a: {name}}}]"),
-      4 => format!("(mod {name} 7)"),
+      4 => format!("(mod {name} 20)"),
       5 => format!("(append (range 0 32) [{name}])"),
       6 => format!("(Point {name} y: [{name}])"),
       _ => format!("(string \"k\" {name})"),
