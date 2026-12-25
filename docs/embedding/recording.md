@@ -68,7 +68,7 @@ Your structs aren't in there, only what the script saw of them. So in a replay y
 
 Recording stops the script with an error when it meets one of these:
 
-- a function of yours that returns a script function or a struct made by a script
+- a function of yours that returns or raises a script function or a struct made by a script
 - a function of yours that calls back into the script
 - a call to a script function that has no name
 

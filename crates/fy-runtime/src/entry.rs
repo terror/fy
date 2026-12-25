@@ -21,6 +21,7 @@ pub enum Entry {
     name: String,
     source: Option<String>,
   },
+  Raise(Plain),
   Return(Plain),
   Run {
     module: Option<String>,

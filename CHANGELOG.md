@@ -45,6 +45,8 @@
 - Large values are cut short in error messages
 - Functions used as map keys are still found after a garbage collection
 - Spreading large maps and splitting long strings stay within the memory limit
+- A recording replays when a Rust function reads input or raises a value, and
+  when you call a struct from Rust
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

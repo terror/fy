@@ -40,41 +40,15 @@ impl<'scope> Scope<'scope, '_> {
       return f(self);
     }
 
-    match self.vm.tape.play().transpose()? {
-      None => {}
-      Some(Entry::Fail(message)) => {
-        return Err(error::Host { message }.build());
-      }
-      Some(Entry::Return(value)) => {
-        let value = value.value(self.vm)?;
-        return Ok(self.push(value));
-      }
-      Some(_) => return Err(error::Diverged.build()),
+    if let Some(entry) = self.vm.tape.play().transpose()? {
+      return self.play_host(entry);
     }
 
-    let result = {
-      let guard = Guard::new(self, true, |scope, inside| {
-        if let Tape::Record(recorder) = &mut scope.vm.tape {
-          mem::swap(&mut recorder.inside, inside);
-        }
-      });
-
-      f(guard.target)
-    };
-
-    if !matches!(self.vm.tape, Tape::Record(_)) {
-      return result;
+    if matches!(self.vm.tape, Tape::Record(_)) {
+      self.record(f)
+    } else {
+      f(self)
     }
-
-    let entry = match &result {
-      Err(error) if error.is_fatal() => return result,
-      Err(error) => Entry::Fail(error.to_string()),
-      Ok(value) => Entry::Return(Plain::new(self.vm, self.resolve(*value))?),
-    };
-
-    self.vm.tape.record(|| entry)?;
-
-    result
   }
 
   fn play(&mut self, entry: Entry) -> Result {
@@ -133,8 +107,71 @@ impl<'scope> Scope<'scope, '_> {
       Entry::Fail(_)
       | Entry::Input(_)
       | Entry::Module { .. }
+      | Entry::Raise(_)
       | Entry::Return(_) => Err(error::Diverged.build()),
     }
+  }
+
+  fn play_host(&mut self, entry: Entry) -> Result<Handle<'scope>> {
+    match entry {
+      Entry::Fail(message) => Err(error::Host { message }.build()),
+      Entry::Raise(value) => {
+        let value = value.value(self.vm)?;
+
+        Err(self.vm.raised(value))
+      }
+      Entry::Return(value) => {
+        let value = value.value(self.vm)?;
+
+        Ok(self.push(value))
+      }
+      Entry::Call { .. }
+      | Entry::Function(_)
+      | Entry::Input(_)
+      | Entry::Limits { .. }
+      | Entry::Loans(_)
+      | Entry::Module { .. }
+      | Entry::Run { .. }
+      | Entry::Type { .. } => Err(error::Diverged.build()),
+    }
+  }
+
+  fn record(
+    &mut self,
+    f: impl FnOnce(&mut Self) -> Result<Handle<'scope>>,
+  ) -> Result<Handle<'scope>> {
+    let state = (Cell::new(None), true, Cell::new(0));
+
+    let guard = Guard::new(self, state, |scope, (fuel, inside, work)| {
+      mem::swap(&mut scope.vm.fuel, fuel);
+      mem::swap(&mut scope.vm.work, work);
+
+      if let Tape::Record(recorder) = &mut scope.vm.tape {
+        mem::swap(&mut recorder.inside, inside);
+      }
+    });
+
+    let result = f(guard.target);
+
+    drop(guard);
+
+    let result = result.map_err(|error| self.vm.adopt(error));
+
+    let entry = match &result {
+      Err(error) if error.is_fatal() => return result,
+      Err(Error::Raised { value, .. })
+        if let value = self.vm.unroot(value)?
+          && !self.vm.is_instance(value, Vm::ERROR) =>
+      {
+        Entry::Raise(Plain::new(self.vm, value)?)
+      }
+      Err(error) => Entry::Fail(error.to_string()),
+      Ok(value) => Entry::Return(Plain::new(self.vm, self.resolve(*value))?),
+    };
+
+    self.vm.tape.record(|| entry)?;
+
+    result
   }
 }
 
@@ -145,7 +182,7 @@ impl Vm {
     arguments: &[Value],
   ) -> Result<Option<Entry>> {
     match function.unpack() {
-      Unpacked::Accessor(_) | Unpacked::Structure(_) => return Ok(None),
+      Unpacked::Accessor(_) => return Ok(None),
       Unpacked::Function(_)
         if self
           .host
@@ -183,10 +220,8 @@ impl Vm {
       .or_else(|| self.builtins.get(name))?
     {
       Binding::Global { index, .. } => Some(self.globals[*index]),
-      Binding::Host
-      | Binding::Macro(_)
-      | Binding::Module(_)
-      | Binding::Structure(_) => None,
+      Binding::Host | Binding::Macro(_) | Binding::Module(_) => None,
+      Binding::Structure(index) => Some(Value::structure(*index)),
     }
   }
 
@@ -254,7 +289,9 @@ impl Vm {
       line.strip_suffix('\r').unwrap_or(line).to_string()
     });
 
-    self.tape.record(|| Entry::Input(line.clone()))?;
+    if !self.tape.is_inside() {
+      self.tape.record(|| Entry::Input(line.clone()))?;
+    }
 
     Ok(line)
   }
@@ -508,6 +545,69 @@ mod tests {
       &[Entry::Return(Plain::Nil), Entry::Return(Plain::Nil)],
       "the program doesn't match its recording",
     );
+  }
+
+  #[test]
+  fn hosts() {
+    let mut vm = Vm::stress();
+
+    vm.raw_function("f", |scope, _| {
+      let read = scope.global("read-line")?;
+
+      scope.call(read, &[])
+    })
+    .unwrap();
+
+    vm.raw_function("g", |scope, _| {
+      let raise = scope.global("raise")?;
+
+      let value = scope.value(vec![1])?;
+
+      scope.call(raise, &[value])
+    })
+    .unwrap();
+
+    vm.input(io::Cursor::new("foo"));
+
+    let output = Output::default();
+
+    vm.output(output.clone());
+
+    let entries = Rc::new(RefCell::new(Vec::new()));
+
+    let recorded = entries.clone();
+
+    vm.record(move |entry| {
+      recorded.borrow_mut().push(entry);
+      Ok(())
+    })
+    .unwrap();
+
+    vm.scope(|scope| {
+      scope
+        .run(
+          "foo",
+          "(struct Foo a: (print (f)) b: (print (try (g) (catch e => e))))",
+        )
+        .unwrap();
+
+      let function = scope.global("Foo").unwrap();
+
+      scope.call(function, &[]).unwrap();
+    });
+
+    let mut vm = Vm::stress();
+
+    let replayed = Output::default();
+
+    vm.output(replayed.clone());
+
+    vm.scope(|scope| scope.replay(entries.take(), None))
+      .unwrap();
+
+    for output in [output, replayed] {
+      assert_eq!(String::from_utf8(output.0.take()).unwrap(), "foo\n[1]\n");
+    }
   }
 
   #[test]

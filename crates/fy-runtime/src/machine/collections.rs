@@ -182,7 +182,7 @@ impl Vm {
     })
   }
 
-  pub(super) fn is_instance(
+  pub(crate) fn is_instance(
     &self,
     value: Value,
     expected: StructureId,
