@@ -1,0 +1,20 @@
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Suspension {
+  pub(crate) busy: bool,
+  pub(crate) caught: Option<(Root, Error)>,
+  pub(crate) fuel: Option<u64>,
+  pub(crate) handlers: Vec<Handler>,
+  pub(crate) tape: Tape,
+}
+
+impl Suspension {
+  pub(crate) fn swap(vm: &mut Vm, state: &mut Self) {
+    mem::swap(&mut vm.busy, &mut state.busy);
+    mem::swap(&mut vm.caught, &mut state.caught);
+    mem::swap(&mut vm.fuel, &mut state.fuel);
+    mem::swap(&mut vm.handlers, &mut state.handlers);
+    mem::swap(&mut vm.tape, &mut state.tape);
+  }
+}

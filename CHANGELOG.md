@@ -33,6 +33,7 @@
   each mistake inside a macro is reported once
 - Variables shared by two functions stay shared after a full garbage collection
 - Deeply nested code no longer overflows the stack of a small thread
+- A Rust function that panics leaves the `Vm` usable, if you catch the panic
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

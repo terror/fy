@@ -62,25 +62,14 @@ impl Vm {
   ) -> Option<T> {
     let monitor = self.monitor.clone()?;
 
-    let caught = self.caught.take();
+    let suspension = Suspension {
+      busy: true,
+      ..Suspension::default()
+    };
 
-    let fuel = self.fuel.take();
+    let guard = Guard::new(self, suspension, Suspension::swap);
 
-    let busy = mem::replace(&mut self.busy, true);
-
-    let handlers = mem::take(&mut self.handlers);
-
-    let tape = mem::take(&mut self.tape);
-
-    let value = self.scope(|scope| f(monitor.as_ref(), scope));
-
-    self.busy = busy;
-    self.caught = caught;
-    self.fuel = fuel;
-    self.handlers = handlers;
-    self.tape = tape;
-
-    Some(value)
+    Some(guard.target.scope(|scope| f(monitor.as_ref(), scope)))
   }
 
   pub(super) fn pause(

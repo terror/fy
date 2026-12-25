@@ -327,6 +327,41 @@ mod tests {
   }
 
   #[test]
+  fn panics_leave_no_trace() {
+    let mut vm = vm();
+
+    vm.function("bar", || -> i64 { panic!("baz") }).unwrap();
+
+    let mut foo = foo();
+
+    vm.scope(|scope| {
+      scope.lend("foo", &mut foo).unwrap();
+
+      panic::catch_unwind(AssertUnwindSafe(|| {
+        scope
+          .run(
+            "foo",
+            "(import host/foo)
+             (define (f _) (bar) 1)
+             (try (foo.with f) (catch _ => 1))",
+          )
+          .map(|_| ())
+      }))
+      .unwrap_err();
+
+      assert_eq!(scope.vm.depth, 0);
+      assert_eq!(scope.vm.frames.len(), 0);
+      assert_eq!(scope.vm.handlers.len(), 0);
+
+      let foo = scope.global("foo").unwrap();
+
+      let count = scope.get(foo, "count").unwrap();
+
+      assert_eq!(scope.extract::<i64>(count).unwrap(), 1);
+    });
+  }
+
+  #[test]
   fn paths_are_live() {
     let mut vm = vm();
 

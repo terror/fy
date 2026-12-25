@@ -612,43 +612,30 @@ impl Vm {
     self.roots.pop().unwrap()
   }
 
-  fn run(&mut self, mut frame: Frame) -> Result {
-    ensure!(self.depth < Self::MAX_DEPTH, error::Recursion);
-
-    ensure! {
-      !self.tape.is_inside(),
-      error::Unrecordable { what: "a host function that runs code" },
-    }
-
+  fn resume(&mut self, mut frame: Frame) -> Result {
     let traced = self.tracer.is_some() && !self.busy;
-
-    self.depth += 1;
 
     let depth = self.frames.len();
 
     let handlers = self.handlers.len();
 
-    let result = loop {
+    loop {
       let result = self.advance(&mut frame, depth, traced);
 
       let Err(error) = result else {
-        break Ok(());
+        return Ok(());
       };
 
       let error = self.locate(error, &frame);
 
       if self.handlers.len() == handlers || error.is_fatal() {
         match self.pause(&error, &frame, depth) {
-          Resumption::Abort => {
-            self.frames.truncate(depth);
-            self.handlers.truncate(handlers);
-            break Err(error);
-          }
+          Resumption::Abort => return Err(error),
           Resumption::Continue(next) => {
             frame = next;
             continue;
           }
-          Resumption::Finish => break Ok(()),
+          Resumption::Finish => return Ok(()),
         }
       }
 
@@ -671,11 +658,26 @@ impl Vm {
       self.caught = Some((self.root(value), error));
 
       frame.position = target;
-    };
+    }
+  }
 
-    self.depth -= 1;
+  fn run(&mut self, frame: Frame) -> Result {
+    ensure!(self.depth < Self::MAX_DEPTH, error::Recursion);
 
-    result
+    ensure! {
+      !self.tape.is_inside(),
+      error::Unrecordable { what: "a host function that runs code" },
+    }
+
+    let state = (self.depth + 1, self.frames.len(), self.handlers.len());
+
+    let guard = Guard::new(self, state, |vm, (depth, frames, handlers)| {
+      mem::swap(&mut vm.depth, depth);
+      vm.frames.truncate(*frames);
+      vm.handlers.truncate(*handlers);
+    });
+
+    guard.target.resume(frame)
   }
 
   fn step(

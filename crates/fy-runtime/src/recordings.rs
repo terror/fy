@@ -52,11 +52,15 @@ impl<'scope> Scope<'scope, '_> {
       Some(_) => return Err(error::Diverged.build()),
     }
 
-    self.vm.enter_host(true);
+    let result = {
+      let guard = Guard::new(self, true, |scope, inside| {
+        if let Tape::Record(recorder) = &mut scope.vm.tape {
+          mem::swap(&mut recorder.inside, inside);
+        }
+      });
 
-    let result = f(self);
-
-    self.vm.enter_host(false);
+      f(guard.target)
+    };
 
     if !matches!(self.vm.tape, Tape::Record(_)) {
       return result;
@@ -166,12 +170,6 @@ impl Vm {
       module,
       name,
     }))
-  }
-
-  fn enter_host(&mut self, value: bool) {
-    if let Tape::Record(recorder) = &mut self.tape {
-      recorder.inside = value;
-    }
   }
 
   fn exported(&self, module: Option<&str>, name: &str) -> Option<Value> {

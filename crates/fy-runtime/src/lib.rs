@@ -12,6 +12,7 @@ use {
     Table, Target, Transformer, id,
   },
   fy_syntax::{DatumKind, Key, Mark, Module},
+  guard::Guard,
   handler::Handler,
   header::Header,
   heap::Heap,
@@ -50,6 +51,7 @@ use {
     },
   },
   survivors::Survivors,
+  suspension::Suspension,
   tape::Tape,
   tracer::Tracer,
   unpacked::Unpacked,
@@ -96,6 +98,7 @@ mod from_value;
 mod function;
 mod function_id;
 mod functions;
+mod guard;
 mod handle;
 mod handler;
 mod header;
@@ -128,6 +131,7 @@ mod root;
 mod scope;
 mod shape;
 mod survivors;
+mod suspension;
 mod tape;
 #[cfg(feature = "jit")]
 mod tier;

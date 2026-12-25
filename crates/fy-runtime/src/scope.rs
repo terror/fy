@@ -31,21 +31,21 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       loan, projections, ..
     } = self.locate(receiver)?;
 
-    let value = self.vm.loans[loan].value.take();
+    ensure! {
+      self.vm.loans[loan].value.is_some(),
+      error::Borrowed { name: self.vm.name(self.vm.loans[loan].name) },
+    }
 
-    let value = value.with_context(|| error::Borrowed {
-      name: self.vm.name(self.vm.loans[loan].name),
-    })?;
+    let mut guard = Guard::new(self, (loan, None), |scope, (loan, value)| {
+      mem::swap(&mut scope.vm.loans[*loan].value, value);
+    });
 
-    let target = projections
-      .iter()
-      .fold(&mut *value, |value, projection| projection.apply(value));
+    let target = projections.iter().fold(
+      &mut **guard.state.1.as_mut().unwrap(),
+      |value, projection| projection.apply(value),
+    );
 
-    let result = f(target.downcast_mut().unwrap(), self);
-
-    self.vm.loans[loan].value = Some(value);
-
-    Ok(result)
+    Ok(f(target.downcast_mut().unwrap(), guard.target))
   }
 
   pub fn call(
@@ -288,16 +288,13 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     interrupt: &Interrupt,
     f: impl FnOnce(&mut Self) -> T,
   ) -> T {
-    let outer = self.vm.interrupt.replace(interrupt.clone());
+    let guard =
+      Guard::new(self, Some(interrupt.clone()), |scope, interrupt| {
+        mem::swap(&mut scope.vm.interrupt, interrupt);
+        scope.vm.meter();
+      });
 
-    self.vm.meter();
-
-    let value = f(self);
-
-    self.vm.interrupt = outer;
-    self.vm.meter();
-
-    value
+    f(guard.target)
   }
 
   pub fn invoke(
@@ -472,13 +469,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     output: impl Write + 'static,
     f: impl FnOnce(&mut Self) -> T,
   ) -> T {
-    let outer = mem::replace(&mut self.vm.output, Box::new(output));
+    let guard =
+      Guard::new(self, Box::new(output) as Box<dyn Write>, |scope, output| {
+        mem::swap(&mut scope.vm.output, output);
+      });
 
-    let value = f(self);
-
-    self.vm.output = outer;
-
-    value
+    f(guard.target)
   }
 
   pub(crate) fn replace(&mut self, handle: Handle, value: Value) {
