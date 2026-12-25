@@ -43,7 +43,7 @@ impl FromStr for Number {
         .map(Self::Integer)
         .map_err(|error| match error.kind() {
           IntErrorKind::NegOverflow | IntErrorKind::PosOverflow => {
-            SyntaxErrorKind::IntegerRange
+            SyntaxErrorKind::NumberRange
           }
           _ => invalid(),
         })
@@ -79,9 +79,14 @@ impl FromStr for Number {
       return Err(invalid());
     }
 
-    format!("{sign}{text}")
+    let value = format!("{sign}{text}")
       .parse::<f64>()
-      .map(Self::Float)
-      .map_err(|_| invalid())
+      .map_err(|_| invalid())?;
+
+    if value.is_infinite() {
+      return Err(SyntaxErrorKind::NumberRange);
+    }
+
+    Ok(Self::Float(value))
   }
 }

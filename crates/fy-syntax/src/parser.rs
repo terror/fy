@@ -1019,8 +1019,9 @@ mod tests {
     case("(nil: 1)", &[("nil", "invalid name ~nil~")]);
     case(
       "9223372036854775808",
-      &[("9223372036854775808", "integer is out of range")],
+      &[("9223372036854775808", "number is out of range")],
     );
+    case("-1e999", &[("-1e999", "number is out of range")]);
     case("(')", &[("'", "expected a value after ~'~")]);
     case("(#;)", &[("#;", "expected a value after ~#;~")]);
     case("x:", &[("x:", LABEL)]);

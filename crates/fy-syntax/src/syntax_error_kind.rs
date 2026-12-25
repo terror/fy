@@ -15,8 +15,6 @@ pub enum SyntaxErrorKind {
   CrowdedHole,
   #[snafu(display("hole is empty, write `\\{{` for a literal brace"))]
   EmptyHole,
-  #[snafu(display("integer is out of range"))]
-  IntegerRange,
   #[snafu(display("unknown escape `\\{character}`"))]
   InvalidEscape { character: char },
   #[snafu(display("invalid number `{text}`"))]
@@ -43,6 +41,8 @@ pub enum SyntaxErrorKind {
   MissingValue { text: &'static str },
   #[snafu(display("brackets are nested too deeply"))]
   Nesting,
+  #[snafu(display("number is out of range"))]
+  NumberRange,
   #[snafu(display("`{character}` is never closed"))]
   Unclosed { character: char },
   #[snafu(display("string is never closed"))]
