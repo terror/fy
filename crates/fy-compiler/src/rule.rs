@@ -341,6 +341,14 @@ impl Rule {
     Self::match_items(&self.pattern, items, &mut fragments).then_some(fragments)
   }
 
+  pub(crate) fn names(pattern: &[Datum]) -> Vec<Name> {
+    let mut depths = BTreeMap::new();
+
+    Self::bind(pattern, 0, &mut depths).ok();
+
+    depths.into_keys().collect()
+  }
+
   pub(crate) fn new(pattern: &[Datum], template: &[Datum]) -> Result<Self> {
     let mut depths = BTreeMap::new();
 

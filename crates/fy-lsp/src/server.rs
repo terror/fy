@@ -888,6 +888,62 @@ mod tests {
   }
 
   #[test]
+  fn templates() {
+    #[track_caller]
+    fn case(source: &str, name: &str, expected: Result<&[u32], &str>) {
+      let mut client = Client::new();
+
+      client.open(source);
+
+      let result = client
+        .request(
+          "textDocument/rename",
+          json!({
+            "newName": name,
+            "position": { "character": 8, "line": 0 },
+            "textDocument": { "uri": "file:///foo.fy" },
+          }),
+        )
+        .response_result
+        .map_err(|error| error.message)
+        .map(|result| {
+          result["changes"]["file:///foo.fy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edit| edit["range"]["start"]["character"].clone())
+            .collect::<Vec<serde_json::Value>>()
+        });
+
+      assert_eq!(
+        result,
+        expected
+          .map(|starts| starts.iter().map(|start| json!(start)).collect())
+          .map_err(Into::into)
+      );
+
+      client.finish();
+    }
+
+    case("(define foo 1) (macro (m a) [a foo])", "bar", Ok(&[8, 31]));
+    case(
+      "(define foo 1) (macro (m) foo) (let (foo 2) (m))",
+      "bar",
+      Ok(&[8, 26]),
+    );
+    case(
+      "(define foo 1) (macro (m a) [a foo])",
+      "a",
+      Err("`a` would clash with another name"),
+    );
+    case(
+      "(define foo 1) (macro (m) (let (a 1) [a foo]))",
+      "a",
+      Err("`a` would clash with another name"),
+    );
+  }
+
+  #[test]
   fn completions() {
     let mut client = Client::new();
 

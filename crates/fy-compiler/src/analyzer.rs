@@ -6,6 +6,7 @@ mod macros;
 mod names;
 mod patterns;
 mod quotes;
+mod templates;
 
 type Result<T = (), E = CompileError> = std::result::Result<T, E>;
 
@@ -574,7 +575,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       Some((CoreForm::Define, items)) => self.define(items, false, span)?,
       Some((CoreForm::DefineOnce, items)) => self.define(items, true, span)?,
       Some((CoreForm::Export, items)) => self.export(items)?,
-      Some((CoreForm::Import | CoreForm::Macro, _)) => {
+      Some((CoreForm::Import, _)) => ExpressionKind::Constant(Literal::Nil),
+      Some((CoreForm::Macro, items)) => {
+        self.templates(items);
         ExpressionKind::Constant(Literal::Nil)
       }
       Some((CoreForm::Struct, items)) => {
@@ -860,12 +863,81 @@ mod tests {
       &[("foo", SymbolKind::Module { path: "foo".into() }, &[13])],
     );
     case(
+      "(define (f) 1) (macro (m a) (let (f f b (f a)) \"{f}{(a f:)}\"))",
+      &[
+        ("m", SymbolKind::Macro, &[]),
+        ("f", SymbolKind::Function, &[36]),
+      ],
+    );
+    case(
       "(fn (a b: 1) (a b:))",
       &[
         ("a", SymbolKind::Variable, &[5, 14]),
         ("b", SymbolKind::Label, &[16]),
       ],
     );
+  }
+
+  #[test]
+  fn templates() {
+    #[track_caller]
+    fn case(template: &str, expected: &str) {
+      let source =
+        format!("(define f 1) (struct Foo x) (macro (m a b ...) {template})");
+
+      let module = fy_syntax::parse("foo", &source).unwrap();
+
+      let index =
+        analyze(&module, Origin::Main, &mut TestEnvironment::default()).index;
+
+      let start = source.find(template).unwrap();
+
+      let marks = (start..start + template.len())
+        .map(|offset| {
+          if index
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.span.start == offset)
+          {
+            '^'
+          } else {
+            ' '
+          }
+        })
+        .collect::<String>();
+
+      assert_eq!(marks.trim_end(), expected, "{template}");
+    }
+
+    case("(f [f {x: f f:} & f] f.x)", " ^  ^     ^ ^     ^  ^");
+    case("a b ... f", "        ^");
+    case("(let (x f f f) f)", "        ^   ^");
+    case("(let (a f b ...) f)", "        ^        ^");
+    case("(let f (x f) f)", "");
+    case("(let x (x f) f)", "          ^  ^");
+    case("(for (x f) f)", "        ^  ^");
+    case("(fn (x y: f) f)", "          ^  ^");
+    case("(fn (f x: f) f)", "");
+    case("(match f f => f _ => f)", "       ^             ^");
+    case(
+      "(match f (when (Foo x) (= x f)) => f)",
+      "       ^        ^           ^      ^",
+    );
+    case(
+      "(try f (catch (or f [f]) => f x => f) (finally f))",
+      "     ^                             ^           ^",
+    );
+    case("(define (x f) f) (x f)", "                    ^");
+    case("(when f (define f 1) f)", "      ^");
+    case("(define f 1) f", "");
+    case("'f `(f ,f ,@f) (quote f)", "        ^   ^");
+    case("\"f{f}\"", "   ^");
+    case("(: f f) (. f f)", "     ^     ^");
+    case(
+      "(macro (x f) f) (macro (x) f)",
+      "                           ^",
+    );
+    case("(struct Bar f y: f)", "                 ^");
   }
 
   #[test]
