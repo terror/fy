@@ -10,30 +10,24 @@ impl Scope<'_, '_> {
 
     self.vm.tracer = Some(Tracer::new(target));
 
-    loop {
-      let entry = match &mut self.vm.tape {
-        Tape::Off | Tape::Record { .. } => return Ok(()),
-        Tape::Play(entries) => entries.pop_front(),
-      };
+    let mut result = Ok(());
 
-      match entry {
-        None => return Ok(()),
-        Some(Entry::Function(name)) => {
-          self
-            .vm
-            .raw_function(&name, |_, _| Err(error::Unavailable.build()))?;
-        }
-        Some(Entry::Run { name, source }) => {
-          self.scope(|scope| scope.run(&name, &source).map(|_| ()))?;
-        }
-        Some(
-          Entry::Fail(_)
-          | Entry::Input(_)
-          | Entry::Module { .. }
-          | Entry::Return(_),
-        ) => return Err(error::Diverged.build()),
+    while let Tape::Play(entries) = &mut self.vm.tape
+      && let Some(entry) = entries.pop_front()
+    {
+      result = self.play(entry);
+
+      if let Err(
+        Error::Diverged { .. }
+        | Error::Interrupted { .. }
+        | Error::RecordingEnd { .. },
+      ) = result
+      {
+        break;
       }
     }
+
+    result
   }
 }
 
@@ -42,22 +36,20 @@ impl<'scope> Scope<'scope, '_> {
     &mut self,
     f: impl FnOnce(&mut Self) -> Result<Handle<'scope>>,
   ) -> Result<Handle<'scope>> {
+    if self.vm.depth == 0 || self.vm.tape.is_inside() {
+      return f(self);
+    }
+
     match self.vm.tape.play().transpose()? {
       None => {}
       Some(Entry::Fail(message)) => {
         return Err(error::Host { message }.build());
       }
       Some(Entry::Return(value)) => {
-        let literal = value.literal(self.vm);
-        let value = self.vm.literal(&literal);
+        let value = value.value(self.vm);
         return Ok(self.push(value));
       }
-      Some(
-        Entry::Function(_)
-        | Entry::Input(_)
-        | Entry::Module { .. }
-        | Entry::Run { .. },
-      ) => return Err(error::Diverged.build()),
+      Some(_) => return Err(error::Diverged.build()),
     }
 
     self.vm.enter_host(true);
@@ -66,7 +58,7 @@ impl<'scope> Scope<'scope, '_> {
 
     self.vm.enter_host(false);
 
-    if !matches!(self.vm.tape, Tape::Record { .. }) {
+    if !matches!(self.vm.tape, Tape::Record(_)) {
       return result;
     }
 
@@ -80,13 +72,150 @@ impl<'scope> Scope<'scope, '_> {
 
     result
   }
+
+  fn play(&mut self, entry: Entry) -> Result {
+    match entry {
+      Entry::Call {
+        arguments,
+        module,
+        name,
+      } => {
+        let function = self
+          .vm
+          .exported(module.as_deref(), &name)
+          .context(error::Diverged)?;
+
+        self.scope(|scope| {
+          let function = scope.push(function);
+
+          let arguments = arguments
+            .iter()
+            .map(|argument| {
+              let value = argument.value(scope.vm);
+
+              scope.push(value)
+            })
+            .collect::<Vec<Handle>>();
+
+          scope.call(function, &arguments).map(|_| ())
+        })
+      }
+      Entry::Function(name) => self
+        .vm
+        .raw_function(&name, |_, _| Err(error::Unavailable.build())),
+      Entry::Limits { fuel, memory } => {
+        self.vm.fuel(fuel);
+        self.vm.memory(memory);
+        Ok(())
+      }
+      Entry::Loans(loans) => self.vm.replay_loans(loans),
+      Entry::Run {
+        module,
+        name,
+        source,
+      } => self.scope(|scope| {
+        scope
+          .evaluate(
+            module.as_deref().map_or(Context::Main, Context::Module),
+            &name,
+            &source,
+          )
+          .map(|_| ())
+      }),
+      Entry::Type { members, name } => {
+        self.vm.replay_type(members, name);
+        Ok(())
+      }
+      Entry::Fail(_)
+      | Entry::Input(_)
+      | Entry::Module { .. }
+      | Entry::Return(_) => Err(error::Diverged.build()),
+    }
+  }
 }
 
 impl Vm {
-  fn enter_host(&mut self, value: bool) {
-    if let Tape::Record { inside, .. } = &mut self.tape {
-      *inside = value;
+  pub(crate) fn call_entry(
+    &self,
+    function: Value,
+    arguments: &[Value],
+  ) -> Result<Option<Entry>> {
+    match function.unpack() {
+      Unpacked::Accessor(_) | Unpacked::Structure(_) => return Ok(None),
+      Unpacked::Function(_)
+        if self
+          .host
+          .values()
+          .any(|index| self.globals[*index] == function) =>
+      {
+        return Ok(None);
+      }
+      _ => {}
     }
+
+    let (module, name) =
+      self.exporter(function).context(error::Unrecordable {
+        what: "a call to a function without a name",
+      })?;
+
+    Ok(Some(Entry::Call {
+      arguments: arguments
+        .iter()
+        .map(|argument| Plain::new(self, *argument))
+        .collect::<Result<Vec<Plain>>>()?,
+      module,
+      name,
+    }))
+  }
+
+  fn enter_host(&mut self, value: bool) {
+    if let Tape::Record(recorder) = &mut self.tape {
+      recorder.inside = value;
+    }
+  }
+
+  fn exported(&self, module: Option<&str>, name: &str) -> Option<Value> {
+    let bindings = match module {
+      None => &self.main.bindings,
+      Some(module) => &self.namespace(module)?.bindings,
+    };
+
+    match bindings
+      .get(&name.into())
+      .or_else(|| self.builtins.get(name))?
+    {
+      Binding::Global { index, .. } => Some(self.globals[*index]),
+      Binding::Host
+      | Binding::Macro(_)
+      | Binding::Module(_)
+      | Binding::Structure(_) => None,
+    }
+  }
+
+  fn exporter(&self, function: Value) -> Option<(Option<String>, String)> {
+    let modules =
+      self
+        .modules
+        .iter()
+        .filter_map(|(module, state)| match state {
+          ModuleState::Loaded(namespace) => {
+            Some((Some(module.clone()), namespace))
+          }
+          ModuleState::Loading => None,
+        });
+
+    iter::once((None, &self.main))
+      .chain(modules)
+      .flat_map(|(module, namespace)| {
+        namespace
+          .bindings
+          .keys()
+          .map(move |name| (module.clone(), name.text.clone()))
+      })
+      .chain(self.builtins.keys().map(|name| (None, name.clone())))
+      .find(|(module, name)| {
+        self.exported(module.as_deref(), name) == Some(function)
+      })
   }
 
   pub(crate) fn load(&mut self, module: &str) -> Result<String> {
@@ -136,29 +265,117 @@ impl Vm {
     &mut self,
     recorder: impl FnMut(Entry) -> io::Result<()> + 'static,
   ) -> Result {
-    self.tape = Tape::Record {
-      inside: false,
-      recorder: Box::new(recorder),
-    };
+    self.tape = Tape::Record(Recorder::new(recorder));
 
-    let names = self.recorded_functions();
+    for class in &self.classes {
+      self.tape.record(|| class.entry())?;
+    }
 
-    for name in names {
-      self.tape.record(|| Entry::Function(name))?;
+    let functions = self.host.iter().filter(|(_, index)| {
+      matches!(self.globals[**index].unpack(), Unpacked::Function(_))
+    });
+
+    for (name, _) in functions {
+      self.tape.record(|| Entry::Function(name.clone()))?;
     }
 
     Ok(())
   }
 
-  fn recorded_functions(&self) -> Vec<String> {
-    self
-      .host
+  pub(crate) fn record_host(
+    &mut self,
+    f: impl FnOnce(&Self) -> Result<Option<Entry>>,
+  ) -> Result {
+    if self.depth > 0
+      || self.tape.is_inside()
+      || !matches!(self.tape, Tape::Record(_))
+    {
+      return Ok(());
+    }
+
+    let Some(entry) = f(self)? else {
+      return Ok(());
+    };
+
+    let loans = self
+      .loans
       .iter()
-      .filter(|(_, index)| {
-        matches!(self.globals[**index].unpack(), Unpacked::Function(_))
+      .map(|loan| (self.name(loan.name).into(), loan.class.index()))
+      .collect();
+
+    let memory = self.memory.checked_mul(size_of::<u64>());
+
+    let Tape::Record(recorder) = &mut self.tape else {
+      return Ok(());
+    };
+
+    recorder.limits(self.fuel, memory)?;
+    recorder.loans(loans)?;
+    recorder.record(entry)
+  }
+
+  fn replay_loans(&mut self, loans: Vec<(String, usize)>) -> Result {
+    self.loans.clear();
+
+    for (name, class) in loans {
+      self.slot(&name)?;
+
+      let name = self.intern(&name);
+
+      self.loans.push(Loan {
+        class: ClassId::new(class),
+        name,
+        value: None,
+      });
+    }
+
+    Ok(())
+  }
+
+  fn replay_type(&mut self, members: Vec<(String, Shape)>, name: String) {
+    let native = || Native::new(|_, _| Err(error::Unavailable.build()));
+
+    let members = members
+      .into_iter()
+      .map(|(name, shape)| {
+        let member = match shape {
+          Shape::Field => Member::Field {
+            get: native(),
+            set: native(),
+          },
+          Shape::Method => Member::Method(native()),
+          Shape::Object(class) => Member::Object {
+            class: ClassId::new(class),
+            projection: Projection::new(|value| value),
+          },
+        };
+
+        (name, member)
       })
-      .map(|(name, _)| name.clone())
-      .collect()
+      .collect();
+
+    self.classes.push(Rc::new(Class {
+      members,
+      name,
+      type_id: None,
+    }));
+  }
+
+  pub(crate) fn slot(&mut self, name: &str) -> Result<Value> {
+    let index = self.intern(name);
+
+    let slot = Value::slot(index);
+
+    ensure! {
+      self.loans.iter().all(|loan| loan.name != index),
+      error::AlreadyLent { name },
+    }
+
+    if self.host.get(name).map(|index| self.globals[*index]) != Some(slot) {
+      self.define(name, slot)?;
+    }
+
+    Ok(slot)
   }
 
   pub fn steps(&self) -> u64 {
@@ -223,6 +440,8 @@ mod tests {
   ) -> (Vec<Entry>, Result<String, String>) {
     let mut vm = Vm::stress();
 
+    vm.output(io::sink());
+
     configure(&mut vm);
 
     let entries = Rc::new(RefCell::new(Vec::new()));
@@ -251,6 +470,8 @@ mod tests {
   ) -> (Result<(), String>, u64, Vec<String>) {
     let mut vm = Vm::stress();
 
+    vm.output(io::sink());
+
     let stops = Rc::new(RefCell::new(Vec::new()));
 
     vm.attach(Watcher(stops.clone()));
@@ -267,6 +488,7 @@ mod tests {
     #[track_caller]
     fn case(entries: &[Entry], expected: &str) {
       let run = |source: &str| Entry::Run {
+        module: None,
         name: "foo".into(),
         source: source.into(),
       };
@@ -287,6 +509,184 @@ mod tests {
     case(
       &[Entry::Return(Plain::Nil), Entry::Return(Plain::Nil)],
       "the program doesn't match its recording",
+    );
+  }
+
+  #[test]
+  fn loans() {
+    struct Foo {
+      bar: Bar,
+      count: i64,
+    }
+
+    struct Bar {
+      title: String,
+    }
+
+    let mut vm = Vm::stress();
+
+    vm.function("g", || 5).unwrap();
+
+    vm.register(
+      HostType::<Bar>::new("Bar").field("title", |bar| &mut bar.title),
+    )
+    .unwrap();
+
+    let entries = Rc::new(RefCell::new(Vec::new()));
+
+    let recorded = entries.clone();
+
+    vm.record(move |entry| {
+      recorded.borrow_mut().push(entry);
+      Ok(())
+    })
+    .unwrap();
+
+    vm.register(
+      HostType::<Foo>::new("Foo")
+        .field("count", |foo| &mut foo.count)
+        .method("add", |foo: &mut Foo, n: i64| {
+          foo.count += n;
+          foo.count
+        })
+        .object("bar", |foo| &mut foo.bar)
+        .raw_method("nested", |_, scope, _| {
+          let function = scope.global("g")?;
+          scope.call(function, &[])
+        })
+        .raw_method("title", |_, scope, _| scope.global("bar")),
+    )
+    .unwrap();
+
+    vm.loader(|_| {
+      Ok(
+        "(define (tick foo) (set! foo.count 0) foo.count) (export tick)".into(),
+      )
+    });
+
+    let output = Output::default();
+
+    vm.output(output.clone());
+
+    let (mut foo, mut bar) = (
+      Foo {
+        bar: Bar {
+          title: "foo".into(),
+        },
+        count: 1,
+      },
+      Bar {
+        title: "bar".into(),
+      },
+    );
+
+    let tick = vm.scope(|scope| {
+      let tick = scope
+        .run(
+          "foo",
+          "(import host/foo)
+           (import m)
+           (define (update n)
+             (print foo.count (foo.add n) foo.count (foo.nested))
+             (set! foo.bar.title \"{foo.bar.title}!\")
+             (print foo.bar.title foo.bar (.count foo))
+             (let (bar (foo.title)) (print bar.title))
+             (print (try (foo.add nil) (catch e => e.message)))
+             (print (try foo.baz (catch e => e.message))))
+           (define (spin) (while true))
+           m.tick",
+        )
+        .unwrap();
+
+      scope.root(tick)
+    });
+
+    vm.scope(|scope| {
+      let update = scope.global("update").unwrap();
+
+      let one = scope.value(1).unwrap();
+
+      scope.call(update, &[one]).map(|_| ()).unwrap_err();
+
+      scope.lend("foo", &mut foo).unwrap();
+
+      let handle = scope.lend("bar", &mut bar).unwrap();
+
+      scope.get(handle, "title").unwrap();
+
+      scope.call(update, &[one]).unwrap();
+
+      let g = scope.global("g").unwrap();
+
+      scope.call(g, &[]).unwrap();
+
+      let print = scope.global("print").unwrap();
+
+      scope.call(print, &[handle]).unwrap();
+    });
+
+    vm.scope(|scope| {
+      let foo = scope.lend("foo", &mut foo).unwrap();
+
+      let tick = scope.handle(&tick);
+
+      scope.call(tick, &[foo]).unwrap();
+    });
+
+    vm.fuel(Some(10));
+    vm.memory(Some(1 << 20));
+
+    vm.scope(|scope| {
+      let spin = scope.global("spin").unwrap();
+
+      assert_eq!(
+        scope.call(spin, &[]).unwrap_err().to_string(),
+        "out of fuel"
+      );
+    });
+
+    vm.fuel(None);
+
+    vm.scope(|scope| {
+      scope
+        .evaluate(Context::Module("m"), "bar", "(print (tick 1))")
+        .map(|_| ())
+        .unwrap_err();
+
+      scope.run("bar", "(print 2)").unwrap();
+
+      let function = scope.run("bar", "(fn () 1)").unwrap();
+
+      assert_eq!(
+        scope.call(function, &[]).unwrap_err().to_string(),
+        "a call to a function without a name can't be recorded"
+      );
+    });
+
+    let mut vm = Vm::stress();
+
+    let replayed = Output::default();
+
+    vm.output(replayed.clone());
+
+    vm.scope(|scope| scope.replay(entries.take(), None))
+      .unwrap();
+
+    let [output, replayed] = [output, replayed]
+      .map(|output| String::from_utf8(output.0.take()).unwrap());
+
+    assert_eq!(replayed, output);
+
+    assert_eq!(
+      output,
+      "1 2 2 5
+foo! foo.bar 2
+bar
+expected integer, found nil
+`Foo` has no field or method `baz`
+bar
+2
+"
     );
   }
 

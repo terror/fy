@@ -1,5 +1,6 @@
 use {
   class::Class,
+  class_id::ClassId,
   count::Count,
   frame::Frame,
   function_id::FunctionId,
@@ -25,6 +26,7 @@ use {
   piece::Piece,
   place::Place,
   projection::Projection,
+  recorder::Recorder,
   resumption::Resumption,
   snafu::{Backtrace, OptionExt, ResultExt, Snafu, ensure},
   std::{
@@ -64,7 +66,7 @@ pub use {
   handle::Handle, host_type::HostType, interrupt::Interrupt,
   into_value::IntoValue, kind::Kind, method::Method, monitor::Monitor,
   plain::Plain, present::Present, restart::Restart, root::Root, scope::Scope,
-  variable::Variable, vm::Vm,
+  shape::Shape, variable::Variable, vm::Vm,
 };
 
 type Loader = Rc<dyn Fn(&str) -> Result<String>>;
@@ -74,6 +76,7 @@ pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 mod builtins;
 mod call;
 mod class;
+mod class_id;
 mod config;
 mod context;
 mod count;
@@ -110,11 +113,13 @@ mod place;
 mod plain;
 mod present;
 mod projection;
+mod recorder;
 mod recordings;
 mod restart;
 mod resumption;
 mod root;
 mod scope;
+mod shape;
 mod tape;
 mod tracer;
 mod unpacked;

@@ -539,7 +539,7 @@ impl Vm {
     ensure!(self.depth < Self::MAX_DEPTH, error::Recursion);
 
     ensure! {
-      !matches!(self.tape, Tape::Record { inside: true, .. }),
+      !self.tape.is_inside(),
       error::Unrecordable { what: "a host function that runs code" },
     }
 

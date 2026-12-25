@@ -181,7 +181,7 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     diagnostics: Vec<Diagnostic>,
   },
-  #[snafu(display("host functions can't run in a replay"))]
+  #[snafu(display("Rust code can't run in a replay"))]
   Unavailable { backtrace: Option<Backtrace> },
   #[snafu(display("`{name}` is a method of `{class}` and must be called"))]
   UncalledMethod {

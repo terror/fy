@@ -60,6 +60,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|argument| self.resolve(*argument))
       .collect::<Vec<Value>>();
 
+    self
+      .vm
+      .record_host(|vm| vm.call_entry(function, &arguments))?;
+
     self.vm.roots.push(function);
 
     let start = self.vm.roots.len();
@@ -171,9 +175,15 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     let namespace = self.vm.namespace_of(&origin)?.clone();
 
-    self.vm.tape.record(|| Entry::Run {
-      name: name.into(),
-      source: source.into(),
+    self.vm.record_host(|_| {
+      Ok(Some(Entry::Run {
+        module: match &origin {
+          Origin::Main | Origin::Prelude => None,
+          Origin::Module(module) => Some(module.clone()),
+        },
+        name: name.into(),
+        source: source.into(),
+      }))
     })?;
 
     let program =
@@ -204,9 +214,9 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let class = self.locate(object)?.class;
 
     match class.member(name)? {
-      Member::Field { get, .. } => {
-        self.enter(&[object], |scope, arguments| get.call(scope, arguments))
-      }
+      Member::Field { get, .. } => self.enter(&[object], |scope, arguments| {
+        scope.host(|scope| get.call(scope, arguments))
+      }),
       Member::Method(_) => Err(
         error::UncalledMethod {
           class: &class.name,
@@ -303,7 +313,9 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         .chain(arguments.iter().copied())
         .collect::<Vec<Handle>>();
 
-      self.enter(&arguments, |scope, arguments| method.call(scope, arguments))
+      self.enter(&arguments, |scope, arguments| {
+        scope.host(|scope| method.call(scope, arguments))
+      })
     } else {
       let function = self.get(object, name)?;
 
@@ -339,32 +351,18 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     name: &str,
     value: &'env mut T,
   ) -> Result<Handle<'scope>> {
-    ensure! {
-      self.vm.classes.contains_key(&TypeId::of::<T>()),
-      error::UnregisteredType { name: type_name::<T>() },
-    }
+    let class =
+      self
+        .vm
+        .class(TypeId::of::<T>())
+        .context(error::UnregisteredType {
+          name: type_name::<T>(),
+        })?;
 
-    ensure! {
-      matches!(self.vm.tape, Tape::Off),
-      error::Unrecordable { what: "lending" },
-    }
-
-    let index = self.vm.intern(name);
-
-    let slot = Value::slot(index);
-
-    ensure! {
-      self.vm.loans.iter().all(|loan| loan.name != index),
-      error::AlreadyLent { name },
-    }
-
-    if self.vm.host.get(name).map(|index| self.vm.globals[*index]) != Some(slot)
-    {
-      self.vm.define(name, slot)?;
-    }
+    let slot = self.vm.slot(name)?;
 
     #[expect(unsafe_code)]
-    let loan = unsafe { Loan::new(index, value) };
+    let loan = unsafe { Loan::new(class, self.vm.intern(name), value) };
 
     self.vm.loans.push(loan);
 
@@ -410,7 +408,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         name: self.vm.name(slot),
       })?;
 
-    let mut class = &self.vm.classes[&self.vm.loans[loan].type_id];
+    let mut class = &self.vm.classes[self.vm.loans[loan].class];
 
     let mut projections = Vec::new();
 
@@ -418,9 +416,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       let name = self.vm.name(name);
 
       let Member::Object {
+        class: inner,
         projection,
-        type_id,
-        ..
       } = class.member(name)?
       else {
         return Err(
@@ -434,7 +431,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
       projections.push(projection.clone());
 
-      class = &self.vm.classes[type_id];
+      class = &self.vm.classes[*inner];
     }
 
     Ok(Location {
@@ -530,7 +527,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     self
       .enter(&[object, value], |scope, arguments| {
-        set.call(scope, arguments)
+        scope.host(|scope| set.call(scope, arguments))
       })
       .map(|_| ())
   }

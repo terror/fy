@@ -2,7 +2,7 @@ use super::*;
 
 pub struct HostType<T> {
   marker: PhantomData<fn(&mut T)>,
-  pub(crate) members: Vec<(String, Member)>,
+  pub(crate) members: Vec<(String, Member<(TypeId, &'static str)>)>,
   pub(crate) name: String,
 }
 
@@ -43,7 +43,7 @@ impl<T: 'static> HostType<T> {
     self.member(name, Member::Field { get, set })
   }
 
-  fn member(self, name: &str, member: Member) -> Self {
+  fn member(self, name: &str, member: Member<(TypeId, &'static str)>) -> Self {
     let mut members = self.members;
 
     members.push((name.into(), member));
@@ -83,11 +83,10 @@ impl<T: 'static> HostType<T> {
     self.member(
       name,
       Member::Object {
+        class: (TypeId::of::<F>(), type_name::<F>()),
         projection: Projection::new(move |value| {
           project(value.downcast_mut().unwrap())
         }),
-        type_id: TypeId::of::<F>(),
-        type_name: type_name::<F>(),
       },
     )
   }

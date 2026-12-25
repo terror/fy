@@ -5,7 +5,7 @@ pub struct Vm {
   pub(crate) builtins: BTreeMap<String, Binding>,
   pub(crate) busy: bool,
   pub(crate) caught: Option<(Root, Error)>,
-  pub(crate) classes: BTreeMap<TypeId, Rc<Class>>,
+  pub(crate) classes: Table<ClassId, Rc<Class>>,
   pub(crate) constants: Table<ConstantId, Value>,
   pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
@@ -64,6 +64,10 @@ impl Vm {
     self.poll();
 
     Ok(())
+  }
+
+  pub(crate) fn class(&self, id: TypeId) -> Option<ClassId> {
+    self.classes.position(|class| class.type_id == Some(id))
   }
 
   pub(crate) fn collect(&mut self, words: usize) {
@@ -278,25 +282,26 @@ impl Vm {
     let id = TypeId::of::<T>();
 
     ensure! {
-      !self.classes.contains_key(&id),
+      self.class(id).is_none(),
       error::DuplicateType { name },
     }
 
     let mut class = Class {
       members: BTreeMap::new(),
       name,
+      type_id: Some(id),
     };
 
     for (name, member) in members {
-      if let Member::Object {
-        type_id, type_name, ..
-      } = &member
-      {
-        ensure! {
-          *type_id == id || self.classes.contains_key(type_id),
-          error::UnregisteredType { name: *type_name },
+      let member = member.resolve(|(type_id, type_name)| {
+        if type_id == id {
+          Ok(self.classes.next())
+        } else {
+          self
+            .class(type_id)
+            .context(error::UnregisteredType { name: type_name })
         }
-      }
+      })?;
 
       ensure! {
         !class.members.contains_key(&name),
@@ -306,7 +311,9 @@ impl Vm {
       class.members.insert(name, member);
     }
 
-    self.classes.insert(id, Rc::new(class));
+    self.tape.record(|| class.entry())?;
+
+    self.classes.push(Rc::new(class));
 
     Ok(())
   }
@@ -366,7 +373,7 @@ impl Vm {
       builtins: BTreeMap::new(),
       busy: false,
       caught: None,
-      classes: BTreeMap::new(),
+      classes: Table::default(),
       constants: Table::default(),
       definitions: BTreeMap::new(),
       depth: 0,

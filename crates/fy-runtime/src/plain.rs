@@ -6,6 +6,7 @@ use super::*;
 pub enum Plain {
   Boolean(bool),
   Float(u64),
+  Host(Vec<String>),
   Integer(i64),
   List(Vec<Self>),
   Map(Vec<(Self, Self)>),
@@ -17,23 +18,26 @@ pub enum Plain {
 impl Plain {
   const MAX_DEPTH: usize = 32;
 
-  pub(crate) fn literal(&self, vm: &mut Vm) -> Literal {
-    match self {
-      Self::Boolean(value) => Literal::Boolean(*value),
-      Self::Float(bits) => Literal::Float(f64::from_bits(*bits)),
-      Self::Integer(value) => Literal::Integer(*value),
-      Self::List(items) => {
-        Literal::List(items.iter().map(|item| item.literal(vm)).collect())
+  fn host(vm: &Vm, value: Value) -> Result<Self> {
+    let mut path = Vec::new();
+
+    let mut current = value;
+
+    loop {
+      match current.unpack() {
+        Unpacked::Object(address)
+          if let Object::Place { name, parent } = vm.heap.get(address) =>
+        {
+          path.push(vm.name(name).into());
+          current = parent;
+        }
+        Unpacked::Slot(name) => {
+          path.push(vm.name(name).into());
+          path.reverse();
+          return Ok(Self::Host(path));
+        }
+        _ => return Err(Self::unrecordable(vm, value)),
       }
-      Self::Map(entries) => Literal::Map(
-        entries
-          .iter()
-          .map(|(key, value)| (key.literal(vm), value.literal(vm)))
-          .collect(),
-      ),
-      Self::Nil => Literal::Nil,
-      Self::String(text) => Literal::String(text.clone()),
-      Self::Symbol(name) => Literal::Symbol(vm.intern(name)),
     }
   }
 
@@ -83,13 +87,13 @@ impl Plain {
         | Object::Closure { .. }
         | Object::Entry { .. }
         | Object::Instance { .. }
-        | Object::Node { .. }
-        | Object::Place { .. } => return Err(Self::unrecordable(vm, value)),
+        | Object::Node { .. } => return Err(Self::unrecordable(vm, value)),
+        Object::Place { .. } => Self::host(vm, value)?,
       },
+      Unpacked::Slot(_) => Self::host(vm, value)?,
       Unpacked::Symbol(name) => Self::Symbol(vm.name(name).into()),
       Unpacked::Accessor(_)
       | Unpacked::Function(_)
-      | Unpacked::Slot(_)
       | Unpacked::Structure(_)
       | Unpacked::Undefined => return Err(Self::unrecordable(vm, value)),
     })
@@ -104,5 +108,65 @@ impl Plain {
       what: format!("a {}", vm.kind(value)),
     }
     .build()
+  }
+
+  pub(crate) fn value(&self, vm: &mut Vm) -> Value {
+    match self {
+      Self::Boolean(value) => Value::boolean(*value),
+      Self::Float(bits) => Value::float(f64::from_bits(*bits)),
+      Self::Host(path) => {
+        let (slot, path) = path.split_first().unwrap();
+
+        let slot = Value::slot(vm.intern(slot));
+
+        path.iter().fold(slot, |parent, name| {
+          let name = vm.intern(name);
+
+          vm.roots.push(parent);
+          vm.collect(Header::Place.size());
+
+          let parent = vm.roots.pop().unwrap();
+
+          vm.heap.allocate(Object::Place { name, parent })
+        })
+      }
+      Self::Integer(value) => vm.integer(*value),
+      Self::List(items) => {
+        let values = Self::values(items, Header::Pair.size(), vm);
+
+        vm.list(&values)
+      }
+      Self::Map(entries) => {
+        let items = entries
+          .iter()
+          .flat_map(|(key, value)| [key, value])
+          .collect::<Vec<&Self>>();
+
+        let values = Self::values(items, 2, vm);
+
+        vm.allocate_map(&values)
+      }
+      Self::Nil => Value::NIL,
+      Self::String(text) => vm.string(text),
+      Self::Symbol(name) => Value::symbol(vm.intern(name)),
+    }
+  }
+
+  fn values<'a>(
+    items: impl IntoIterator<Item = &'a Self>,
+    words: usize,
+    vm: &mut Vm,
+  ) -> Vec<Value> {
+    let start = vm.roots.len();
+
+    for item in items {
+      let value = item.value(vm);
+
+      vm.roots.push(value);
+    }
+
+    vm.collect(1 + words * (vm.roots.len() - start));
+
+    vm.roots.split_off(start)
   }
 }
