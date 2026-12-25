@@ -62,7 +62,7 @@ export function Prose({ page }: { page: Page }) {
 
         const { lang = '', text } = token as Tokens.Code;
 
-        return { language: lang, source: text };
+        return { language: lang.split(',')[0], source: text };
       });
   }, [page]);
 

@@ -18,7 +18,7 @@ const MARKS = [
 const TOKENS = tokenize(source.trimEnd());
 
 const lit = ({ kind, text }: Token, matches: RegExp) =>
-  kind !== 'string' && matches.test(text);
+  kind !== 'hole' && kind !== 'string' && matches.test(text);
 
 export function Marks() {
   const [current, setCurrent] = useState(0);

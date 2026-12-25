@@ -17,6 +17,7 @@
   --color-rose: #e59aa6;
   --color-mint: #9ccdb3;
   --color-sky: #9fbce4;
+  --color-lilac: #c4b5ea;
   --color-plum: #1d1708;
 }
 
@@ -161,17 +162,24 @@ kbd,
   color: var(--color-glow);
 }
 
-.tok-bracket {
+.tok-bracket,
+.tok-hole {
   color: var(--color-dim);
 }
 
-.tok-comment {
+.tok-attribute,
+.tok-comment,
+.tok-prompt {
   color: var(--color-dim);
 }
 
 .tok-constant,
 .tok-number {
   color: var(--color-rose);
+}
+
+.tok-function {
+  color: var(--color-lilac);
 }
 
 .tok-keyword,
