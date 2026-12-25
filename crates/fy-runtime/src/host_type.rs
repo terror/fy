@@ -326,6 +326,7 @@ mod tests {
     assert_eq!(vm.loans.len(), 0);
   }
 
+  #[cfg(not(miri))]
   #[test]
   fn panics_leave_no_trace() {
     let mut vm = vm();
