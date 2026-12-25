@@ -183,7 +183,11 @@ impl Vm {
 
 #[cfg(all(test, not(miri)))]
 mod tests {
-  use {super::*, pretty_assertions::assert_eq};
+  use {
+    super::*,
+    pretty_assertions::assert_eq,
+    std::panic::{self, AssertUnwindSafe},
+  };
 
   #[test]
   fn arithmetic() {
@@ -262,5 +266,19 @@ mod tests {
 
       assert_eq!(scope.extract::<i64>(value).unwrap(), 1);
     });
+  }
+
+  #[test]
+  fn panics_unwind() {
+    let mut vm = Vm::new();
+
+    vm.define("foo", Value::object(0)).unwrap();
+
+    let payload = panic::catch_unwind(AssertUnwindSafe(|| {
+      vm.scope(|scope| scope.run("foo", "(length foo)").map(|_| ()))
+    }))
+    .unwrap_err();
+
+    assert_eq!(payload.downcast_ref::<String>().unwrap(), "stale value");
   }
 }

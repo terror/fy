@@ -220,6 +220,7 @@ impl Jit {
       globals: globals.as_mut_ptr().cast(),
       heap,
       host: ptr::null_mut(),
+      panic: None,
       position: 0,
       prototype: 0,
       roots: roots.as_mut_ptr().cast(),
@@ -239,6 +240,10 @@ impl Jit {
     unsafe {
       frames.set_len(context.frames_length);
       roots.set_len(context.roots_length);
+    }
+
+    if let Some(payload) = context.panic {
+      panic::resume_unwind(payload);
     }
 
     if status == Self::FINISHED {
