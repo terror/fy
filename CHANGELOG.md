@@ -88,6 +88,7 @@
 - A label a macro makes up, such as in `(fn (count: 0) ...)`, is its own and no
   longer clashes with a variable of yours
 - Nested macros no longer use memory that grows with how deep they are
+- A quoted map, or `with`, that gives a key twice is an error, as in any other map
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

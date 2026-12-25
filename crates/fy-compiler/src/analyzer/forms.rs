@@ -376,7 +376,12 @@ impl<E: Environment> Analyzer<'_, E> {
 
         Ok(ExpressionKind::With {
           object: self.expression(object).into(),
-          entries: self.entries(entries, form)?,
+          entries: self.entries(
+            entries,
+            CompileErrorKind::Malformed {
+              usage: form.usage(),
+            },
+          )?,
         })
       }
     }

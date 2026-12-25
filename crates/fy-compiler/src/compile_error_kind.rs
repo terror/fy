@@ -7,7 +7,7 @@ pub enum CompileErrorKind {
   Capitalized,
   #[snafu(display("`{name}` is already defined"))]
   Duplicate { name: String },
-  #[snafu(display("map has this key more than once"))]
+  #[snafu(display("this key is given more than once"))]
   DuplicateKey,
   #[snafu(display("`()` has nothing to call"))]
   EmptyForm,

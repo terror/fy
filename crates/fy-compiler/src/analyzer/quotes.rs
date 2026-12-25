@@ -66,19 +66,23 @@ impl<E: Environment> Analyzer<'_, E> {
           .collect::<Result<Vec<Literal>>>()?,
       ),
       DatumKind::Integer(value) => Literal::Integer(*value),
-      DatumKind::Map(items) => Literal::Map(
-        items
-          .iter()
-          .map(|item| match &item.kind {
-            DatumKind::Pair {
-              key,
-              value: Some(value),
-              ..
-            } => Ok((Self::key(key), self.quote(value)?)),
-            _ => Self::fail(CompileErrorKind::MapEntry, item.span),
-          })
-          .collect::<Result<Vec<(Literal, Literal)>>>()?,
-      ),
+      DatumKind::Map(items) => {
+        Self::distinct_keys(items)?;
+
+        Literal::Map(
+          items
+            .iter()
+            .map(|item| match &item.kind {
+              DatumKind::Pair {
+                key,
+                value: Some(value),
+                ..
+              } => Ok((Self::key(key), self.quote(value)?)),
+              _ => Self::fail(CompileErrorKind::MapEntry, item.span),
+            })
+            .collect::<Result<Vec<(Literal, Literal)>>>()?,
+        )
+      }
       DatumKind::Nil => Literal::Nil,
       DatumKind::Pair { key, value, .. } => {
         let head = symbol(":");

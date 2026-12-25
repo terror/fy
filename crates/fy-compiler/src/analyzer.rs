@@ -264,11 +264,33 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     self.lookup(name).is_none().then_some((form, items))
   }
 
+  fn distinct_keys(data: &[Datum]) -> Result {
+    let mut keys = BTreeSet::new();
+
+    for datum in data {
+      if let DatumKind::Pair { key, label, .. } = &datum.kind
+        && !keys.insert(key.normalize())
+      {
+        return Self::fail(CompileErrorKind::DuplicateKey, *label);
+      }
+    }
+
+    Ok(())
+  }
+
   fn entries(
     &mut self,
     data: &[Datum],
-    form: CoreForm,
+    misplaced: CompileErrorKind,
   ) -> Result<Vec<(Option<Literal>, Expression)>> {
+    Self::distinct_keys(data)?;
+
+    if let Some(datum) = data.iter().find(|datum| {
+      !matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
+    }) {
+      return Self::fail(misplaced, datum.span);
+    }
+
     data
       .iter()
       .map(|datum| match &datum.kind {
@@ -283,7 +305,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           Ok((Some(Self::key(key)), value))
         }
         DatumKind::Spread(datum) => Ok((None, self.expression(datum))),
-        _ => Self::malformed(form, datum.span),
+        _ => unreachable!("entries are pairs or spreads"),
       })
       .collect()
   }
@@ -355,37 +377,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       }
       DatumKind::List(items) => ExpressionKind::List(self.arguments(items)?),
       DatumKind::Map(items) => {
-        let mut keys = Vec::new();
-
-        for item in items {
-          if let DatumKind::Pair { key, label, .. } = &item.kind {
-            let literal = Self::key(key);
-
-            if keys.contains(&literal) {
-              return Self::fail(CompileErrorKind::DuplicateKey, *label);
-            }
-
-            keys.push(literal);
-          }
-        }
-
-        ExpressionKind::Map(
-          items
-            .iter()
-            .map(|item| {
-              if matches!(
-                item.kind,
-                DatumKind::Pair { .. } | DatumKind::Spread(_)
-              ) {
-                self
-                  .entries(slice::from_ref(item), CoreForm::With)
-                  .map(|mut entries| entries.pop().unwrap())
-              } else {
-                Self::fail(CompileErrorKind::MapEntry, item.span)
-              }
-            })
-            .collect::<Result<Vec<(Option<Literal>, Expression)>>>()?,
-        )
+        ExpressionKind::Map(self.entries(items, CompileErrorKind::MapEntry)?)
       }
       DatumKind::Nil => ExpressionKind::Constant(Literal::Nil),
       DatumKind::Pair { .. } => {
@@ -808,7 +800,14 @@ mod tests {
         &format!("~{text}~ is used before its definition"),
       );
     }
-    case("{a: 1 a: 2}", "a:", "map has this key more than once");
+    for source in [
+      "{a: 1 a: 2}",
+      "'{a: 1 a: 2}",
+      "`{a: 1 a: 2}",
+      "(with 1 a: 1 a: 2)",
+    ] {
+      case(source, "a:", "this key is given more than once");
+    }
     case("([1] 2)", "[1]", "lists and maps can't be called");
     case("()", "()", "~()~ has nothing to call");
     case("(export x)", "x", "~x~ is not defined");
