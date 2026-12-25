@@ -37,6 +37,29 @@ pub fn agree(input: &[u8]) {
   }
 }
 
+pub fn compile(input: &[u8]) {
+  let source = generate(input);
+
+  let expected = evaluate(&source, Vm::new());
+
+  if let (Err(Error::OutOfFuel { .. }), _) = expected {
+    return;
+  }
+
+  let text = |(result, output): (Result<String, Error>, String)| {
+    (result.map_err(|error| error.to_string()), output)
+  };
+
+  let expected = text(expected);
+
+  let vm = Vm::with_config(Config {
+    stress: input.len() % 2 == 0,
+    threshold: Some(if input.len() % 4 < 2 { 0 } else { 3 }),
+  });
+
+  assert_eq!(text(execute(&source, vm)), expected, "\n{source}");
+}
+
 pub fn edit(source: &str, start: usize, end: usize, text: &str) {
   let start = source.floor_char_boundary(start);
 
@@ -54,9 +77,13 @@ pub fn edit(source: &str, start: usize, end: usize, text: &str) {
 }
 
 fn evaluate(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
-  let output = Output::default();
-
   vm.fuel(Some(FUEL));
+
+  execute(source, vm)
+}
+
+fn execute(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
+  let output = Output::default();
 
   vm.output(output.clone());
 
@@ -71,7 +98,13 @@ pub fn collect(input: &[u8]) {
 
   same(
     evaluate(&source, Vm::new()),
-    evaluate(&source, Vm::with_config(Config { stress: true })),
+    evaluate(
+      &source,
+      Vm::with_config(Config {
+        stress: true,
+        ..Config::default()
+      }),
+    ),
     &source,
   );
 }
@@ -119,7 +152,10 @@ pub fn generate(input: &[u8]) -> String {
 pub fn observe(input: &[u8]) {
   let source = generate(input);
 
-  let mut vm = Vm::with_config(Config { stress: true });
+  let mut vm = Vm::with_config(Config {
+    stress: true,
+    ..Config::default()
+  });
 
   vm.attach(Observer);
 
@@ -143,7 +179,10 @@ pub fn replay(input: &[u8]) {
 
   let (expected, expected_output) = evaluate(&source, vm);
 
-  let mut vm = Vm::with_config(Config { stress: true });
+  let mut vm = Vm::with_config(Config {
+    stress: true,
+    ..Config::default()
+  });
 
   let output = Output::default();
 
@@ -237,6 +276,13 @@ mod tests {
       failure_persistence: None,
       ..ProptestConfig::default()
     })]
+
+    #[test]
+    fn compiling_changes_nothing(
+      input in prop::collection::vec(any::<u8>(), 0..1000),
+    ) {
+      compile(&input);
+    }
 
     #[test]
     fn collecting_changes_nothing(

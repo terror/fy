@@ -19,6 +19,7 @@ jobs:
       matrix:
         target:
         - agree
+        - compile
         - edit
         - expand
         - format

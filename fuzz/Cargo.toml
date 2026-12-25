@@ -20,6 +20,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "compile"
+path = "fuzz_targets/compile.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "edit"
 path = "fuzz_targets/edit.rs"
 test = false

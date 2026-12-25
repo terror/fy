@@ -25,7 +25,8 @@ use {
 };
 
 pub use functions::{
-  agree, collect, edit, expand, format, generate, observe, replay, run, syntax,
+  agree, collect, compile, edit, expand, format, generate, observe, replay,
+  run, syntax,
 };
 
 mod closure;
