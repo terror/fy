@@ -181,6 +181,10 @@ impl Vm {
       start
     };
 
+    if self.monitor.is_some() {
+      self.inputs.save(base, &self.roots[base..]);
+    }
+
     self.roots.resize(base + locals, Value::NIL);
 
     Ok(Some(Frame {

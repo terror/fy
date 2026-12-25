@@ -48,6 +48,8 @@
 - A recording replays when a Rust function reads input or raises a value, and
   when you call a struct from Rust
 - Letting an error go with `:abort` never hides the next error
+- `:retry` makes the call again with the arguments it had, even if the function
+  changed them
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

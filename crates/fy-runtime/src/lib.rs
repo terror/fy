@@ -17,6 +17,7 @@ use {
   header::Header,
   heap::Heap,
   indexmap::IndexSet,
+  inputs::Inputs,
   loan::Loan,
   location::Location,
   member::Member,
@@ -104,6 +105,7 @@ mod handler;
 mod header;
 mod heap;
 mod host_type;
+mod inputs;
 mod interrupt;
 mod into_value;
 mod kind;

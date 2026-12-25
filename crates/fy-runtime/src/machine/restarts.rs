@@ -160,6 +160,8 @@ impl Vm {
 
     let prototype = &self.prototypes[prototype];
 
+    let inputs = self.inputs.get(base).unwrap();
+
     let (arguments, values): (Vec<Argument>, Vec<Value>) =
       iter::repeat_n(Argument::Positional, prototype.positional)
         .chain(prototype.rest.then_some(Argument::Spread))
@@ -169,8 +171,7 @@ impl Vm {
             .iter()
             .map(|(name, _)| Argument::Label(*name)),
         )
-        .enumerate()
-        .map(|(slot, argument)| (argument, self.read(Place::Root(base + slot))))
+        .zip(inputs.iter().copied())
         .filter(|(_, value)| *value != Value::UNDEFINED)
         .unzip();
 
@@ -515,6 +516,12 @@ mod tests {
       "(set! y 1)",
       0,
       "[2 3]",
+    );
+    case(
+      "(define (f x y: 2) (set! x 3) (define (g) (set! y 4)) (g) (+ x nil)) (f 1)",
+      "(define (f x y: 5) [x y])",
+      0,
+      "[1 5]",
     );
     case(
       "(struct A x) (define (f a) a.y) (f (A 1))",

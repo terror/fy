@@ -20,6 +20,7 @@ pub struct Vm {
   pub(crate) host: BTreeMap<String, GlobalId>,
   pub(crate) id: u64,
   pub(crate) input: Box<dyn BufRead>,
+  pub(crate) inputs: Inputs,
   pub(crate) interned: usize,
   pub(crate) interrupt: Option<Interrupt>,
   pub(crate) loader: Option<Loader>,
@@ -54,6 +55,7 @@ impl Vm {
   pub(crate) const ERROR: StructureId = StructureId::FIRST;
 
   pub fn attach(&mut self, monitor: impl Monitor + 'static) {
+    self.inputs = Inputs::default();
     self.monitor = Some(Rc::new(monitor));
     self.meter();
   }
@@ -151,6 +153,7 @@ impl Vm {
   }
 
   pub fn detach(&mut self) {
+    self.inputs = Inputs::default();
     self.monitor = None;
     self.meter();
   }
@@ -390,6 +393,7 @@ impl Vm {
         .iter_mut()
         .chain(self.constants.iter_mut())
         .chain(self.globals.iter_mut())
+        .chain(self.inputs.iter_mut())
         .chain(&mut values),
       words,
     );
@@ -433,6 +437,7 @@ impl Vm {
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
       input: Box::new(io::empty()),
+      inputs: Inputs::default(),
       interned: 0,
       interrupt: None,
       loader: None,
