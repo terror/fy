@@ -79,6 +79,9 @@
 - The REPL ends quietly when its output is closed, as in `fy | head`
 - Errors show the right line, and your source as you wrote it, after unusual
   line breaks such as form feeds
+- A failed `import` shows where it is, and says so when a module is there but
+  can't be read
+- `(error)` without a message is an error of its own instead of an empty one
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

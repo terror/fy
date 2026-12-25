@@ -30,7 +30,7 @@ use {
   projection::Projection,
   recorder::Recorder,
   resumption::Resumption,
-  snafu::{Backtrace, OptionExt, ResultExt, Snafu, ensure},
+  snafu::{Backtrace, IntoError, OptionExt, ResultExt, Snafu, ensure},
   std::{
     any::{Any, TypeId, type_name},
     borrow::Cow,

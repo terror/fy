@@ -18,7 +18,7 @@ use {
   server::Server,
   std::{
     collections::BTreeMap,
-    fs, iter,
+    fs, io, iter,
     path::{Path, PathBuf},
   },
   text::Text,

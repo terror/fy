@@ -1526,9 +1526,10 @@ mod tests {
       "(import lib/foo only: [f]) (set! f 1)",
       "foo:1:34: ~f~ can't be assigned",
     );
-    case("(import cycle)", "~cycle~ imports itself");
+    case("(import cycle)", "cycle.fy:1:9: ~cycle~ imports itself");
     case("(import bad)", "bad.fy:1:1: expected number, found nil");
-    case("(import baz)", "module ~baz~ was not found");
+    case("(import baz)", "foo:1:9: module ~baz~ was not found");
+    case("(error)", "foo:1:1: expected at least 1 argument, found 0");
   }
 
   #[test]

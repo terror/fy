@@ -132,7 +132,20 @@ impl Vm {
             .collect::<Vec<Diagnostic>>(),
         }
         .build(),
-        Failure::Import(error) => error,
+        Failure::Import(_, error)
+          if error.is_fatal() || !error.diagnostics().is_empty() =>
+        {
+          error
+        }
+        Failure::Import(span, error) => error::Syntax {
+          diagnostics: vec![Diagnostic::new(
+            &script.name,
+            &script.text,
+            span,
+            error,
+          )],
+        }
+        .build(),
       },
     )
   }

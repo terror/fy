@@ -47,6 +47,11 @@ impl Vm {
     self.load_strings();
 
     self.builtin("error", |scope, arguments| {
+      ensure! {
+        !arguments.is_empty(),
+        error::ArgumentsMinimum { actual: 0usize, expected: 1usize },
+      }
+
       Err(
         error::Host {
           message: scope.join(arguments, " ")?,

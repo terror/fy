@@ -147,8 +147,12 @@ pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   let directory = directory.to_owned();
 
   vm.loader(move |module| {
-    fs::read_to_string(directory.join(format!("{module}.fy")))
-      .map_err(|_| fy_runtime::Error::undefined_module(module))
+    fs::read_to_string(directory.join(format!("{module}.fy"))).map_err(
+      |error| match error.kind() {
+        io::ErrorKind::NotFound => fy_runtime::Error::undefined_module(module),
+        _ => fy_runtime::Error::unreadable_module(module, error),
+      },
+    )
   });
 
   vm

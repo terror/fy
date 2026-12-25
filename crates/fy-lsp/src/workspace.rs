@@ -45,10 +45,10 @@ impl Workspace {
       .map(Path::to_path_buf)
   }
 
-  pub(crate) fn read(&self, path: &Path) -> Option<String> {
+  pub(crate) fn read(&self, path: &Path) -> io::Result<String> {
     match self.document(path) {
-      Some(document) => Some(document.source().into()),
-      None => fs::read_to_string(path).ok(),
+      Some(document) => Ok(document.source().into()),
+      None => fs::read_to_string(path),
     }
   }
 }

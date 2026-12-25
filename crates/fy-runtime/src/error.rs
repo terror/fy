@@ -228,6 +228,12 @@ pub enum Error {
     function: String,
     name: String,
   },
+  #[snafu(display("module `{module}` can't be read: {source}"))]
+  UnreadableModule {
+    backtrace: Option<Backtrace>,
+    module: String,
+    source: io::Error,
+  },
   #[snafu(display("{what} can't be recorded"))]
   Unrecordable {
     backtrace: Option<Backtrace>,
@@ -277,5 +283,9 @@ impl Error {
 
   pub fn undefined_module(module: &str) -> Self {
     error::UndefinedModule { module }.build()
+  }
+
+  pub fn unreadable_module(module: &str, source: io::Error) -> Self {
+    error::UnreadableModule { module }.into_error(source)
   }
 }

@@ -30,8 +30,8 @@ pub fn compile<E: Environment>(
   ) = Analyzer::new(environment, namespace, script.origin.clone(), false)
     .analyze(module, locals);
 
-  if let Some((_, failure)) = failures.into_iter().next() {
-    return Err(Failure::Import(failure));
+  if let Some((span, failure)) = failures.into_iter().next() {
+    return Err(Failure::Import(span, failure));
   }
 
   if !errors.is_empty() {

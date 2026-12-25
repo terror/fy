@@ -28,7 +28,14 @@ impl<'a> Project<'a> {
     let path =
       functions::module_path(self.folder.as_ref().ok_or_else(missing)?, module);
 
-    let source = self.workspace.read(&path).ok_or_else(missing)?;
+    let source =
+      self
+        .workspace
+        .read(&path)
+        .map_err(|error| match error.kind() {
+          io::ErrorKind::NotFound => missing(),
+          _ => format!("module `{module}` can't be read: {error}"),
+        })?;
 
     let data = Parse::new(&source)
       .module()

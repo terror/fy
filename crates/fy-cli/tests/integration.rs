@@ -302,6 +302,27 @@ fn fmt_syntax_error() {
 }
 
 #[test]
+fn import_errors() {
+  let tempdir = TempDir::new().unwrap();
+
+  fs::write(tempdir.path().join("bar.fy"), b"\xff").unwrap();
+
+  Test::with_tempdir(tempdir)
+    .write("foo.fy", "(import bar)")
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: module `bar` can't be read: stream did not contain valid UTF-8
+         ╭─[ foo.fy:1:9 ]
+         │
+       1 │ (import bar)
+         │         ─┬─  
+         │          ╰─── module `bar` can't be read: stream did not contain valid UTF-8
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
 fn macro_errors() {
   Test::new()
     .write(
