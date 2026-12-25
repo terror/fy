@@ -74,6 +74,8 @@
 - `fy fmt` reports every file with a problem, not only the first, and never
   leaves a file half written
 - `fy replay` fails when nothing ran in the recording
+- `--record` and `fy::live::record` refuse to write over a file that is not a
+  recording
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

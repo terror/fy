@@ -58,6 +58,27 @@ where
   Ok((sender, receiver))
 }
 
+fn check(path: &Utf8Path) -> Result {
+  if !path.is_file() {
+    return Ok(());
+  }
+
+  let file = File::open(path).context(error::Read { path })?;
+
+  let mut line = Vec::new();
+
+  BufReader::new(file)
+    .read_until(b'\n', &mut line)
+    .context(error::Read { path })?;
+
+  if !line.is_empty() {
+    serde_json::from_slice::<Entry>(&line)
+      .context(error::Recording { path })?;
+  }
+
+  Ok(())
+}
+
 pub fn read(path: impl AsRef<Utf8Path>) -> Result<Vec<Entry>> {
   let path = path.as_ref();
 
@@ -73,6 +94,8 @@ pub fn read(path: impl AsRef<Utf8Path>) -> Result<Vec<Entry>> {
 
 pub fn record(vm: &mut Vm, path: impl AsRef<Utf8Path>) -> Result {
   let path = path.as_ref();
+
+  check(path)?;
 
   let mut file = File::create(path).context(error::Write { path })?;
 
@@ -352,6 +375,24 @@ mod tests {
     request(&client, evaluate("(f 2)"));
 
     assert_eq!(request(&client, Request::Abort), []);
+  }
+
+  #[test]
+  fn recordings_replace_only_recordings() {
+    let tempdir = TempDir::new().unwrap();
+
+    let path = path(&tempdir);
+
+    record(&mut Vm::new(), &path).unwrap();
+    record(&mut Vm::new(), &path).unwrap();
+
+    fs::write(&path, "bar").unwrap();
+
+    assert_eq!(
+      record(&mut Vm::new(), &path).unwrap_err().to_string(),
+      format!("`{path}` isn't a recording")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "bar");
   }
 
   #[test]
