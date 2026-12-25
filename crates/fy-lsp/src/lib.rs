@@ -7,8 +7,8 @@ use {
     Referent, Structure, StructureId, Symbol, SymbolId, SymbolKind, Table,
   },
   fy_syntax::{
-    Bracket, Datum, DatumKind, Edit, Mark, Module, Note, Parse, Span,
-    SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, format,
+    Bracket, Datum, DatumKind, Edit, LineIndex, Mark, Module, Note, Parse,
+    Span, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, format,
   },
   lsp_types as lsp,
   module_file::ModuleFile,
@@ -21,6 +21,7 @@ use {
     fs, iter,
     path::{Path, PathBuf},
   },
+  text::Text,
 };
 
 mod builtin;
@@ -31,6 +32,7 @@ mod module_state;
 mod program;
 mod project;
 mod server;
+mod text;
 
 pub type Result<T = (), E = Box<dyn std::error::Error + Send + Sync>> =
   std::result::Result<T, E>;

@@ -4,6 +4,7 @@ pub(crate) struct Program {
   errors: Vec<(Span, String, lsp::DiagnosticSeverity)>,
   index: Index,
   modules: BTreeMap<String, ModuleFile>,
+  names: Vec<(Span, Referent)>,
   source: String,
 }
 
@@ -150,11 +151,8 @@ impl Program {
     }
   }
 
-  pub(crate) fn kind(&self, offset: usize) -> Option<&SymbolKind> {
-    match self.referent(offset)?.0 {
-      Referent::Symbol(symbol) => Some(&self.index.symbols[symbol].kind),
-      _ => None,
-    }
+  pub(crate) fn kind(&self, symbol: SymbolId) -> &SymbolKind {
+    &self.index.symbols[symbol].kind
   }
 
   pub(crate) fn new(
@@ -210,36 +208,38 @@ impl Program {
 
     errors.sort_by_key(|(span, _, _)| (span.start, span.end));
 
+    let mut names = index
+      .occurrences
+      .iter()
+      .map(|occurrence| (occurrence.span, occurrence.referent.clone()))
+      .chain(
+        index
+          .symbols
+          .entries()
+          .map(|(id, symbol)| (symbol.definition, Referent::Symbol(id))),
+      )
+      .collect::<Vec<(Span, Referent)>>();
+
+    names.sort_by_key(|(span, _)| (span.start, span.end));
+
     Self {
       errors,
       index,
       modules,
+      names,
       source,
     }
   }
 
   pub(crate) fn referent(&self, offset: usize) -> Option<(Referent, Span)> {
-    let contains = |span: Span| span.start <= offset && offset <= span.end;
+    let end = self.names.partition_point(|(span, _)| span.start <= offset);
 
-    let occurrence = self
-      .index
-      .occurrences
+    self.names[..end]
       .iter()
-      .find(|occurrence| contains(occurrence.span))
-      .map(|occurrence| (occurrence.referent.clone(), occurrence.span));
-
-    occurrence.or_else(|| {
-      self
-        .index
-        .symbols
-        .position(|symbol| contains(symbol.definition))
-        .map(|symbol| {
-          (
-            Referent::Symbol(symbol),
-            self.index.symbols[symbol].definition,
-          )
-        })
-    })
+      .rev()
+      .take_while(|(span, _)| offset <= span.end)
+      .last()
+      .map(|(span, referent)| (referent.clone(), *span))
   }
 
   pub(crate) fn rename(
@@ -300,10 +300,7 @@ impl Program {
 
     edits.sort_by_key(|edit| edit.span.start);
 
-    let renamed = edits
-      .iter()
-      .rev()
-      .fold(self.source.clone(), |source, edit| edit.apply(&source));
+    let renamed = Edit::apply_all(&edits, &self.source);
 
     let conflict = || format!("`{name}` would clash with another name");
 

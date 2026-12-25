@@ -28,6 +28,7 @@ pub use {
   functions::{format, parse},
   key::Key,
   language::Language,
+  line_index::LineIndex,
   mark::Mark,
   measure::Measure,
   module::Module,
@@ -58,6 +59,7 @@ mod edit;
 mod functions;
 mod key;
 mod language;
+mod line_index;
 mod lowerer;
 mod mark;
 mod measure;

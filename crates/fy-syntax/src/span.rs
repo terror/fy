@@ -15,12 +15,13 @@ impl Span {
   pub fn position(self, source: &str) -> (usize, usize) {
     let before = &source[..self.start];
 
-    let start = before.rfind('\n').map_or(0, |newline| newline + 1);
+    let lines = LineIndex::new(before);
 
-    (
-      before.matches('\n').count() + 1,
-      before[start..].chars().count() + 1,
-    )
+    let line = lines.line(self.start);
+
+    let start = lines.span(line).unwrap().start;
+
+    (line + 1, before[start..].chars().count() + 1)
   }
 
   pub fn text(self, source: &str) -> &str {

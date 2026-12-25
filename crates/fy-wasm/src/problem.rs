@@ -35,16 +35,14 @@ impl Problem {
       ..
     } = diagnostic;
 
-    let before = &source[..span.start];
+    let (line, column) = span.position(source);
 
-    let line = before.rfind('\n').map_or(0, |newline| newline + 1);
-
-    let start = before.encode_utf16().count();
+    let start = source[..span.start].encode_utf16().count();
 
     Self {
-      column: before[line..].chars().count() + 1,
+      column,
       end: start + span.text(source).encode_utf16().count(),
-      line: before.matches('\n').count() + 1,
+      line,
       message: iter::once(message.clone())
         .chain(notes.iter().map(Note::to_string))
         .collect::<Vec<String>>()

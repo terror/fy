@@ -3,7 +3,7 @@ use super::*;
 pub(crate) struct Document {
   parse: Parse,
   program: Option<Program>,
-  source: String,
+  text: Text,
   version: i32,
 }
 
@@ -29,7 +29,7 @@ impl Document {
   ) -> Option<Program> {
     Some(Program::new(
       &self.parse.module()?,
-      self.source.clone(),
+      self.source().into(),
       path,
       documents,
     ))
@@ -51,11 +51,11 @@ impl Document {
       };
 
       self.parse = self.parse.edit(&edit);
-      self.source = edit.apply(&self.source);
+      self.text = Text::new(edit.apply(self.source()));
       self.version = version;
     } else {
       self.parse = Parse::new(&text);
-      self.source = text;
+      self.text = Text::new(text);
       self.version = version;
     }
   }
@@ -85,7 +85,7 @@ impl Document {
     self
       .program
       .as_ref()
-      .map_or_default(|program| program.completions(&self.source, offset))
+      .map_or_default(|program| program.completions(self.source(), offset))
   }
 
   pub(crate) fn current(&self) -> Option<&Program> {
@@ -149,15 +149,15 @@ impl Document {
   }
 
   pub(crate) fn formatting(&self) -> Option<Vec<lsp::TextEdit>> {
-    let formatted = format("", &self.source).ok()?;
+    let formatted = format("", self.source()).ok()?;
 
-    if formatted == self.source {
+    if formatted == self.source() {
       return Some(Vec::new());
     }
 
     Some(vec![lsp::TextEdit {
       new_text: formatted,
-      range: self.range(Span::new(0, self.source.len())),
+      range: self.range(Span::new(0, self.source().len())),
     }])
   }
 
@@ -208,50 +208,17 @@ impl Document {
     Self {
       parse: Parse::new(&source),
       program: None,
-      source,
+      text: Text::new(source),
       version,
     }
   }
 
   pub(crate) fn offset(&self, position: lsp::Position) -> usize {
-    let mut start = 0;
-
-    for _ in 0..position.line {
-      match self.source[start..].find('\n') {
-        Some(newline) => start += newline + 1,
-        None => return self.source.len(),
-      }
-    }
-
-    let mut units = 0;
-
-    for (i, c) in self.source[start..].char_indices() {
-      if units >= position.character || c == '\n' {
-        return start + i;
-      }
-
-      units += u32::try_from(c.len_utf16()).unwrap();
-    }
-
-    self.source.len()
-  }
-
-  fn position(&self, offset: usize) -> lsp::Position {
-    let before = &self.source[..offset];
-
-    let start = before.rfind('\n').map_or(0, |newline| newline + 1);
-
-    lsp::Position {
-      character: u32::try_from(before[start..].encode_utf16().count()).unwrap(),
-      line: u32::try_from(before.matches('\n').count()).unwrap(),
-    }
+    self.text.offset(position)
   }
 
   pub(crate) fn range(&self, span: Span) -> lsp::Range {
-    lsp::Range {
-      end: self.position(span.end),
-      start: self.position(span.start),
-    }
+    self.text.range(span)
   }
 
   pub(crate) fn rename(
@@ -330,46 +297,37 @@ impl Document {
 
     let mut last = lsp::Position::default();
 
-    let mut position = lsp::Position::default();
-
     for token in self
       .parse
       .root()
       .descendants_with_tokens()
       .filter_map(SyntaxElement::into_token)
     {
-      let kind = self.token_type(&token);
+      let Some(kind) = self.token_type(&token) else {
+        continue;
+      };
 
-      for (i, line) in token.text().split('\n').enumerate() {
-        if i > 0 {
-          position.line += 1;
-          position.character = 0;
-        }
+      let index = Self::TOKENS
+        .iter()
+        .position(|other| *other == kind)
+        .unwrap();
 
-        let length = u32::try_from(line.encode_utf16().count()).unwrap();
+      for span in self.text.lines(token.text_range().into()) {
+        let lsp::Range { start, end } = self.range(span);
 
-        if let Some(kind) = &kind
-          && length > 0
-        {
-          let index =
-            Self::TOKENS.iter().position(|other| other == kind).unwrap();
+        tokens.push(lsp::SemanticToken {
+          delta_line: start.line - last.line,
+          delta_start: if start.line == last.line {
+            start.character - last.character
+          } else {
+            start.character
+          },
+          length: end.character - start.character,
+          token_modifiers_bitset: 0,
+          token_type: u32::try_from(index).unwrap(),
+        });
 
-          tokens.push(lsp::SemanticToken {
-            delta_line: position.line - last.line,
-            delta_start: if position.line == last.line {
-              position.character - last.character
-            } else {
-              position.character
-            },
-            length,
-            token_modifiers_bitset: 0,
-            token_type: u32::try_from(index).unwrap(),
-          });
-
-          last = position;
-        }
-
-        position.character += length;
+        last = start;
       }
     }
 
@@ -439,7 +397,7 @@ impl Document {
   }
 
   pub(crate) fn source(&self) -> &str {
-    &self.source
+    self.text.source()
   }
 
   fn symbol(&self, node: &SyntaxNode) -> Option<lsp::DocumentSymbol> {
@@ -548,8 +506,8 @@ impl Document {
           Some(Referent::Builtin(_) | Referent::Member { .. }) => {
             Some(lsp::SemanticTokenType::FUNCTION)
           }
-          Some(Referent::Symbol(_)) => {
-            Some(match self.current()?.kind(span.end)? {
+          Some(Referent::Symbol(symbol)) => {
+            Some(match self.current()?.kind(symbol) {
               SymbolKind::Field => lsp::SemanticTokenType::PROPERTY,
               SymbolKind::Function => lsp::SemanticTokenType::FUNCTION,
               SymbolKind::Imported { .. } | SymbolKind::Variable => {

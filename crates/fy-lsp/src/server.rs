@@ -70,7 +70,7 @@ impl Server {
       )?;
 
     Ok(serde_json::to_value(lsp::Location {
-      range: Document::new(source, 0).range(span),
+      range: Text::new(source).range(span),
       uri: self.uri(&path)?,
     })?)
   }

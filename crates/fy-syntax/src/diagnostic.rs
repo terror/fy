@@ -59,5 +59,10 @@ mod tests {
         .to_string(),
       "foo:2:3: baz"
     );
+    assert_eq!(
+      Diagnostic::new("foo", &"a\rb\r\nbar".into(), Span::new(6, 7), "baz")
+        .to_string(),
+      "foo:3:2: baz"
+    );
   }
 }
