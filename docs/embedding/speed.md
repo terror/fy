@@ -25,8 +25,8 @@ A script is interpreted from start to finish while any of these is on:
 
 - a [fuel limit](limits.md)
 - a scope that another thread can interrupt
-- [live repair](live.md) or [recording](recording.md)
+- [live repair](live.md)
 
-A memory limit is fine.
+A memory limit and [recording](recording.md) are fine.
 
 The `fy` command has the feature on for ordinary runs. The REPL and the playground on this website interpret everything.
