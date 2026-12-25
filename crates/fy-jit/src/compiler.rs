@@ -74,9 +74,15 @@ impl<'a> Compiler<'a> {
       self.address = address;
       self.height = *height;
 
-      self.instruction(*instruction);
+      let flow = Flow::from(*instruction);
 
-      open = Flow::from(*instruction) == Flow::Continue;
+      if flow.is_interpreted() {
+        self.step();
+      } else {
+        self.instruction(*instruction);
+      }
+
+      open = flow == Flow::Continue;
     }
   }
 
@@ -215,23 +221,6 @@ impl<'a> Compiler<'a> {
         self.guard_defined(old);
         let value = self.pop();
         self.set_global(index.index(), value);
-      }
-      Instruction::AssignField(_)
-      | Instruction::CallWith(_)
-      | Instruction::EndHandler
-      | Instruction::Find(_)
-      | Instruction::Handler(_)
-      | Instruction::Interpolate(_)
-      | Instruction::Invoke(_)
-      | Instruction::ListWith(_)
-      | Instruction::Map(_)
-      | Instruction::NoMatch(_)
-      | Instruction::Raise
-      | Instruction::TailCallWith(_)
-      | Instruction::TailInvoke(_)
-      | Instruction::With(_)
-      | Instruction::Without(_) => {
-        self.step();
       }
       Instruction::Binary {
         left,
@@ -427,6 +416,7 @@ impl<'a> Compiler<'a> {
         let value = self.immediate(self.layout.undefined);
         self.write(slot, value);
       }
+      _ => unreachable!("{instruction:?} is interpreted"),
     }
   }
 
@@ -595,7 +585,7 @@ impl<'a> Compiler<'a> {
         continue;
       }
 
-      if Flow::from(*instruction) == Flow::Resume {
+      if Flow::from(*instruction).is_resumed() {
         self.resumes.insert(address.next());
       }
 

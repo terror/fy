@@ -2,9 +2,27 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Flow {
+  Call,
   Continue,
   End,
-  Resume,
+  Fail,
+  Step,
+}
+
+impl Flow {
+  pub(crate) fn is_interpreted(self) -> bool {
+    match self {
+      Self::Call | Self::Continue | Self::End => false,
+      Self::Fail | Self::Step => true,
+    }
+  }
+
+  pub(crate) fn is_resumed(self) -> bool {
+    match self {
+      Self::Call | Self::Step => true,
+      Self::Continue | Self::End | Self::Fail => false,
+    }
+  }
 }
 
 impl From<Instruction> for Flow {
@@ -41,8 +59,8 @@ impl From<Instruction> for Flow {
       | Instruction::Test(_)
       | Instruction::Unbox(_)
       | Instruction::Undefine(_) => Self::Continue,
+      Instruction::Call(_) | Instruction::TailCall(_) => Self::Call,
       Instruction::AssignField(_)
-      | Instruction::Call(_)
       | Instruction::CallWith(_)
       | Instruction::EndHandler
       | Instruction::Find(_)
@@ -51,16 +69,14 @@ impl From<Instruction> for Flow {
       | Instruction::Invoke(_)
       | Instruction::ListWith(_)
       | Instruction::Map(_)
-      | Instruction::TailCall(_)
       | Instruction::TailCallWith(_)
       | Instruction::TailInvoke(_)
       | Instruction::With(_)
-      | Instruction::Without(_) => Self::Resume,
-      Instruction::Jump(_)
-      | Instruction::Loop(_)
-      | Instruction::NoMatch(_)
-      | Instruction::Raise
-      | Instruction::Return(_) => Self::End,
+      | Instruction::Without(_) => Self::Step,
+      Instruction::Jump(_) | Instruction::Loop(_) | Instruction::Return(_) => {
+        Self::End
+      }
+      Instruction::NoMatch(_) | Instruction::Raise => Self::Fail,
     }
   }
 }
