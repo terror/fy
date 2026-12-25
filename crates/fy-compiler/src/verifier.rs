@@ -5,10 +5,12 @@ type Result<T = (), E = VerifyError> = std::result::Result<T, E>;
 pub(crate) struct Verifier<'a, E> {
   address: Address,
   environment: &'a E,
+  heights: BTreeMap<Address, usize>,
   pending: Vec<Address>,
   prototype: &'a Prototype,
   state: VerifierState,
   states: BTreeMap<Address, VerifierState>,
+  targets: BTreeSet<Address>,
 }
 
 impl<'a, E: Environment> Verifier<'a, E> {
@@ -87,12 +89,40 @@ impl<'a, E: Environment> Verifier<'a, E> {
     environment: &'a E,
     prototype: &'a Prototype,
   ) -> Result<BTreeMap<Address, usize>> {
-    Ok(
-      Self::states(environment, prototype)?
-        .into_iter()
-        .map(|(address, state)| (address, state.stack))
+    let parameters = prototype.positional
+      + usize::from(prototype.rest)
+      + prototype.labels.len();
+
+    let state = VerifierState {
+      handlers: 0,
+      stack: 0,
+      written: (0..prototype.locals)
+        .map(|slot| slot < parameters)
         .collect(),
-    )
+    };
+
+    let mut verifier = Self {
+      address: Address::FIRST,
+      environment,
+      heights: BTreeMap::new(),
+      pending: Vec::new(),
+      prototype,
+      state: state.clone(),
+      states: BTreeMap::new(),
+      targets: prototype
+        .code
+        .iter()
+        .filter_map(|instruction| instruction.target())
+        .collect(),
+    };
+
+    verifier.enter(Address::FIRST, state)?;
+
+    while let Some(address) = verifier.pending.pop() {
+      verifier.walk(address)?;
+    }
+
+    Ok(verifier.heights)
   }
 
   fn jump(&mut self, target: Address) -> Result {
@@ -147,43 +177,7 @@ impl<'a, E: Environment> Verifier<'a, E> {
     Ok(())
   }
 
-  fn states(
-    environment: &'a E,
-    prototype: &'a Prototype,
-  ) -> Result<BTreeMap<Address, VerifierState>> {
-    let parameters = prototype.positional
-      + usize::from(prototype.rest)
-      + prototype.labels.len();
-
-    let state = VerifierState {
-      handlers: 0,
-      stack: 0,
-      written: (0..prototype.locals)
-        .map(|slot| slot < parameters)
-        .collect(),
-    };
-
-    let mut verifier = Self {
-      address: Address::FIRST,
-      environment,
-      pending: Vec::new(),
-      prototype,
-      state: state.clone(),
-      states: BTreeMap::new(),
-    };
-
-    verifier.enter(Address::FIRST, state)?;
-
-    while let Some(address) = verifier.pending.pop() {
-      verifier.address = address;
-      verifier.state = verifier.states[&address].clone();
-      verifier.step(prototype.code[address])?;
-    }
-
-    Ok(verifier.states)
-  }
-
-  fn step(&mut self, instruction: Instruction) -> Result {
+  fn step(&mut self, instruction: Instruction) -> Result<bool> {
     match instruction {
       Instruction::Access(_)
       | Instruction::Field(_)
@@ -270,7 +264,8 @@ impl<'a, E: Environment> Verifier<'a, E> {
         self.push(2);
       }
       Instruction::Jump(target) | Instruction::Loop(target) => {
-        return self.jump(target);
+        self.jump(target)?;
+        return Ok(false);
       }
       Instruction::JumpIfFalse { operand, target } => {
         self.operand(operand)?;
@@ -296,15 +291,23 @@ impl<'a, E: Environment> Verifier<'a, E> {
         self.operand(from)?;
         self.write(to.widen())?;
       }
-      Instruction::NoMatch(slot) => return self.read(slot),
-      Instruction::Raise => return self.pop(1),
+      Instruction::NoMatch(slot) => {
+        self.read(slot)?;
+        return Ok(false);
+      }
+      Instruction::Raise => {
+        self.pop(1)?;
+        return Ok(false);
+      }
       Instruction::Return(operand) => {
         ensure! {
           self.state.handlers == 0,
           verify_error::Handler { address: self.address },
         }
 
-        return self.operand(operand);
+        self.operand(operand)?;
+
+        return Ok(false);
       }
       Instruction::Split {
         first,
@@ -339,7 +342,7 @@ impl<'a, E: Environment> Verifier<'a, E> {
       }
     }
 
-    self.jump(self.address.next())
+    Ok(true)
   }
 
   fn target(&mut self, target: Target) -> Result {
@@ -353,7 +356,32 @@ impl<'a, E: Environment> Verifier<'a, E> {
   }
 
   pub(crate) fn verify(environment: &'a E, prototype: &'a Prototype) -> Result {
-    Self::states(environment, prototype).map(|_| ())
+    Self::heights(environment, prototype).map(|_| ())
+  }
+
+  fn walk(&mut self, start: Address) -> Result {
+    self.address = start;
+    self.state = self.states[&start].clone();
+
+    loop {
+      let instruction = *self
+        .prototype
+        .code
+        .get(self.address)
+        .context(verify_error::End)?;
+
+      self.heights.insert(self.address, self.state.stack);
+
+      if !self.step(instruction)? {
+        return Ok(());
+      }
+
+      self.address = self.address.next();
+
+      if self.targets.contains(&self.address) {
+        return self.jump(self.address);
+      }
+    }
   }
 
   fn write(&mut self, slot: Slot) -> Result {
