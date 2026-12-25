@@ -39,6 +39,10 @@
   breaks other built-in functions
 - An error from another `Vm` can be caught, and arrives as an `Error` with its
   message
+- Comparing maps that are nested inside map keys no longer overflows the stack
+- Comparing, printing and sorting large values spends fuel and can be
+  interrupted
+- Large values are cut short in error messages
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

@@ -10,7 +10,7 @@ pub struct Vm {
   pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
-  pub(crate) fuel: Option<u64>,
+  pub(crate) fuel: Cell<Option<u64>>,
   pub(crate) functions: Table<FunctionId, (String, Native)>,
   pub(crate) global_names: Table<GlobalId, NameId>,
   pub(crate) globals: Table<GlobalId, Value>,
@@ -41,6 +41,7 @@ pub struct Vm {
   #[cfg(feature = "jit")]
   pub(crate) tier: Tier,
   pub(crate) tracer: Option<Tracer>,
+  pub(crate) work: Cell<usize>,
 }
 
 impl Default for Vm {
@@ -57,11 +58,17 @@ impl Vm {
     self.meter();
   }
 
-  pub(crate) fn checkpoint(&mut self) -> Result {
+  pub(crate) fn check_interrupt(&self) -> Result {
     ensure! {
       !self.interrupt.as_ref().is_some_and(Interrupt::is_triggered),
       error::Interrupted,
     }
+
+    Ok(())
+  }
+
+  pub(crate) fn checkpoint(&mut self) -> Result {
+    self.check_interrupt()?;
 
     self.poll();
 
@@ -149,7 +156,7 @@ impl Vm {
   }
 
   pub fn fuel(&mut self, fuel: Option<u64>) {
-    self.fuel = fuel;
+    self.fuel.set(fuel);
     self.meter();
   }
 
@@ -172,7 +179,7 @@ impl Vm {
       return;
     }
 
-    let state = (None, BTreeMap::new(), usize::MAX, false);
+    let state = (Cell::new(None), BTreeMap::new(), usize::MAX, false);
 
     let guard = Guard::new(self, state, |vm, (fuel, host, memory, metered)| {
       mem::swap(&mut vm.fuel, fuel);
@@ -228,8 +235,9 @@ impl Vm {
   }
 
   pub(crate) fn meter(&mut self) {
-    self.metered =
-      self.fuel.is_some() || self.interrupt.is_some() || self.monitor.is_some();
+    self.metered = self.fuel.get().is_some()
+      || self.interrupt.is_some()
+      || self.monitor.is_some();
   }
 
   pub fn new() -> Self {
@@ -415,7 +423,7 @@ impl Vm {
       definitions: BTreeMap::new(),
       depth: 0,
       frames: Vec::new(),
-      fuel: None,
+      fuel: Cell::new(None),
       functions: Table::default(),
       global_names: Table::default(),
       globals: Table::default(),
@@ -446,6 +454,7 @@ impl Vm {
       #[cfg(feature = "jit")]
       tier: Tier::new(threshold),
       tracer: None,
+      work: Cell::new(0),
     };
 
     vm.load_builtins();

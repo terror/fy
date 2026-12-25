@@ -47,6 +47,8 @@ impl Plain {
       error::Unrecordable { what: "deeply nested data" },
     }
 
+    vm.work(1)?;
+
     let nested = |value| Self::nested(vm, value, depth + 1);
 
     Ok(match value.unpack() {
@@ -100,7 +102,7 @@ impl Plain {
   }
 
   pub(crate) fn new(vm: &Vm, value: Value) -> Result<Self> {
-    Self::nested(vm, value, 0)
+    vm.unmetered(|| Self::nested(vm, value, 0))
   }
 
   fn unrecordable(vm: &Vm, value: Value) -> Error {
@@ -110,8 +112,8 @@ impl Plain {
     .build()
   }
 
-  pub(crate) fn value(&self, vm: &mut Vm) -> Value {
-    match self {
+  pub(crate) fn value(&self, vm: &mut Vm) -> Result<Value> {
+    Ok(match self {
       Self::Boolean(value) => Value::boolean(*value),
       Self::Float(bits) => Value::float(f64::from_bits(*bits)),
       Self::Host(path) => {
@@ -132,7 +134,7 @@ impl Plain {
       }
       Self::Integer(value) => vm.integer(*value),
       Self::List(items) => {
-        let values = Self::values(items, Header::Pair.size(), vm);
+        let values = Self::values(items, Header::Pair.size(), vm)?;
 
         vm.list(&values)
       }
@@ -142,31 +144,31 @@ impl Plain {
           .flat_map(|(key, value)| [key, value])
           .collect::<Vec<&Self>>();
 
-        let values = Self::values(items, 2, vm);
+        let values = Self::values(items, 2, vm)?;
 
-        vm.allocate_map(&values)
+        vm.allocate_map(&values)?
       }
       Self::Nil => Value::NIL,
       Self::String(text) => vm.string(text),
       Self::Symbol(name) => Value::symbol(vm.intern(name)),
-    }
+    })
   }
 
   fn values<'a>(
     items: impl IntoIterator<Item = &'a Self>,
     words: usize,
     vm: &mut Vm,
-  ) -> Vec<Value> {
+  ) -> Result<Vec<Value>> {
     let start = vm.roots.len();
 
     for item in items {
-      let value = item.value(vm);
+      let value = item.value(vm)?;
 
       vm.roots.push(value);
     }
 
     vm.collect(1 + words * (vm.roots.len() - start));
 
-    vm.roots.split_off(start)
+    Ok(vm.roots.split_off(start))
   }
 }

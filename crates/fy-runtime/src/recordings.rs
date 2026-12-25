@@ -46,7 +46,7 @@ impl<'scope> Scope<'scope, '_> {
         return Err(error::Host { message }.build());
       }
       Some(Entry::Return(value)) => {
-        let value = value.value(self.vm);
+        let value = value.value(self.vm)?;
         return Ok(self.push(value));
       }
       Some(_) => return Err(error::Diverged.build()),
@@ -95,11 +95,11 @@ impl<'scope> Scope<'scope, '_> {
           let arguments = arguments
             .iter()
             .map(|argument| {
-              let value = argument.value(scope.vm);
+              let value = argument.value(scope.vm)?;
 
-              scope.push(value)
+              Ok(scope.push(value))
             })
-            .collect::<Vec<Handle>>();
+            .collect::<Result<Vec<Handle>>>()?;
 
           scope.call(function, &arguments).map(|_| ())
         })
@@ -307,7 +307,7 @@ impl Vm {
       return Ok(());
     };
 
-    recorder.limits(self.fuel, memory)?;
+    recorder.limits(self.fuel.get(), memory)?;
     recorder.loans(loans)?;
     recorder.record(entry)
   }

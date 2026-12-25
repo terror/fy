@@ -26,7 +26,7 @@ impl Vm {
           let name = self.name(name);
 
           return self
-            .map_get_text(object, name)
+            .map_get_text(object, name)?
             .context(error::MissingKey { key: name });
         }
         _ => {}
@@ -104,11 +104,11 @@ impl Vm {
     for (entry, value) in entries.iter().zip(&self.roots[start..]) {
       match entry {
         MapEntry::Key(key) => {
-          self.insert(values, self.constants[*key], *value);
+          self.insert(values, self.constants[*key], *value)?;
         }
         MapEntry::Spread => {
           for entry in self.map_entries(*value)?.chunks(2) {
-            self.insert(values, entry[0], entry[1]);
+            self.insert(values, entry[0], entry[1])?;
           }
         }
       }
@@ -169,7 +169,7 @@ impl Vm {
         self
           .lookup(value, other)?
           .with_context(|| error::MissingKey {
-            key: self.display(other, false),
+            key: self.excerpt(other, false),
           })?
       }
       Intrinsic::Length => {
@@ -236,7 +236,7 @@ impl Vm {
 
       self.extend(&mut values, entries, start)?;
 
-      return Ok(self.allocate_map(&values));
+      return self.allocate_map(&values);
     }
 
     let mut map = map;
@@ -245,7 +245,7 @@ impl Vm {
       let value = self.roots[start + index];
 
       map = match entry {
-        MapEntry::Key(key) => self.map_put(map, self.constants[*key], value),
+        MapEntry::Key(key) => self.map_put(map, self.constants[*key], value)?,
         MapEntry::Spread => {
           self.map_kind(value)?;
 
@@ -256,7 +256,9 @@ impl Vm {
               .map_entries(value)?
               .into_owned()
               .chunks(2)
-              .fold(map, |map, entry| self.map_put(map, entry[0], entry[1]))
+              .try_fold(map, |map, entry| {
+                self.map_put(map, entry[0], entry[1])
+              })?
           }
         }
       };
@@ -308,7 +310,7 @@ impl Vm {
           })
           .with_context(|| error::UndefinedMember {
             class: &structure.name,
-            name: self.display(change[0], false),
+            name: self.excerpt(change[0], false),
           })?;
 
         fields[field] = change[1];

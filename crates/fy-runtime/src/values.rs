@@ -1,47 +1,59 @@
 use super::*;
 
 impl Vm {
+  const MAX_NESTING: usize = 64;
+  const MAX_TEXT: usize = 200;
+  pub(crate) const TEXT_STEP: usize = 64;
+
   pub(crate) fn display(&self, value: Value, quoted: bool) -> String {
     let mut output = String::new();
 
-    if self.write(value, quoted, &mut output).is_err() {
+    let result = self
+      .unmetered(|| self.write(value, quoted, self.text_limit(), &mut output));
+
+    if result.is_err() {
       output.push_str("...");
     }
 
     output
   }
 
-  pub(crate) fn equal(&self, left: Value, right: Value) -> bool {
-    if left == right && left.as_float().is_none() && left.as_object().is_none()
-    {
-      return true;
-    }
+  pub(crate) fn equal(&self, left: Value, right: Value) -> Result<bool> {
+    self.equal_nested(left, right, 0)
+  }
 
-    if let (Some(left), Some(right)) =
-      (self.string_value(left), self.string_value(right))
+  pub(crate) fn equal_nested(
+    &self,
+    left: Value,
+    right: Value,
+    depth: usize,
+  ) -> Result<bool> {
+    let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
+      return Ok(self.equal_scalars(left, right));
+    };
+
+    if let (Object::String(left), Object::String(right)) =
+      (self.heap.get(a), self.heap.get(b))
     {
-      return left == right;
+      return Ok(left == right);
     }
 
     let mut pending = vec![(left, right)];
 
     while let Some((left, right)) = pending.pop() {
-      if let (Some(left), Some(right)) = (self.number(left), self.number(right))
-      {
-        if left.compare(right) == Some(Ordering::Equal) {
+      self.work(1)?;
+
+      let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
+        if self.equal_scalars(left, right) {
           continue;
         }
 
-        return false;
-      }
+        return Ok(false);
+      };
 
-      if left == right {
+      if a == b {
         continue;
       }
-
-      let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
-        return false;
-      };
 
       match (self.heap.get(a), self.heap.get(b)) {
         (
@@ -56,13 +68,16 @@ impl Vm {
         ) if a == b => {
           pending.extend(left.iter().copied().zip(right.iter().copied()));
         }
+        (Object::Integer(left), Object::Integer(right)) if left == right => {}
         (
           Object::Map(_) | Object::Trie { .. },
           Object::Map(_) | Object::Trie { .. },
-        ) if self.length(left).unwrap() == self.length(right).unwrap() => {
-          for entry in self.map_entries(left).unwrap().chunks(2) {
-            let Some(value) = self.map_get(right, entry[0]).unwrap() else {
-              return false;
+        ) if self.length(left)? == self.length(right)? => {
+          ensure!(depth < Self::MAX_NESTING, error::Recursion);
+
+          for entry in self.map_entries(left)?.chunks(2) {
+            let Some(value) = self.map_find(right, entry[0], depth + 1)? else {
+              return Ok(false);
             };
 
             pending.push((entry[1], value));
@@ -76,12 +91,39 @@ impl Vm {
           Object::Place { name: a, parent: b },
           Object::Place { name: c, parent: d },
         ) if a == c => pending.push((b, d)),
-        (Object::String(left), Object::String(right)) if left == right => {}
-        _ => return false,
+        (Object::String(left), Object::String(right)) => {
+          self.work(left.len() / Self::TEXT_STEP)?;
+
+          if left != right {
+            return Ok(false);
+          }
+        }
+        _ => return Ok(false),
       }
     }
 
-    true
+    Ok(true)
+  }
+
+  fn equal_scalars(&self, left: Value, right: Value) -> bool {
+    match (self.number(left), self.number(right)) {
+      (Some(left), Some(right)) => left.compare(right) == Some(Ordering::Equal),
+      _ => left == right,
+    }
+  }
+
+  pub(crate) fn excerpt(&self, value: Value, quoted: bool) -> String {
+    let mut output = String::new();
+
+    let result =
+      self.unmetered(|| self.write(value, quoted, Self::MAX_TEXT, &mut output));
+
+    if result.is_err() {
+      output.truncate(output.floor_char_boundary(Self::MAX_TEXT));
+      output.push_str("...");
+    }
+
+    output
   }
 
   pub(crate) fn insert(
@@ -89,14 +131,15 @@ impl Vm {
     entries: &mut Vec<Value>,
     key: Value,
     value: Value,
-  ) {
-    match entries
-      .chunks_mut(2)
-      .find(|entry| self.equal(entry[0], key))
-    {
-      Some(entry) => entry[1] = value,
+  ) -> Result {
+    let keys = entries.iter().copied().step_by(2);
+
+    match Self::position(keys, |other| self.equal(other, key))? {
+      Some(index) => entries[2 * index + 1] = value,
       None => entries.extend([key, value]),
     }
+
+    Ok(())
   }
 
   pub(crate) fn integer(&mut self, value: i64) -> Value {
@@ -151,7 +194,7 @@ impl Vm {
         output.push_str(separator);
       }
 
-      self.write(*value, false, &mut output)?;
+      self.write(*value, false, self.text_limit(), &mut output)?;
     }
 
     Ok(output)
@@ -270,7 +313,7 @@ impl Vm {
 
         let values = self.roots.split_off(start);
 
-        self.allocate_map(&values)
+        self.allocate_map(&values).unwrap()
       }
       Literal::Nil => Value::NIL,
       Literal::String(text) => self.string(text),
@@ -282,7 +325,7 @@ impl Vm {
   pub(crate) fn matched_items(&self, list: Value) -> Result<Vec<Value>> {
     ensure! {
       self.kind(list) == Kind::List,
-      error::NoMatch { value: self.display(list, true) },
+      error::NoMatch { value: self.excerpt(list, true) },
     }
 
     self.items(list)
@@ -388,24 +431,16 @@ impl Vm {
           pieces.push(Piece::Text("}"));
         }
         Object::Pair { .. } => {
-          pieces.push(Piece::Text("["));
+          let (first, rest) = self.split(value).unwrap();
 
-          let mut rest = value;
-
-          while let Some((first, next)) = self.split(rest) {
-            pieces.push(Piece::Value {
+          pieces.extend([
+            Piece::Text("["),
+            Piece::Value {
               quoted: true,
               value: first,
-            });
-
-            if next != Value::EMPTY_LIST {
-              pieces.push(Piece::Text(" "));
-            }
-
-            rest = next;
-          }
-
-          pieces.push(Piece::Text("]"));
+            },
+            Piece::Rest(rest),
+          ]);
         }
         Object::Place { name, parent } => {
           pieces.push(Piece::Value {
@@ -429,6 +464,19 @@ impl Vm {
       }
       Unpacked::Undefined => unreachable!("undefined is never a value"),
     }
+  }
+
+  pub(crate) fn position(
+    values: impl IntoIterator<Item = Value>,
+    matches: impl Fn(Value) -> Result<bool>,
+  ) -> Result<Option<usize>> {
+    for (index, value) in values.into_iter().enumerate() {
+      if matches(value)? {
+        return Ok(Some(index));
+      }
+    }
+
+    Ok(None)
   }
 
   fn quote(text: &str) -> String {
@@ -465,6 +513,8 @@ impl Vm {
     let mut right = self.sort(right)?.into_iter().peekable();
 
     while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+      self.work(1)?;
+
       let entry = if self.binary(Operator::Less, b.0, a.0)? == Value::TRUE {
         right.next()
       } else {
@@ -500,20 +550,41 @@ impl Vm {
     }
   }
 
-  fn write(&self, value: Value, quoted: bool, output: &mut String) -> Result {
-    let limit = self.memory.saturating_mul(size_of::<u64>());
+  fn text_limit(&self) -> usize {
+    self.memory.saturating_mul(size_of::<u64>())
+  }
 
+  fn write(
+    &self,
+    value: Value,
+    quoted: bool,
+    limit: usize,
+    output: &mut String,
+  ) -> Result {
     let mut pieces = vec![Piece::Value { quoted, value }];
 
     while let Some(piece) = pieces.pop() {
+      self.work(1)?;
+
       match piece {
+        Piece::Rest(list) => match self.split(list) {
+          None => output.push(']'),
+          Some((value, rest)) => pieces.extend([
+            Piece::Rest(rest),
+            Piece::Value {
+              quoted: true,
+              value,
+            },
+            Piece::Text(" "),
+          ]),
+        },
         Piece::Text(text) => output.push_str(text),
         Piece::Value { quoted, value } => {
-          let mut inner = Vec::new();
+          let start = pieces.len();
 
-          self.pieces(value, quoted, &mut inner);
+          self.pieces(value, quoted, &mut pieces);
 
-          pieces.extend(inner.into_iter().rev());
+          pieces[start..].reverse();
         }
         Piece::Word(word) => output.push_str(&word),
       }

@@ -18,6 +18,8 @@ impl Vm {
 
   const POLL: u64 = 1 << 10;
 
+  const WORK: usize = 1 << 10;
+
   fn advance(
     &mut self,
     frame: &mut Frame,
@@ -434,7 +436,7 @@ impl Vm {
 
             return Err(
               error::NoMatch {
-                value: self.display(value, true),
+                value: self.excerpt(value, true),
               }
               .build(),
             );
@@ -556,15 +558,15 @@ impl Vm {
 
             let map = self.pop();
 
-            let map =
-              prototype.entries[entries].iter().fold(map, |map, entry| {
-                match entry {
-                  MapEntry::Key(key) => {
-                    self.map_remove(map, self.constants[*key])
-                  }
-                  MapEntry::Spread => map,
+            let map = prototype.entries[entries].iter().try_fold(
+              map,
+              |map, entry| match entry {
+                MapEntry::Key(key) => {
+                  self.map_remove(map, self.constants[*key])
                 }
-              });
+                MapEntry::Spread => Ok(map),
+              },
+            )?;
 
             self.roots.push(map);
           }
@@ -680,6 +682,18 @@ impl Vm {
     guard.target.resume(frame)
   }
 
+  fn spend(&self, amount: u64) -> Result {
+    let Some(fuel) = self.fuel.get() else {
+      return Ok(());
+    };
+
+    self.fuel.set(Some(fuel.saturating_sub(amount)));
+
+    ensure!(fuel >= amount, error::OutOfFuel);
+
+    Ok(())
+  }
+
   fn step(
     &mut self,
     frame: &Frame,
@@ -710,9 +724,7 @@ impl Vm {
 
   #[cold]
   fn tick(&mut self) -> Result {
-    if let Some(fuel) = &mut self.fuel {
-      *fuel = fuel.checked_sub(1).context(error::OutOfFuel)?;
-    }
+    self.spend(1)?;
 
     self.ticks = self.ticks.wrapping_add(1);
 
@@ -721,6 +733,31 @@ impl Vm {
     }
 
     self.checkpoint()
+  }
+
+  pub(crate) fn unmetered<T>(&self, f: impl FnOnce() -> T) -> T {
+    let (fuel, work) = (self.fuel.take(), self.work.get());
+
+    let value = f();
+
+    self.fuel.set(fuel);
+    self.work.set(work);
+
+    value
+  }
+
+  pub(crate) fn work(&self, steps: usize) -> Result {
+    let work = self.work.get() + steps;
+
+    self.work.set(work % Self::WORK);
+
+    if work < Self::WORK {
+      return Ok(());
+    }
+
+    self.check_interrupt()?;
+
+    self.spend(u64::try_from(work / Self::WORK).unwrap())
   }
 }
 
@@ -1039,6 +1076,29 @@ mod tests {
   }
 
   #[test]
+  fn excerpts() {
+    let list = (0..100)
+      .map(|i| i.to_string())
+      .collect::<Vec<String>>()
+      .join(" ");
+
+    let list = &list[..199];
+
+    error(
+      "(match (range 0 100) 1 => 2)",
+      &format!("foo:1:1: no pattern matches [{list}..."),
+    );
+    error(
+      "(raise (range 0 100))",
+      &format!("foo:1:1: uncaught [{list}..."),
+    );
+    error(
+      "(get {} (range 0 100))",
+      &format!("foo:1:1: missing key ~[{list}...~"),
+    );
+  }
+
+  #[test]
   fn fuel_cannot_be_caught() {
     let mut vm = Vm::stress();
 
@@ -1055,6 +1115,35 @@ mod tests {
         "out of fuel"
       );
     });
+  }
+
+  #[test]
+  fn fuel_limits_single_steps() {
+    #[track_caller]
+    fn case(source: &str) {
+      let mut vm = Vm::new();
+
+      vm.fuel(Some(100));
+
+      let source = format!(
+        "(define (repeat x n f) (if (= n 0) x (repeat (f x) (- n 1) f)))
+         (define (double) (repeat [2 1] 20 (fn (x) [x x])))
+         (define flat (repeat [2 1] 14 (fn (x) [& x & x])))
+         {source}"
+      );
+
+      vm.scope(|scope| {
+        assert_eq!(
+          scope.run("foo", &source).unwrap_err().to_string(),
+          "out of fuel",
+        );
+      });
+    }
+
+    case("(= (double) (double))");
+    case("(= [(double)] [(double)])");
+    case("(sort flat)");
+    case("(string (double))");
   }
 
   #[test]
@@ -1171,6 +1260,23 @@ mod tests {
     case(
       "(define (f x) (if (= x 0) nil (+ 1 (f (- x 1))))) (f 30)",
       &["in ~f~, reached from foo:1:36", "and from more calls"],
+    );
+  }
+
+  #[test]
+  fn keys_nest() {
+    let source = "(define (f n) (let loop (n n m {}) (if (= n 0) m (loop (- n 1) (put {} m 1)))))";
+
+    case(&format!("{source} (= (f 50) (f 50))"), "true");
+    case(
+      "(define (f n) (let loop (n (+ 200 n) l []) (if (= n 0) l (loop (- n 1) [l]))))
+       (define m (fold (range 0 20) {} (fn (m i) (put m (f i) i))))
+       (get m (f 5))",
+      "5",
+    );
+    error(
+      &format!("{source} (= (f 100) (f 100))"),
+      "foo:1:81: too much recursion",
     );
   }
 

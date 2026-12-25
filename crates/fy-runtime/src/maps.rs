@@ -2,14 +2,13 @@ use super::*;
 
 impl Vm {
   const FLAT_WORDS: usize = 32;
-  const HASH_DEPTH: usize = 3;
-  const HASH_ITEMS: usize = 32;
+  const HASH_BUDGET: usize = 128;
   const LEVEL_BITS: u32 = 5;
   pub(crate) const MAP_WORDS: usize = 128;
 
-  pub(crate) fn allocate_map(&mut self, entries: &[Value]) -> Value {
+  pub(crate) fn allocate_map(&mut self, entries: &[Value]) -> Result<Value> {
     if entries.len() <= Self::FLAT_WORDS {
-      return self.heap.allocate(Object::Map(entries));
+      return Ok(self.heap.allocate(Object::Map(entries)));
     }
 
     let empty = self.heap.allocate(Object::Node {
@@ -25,71 +24,121 @@ impl Vm {
 
     entries
       .chunks(2)
-      .fold(map, |map, entry| self.map_put(map, entry[0], entry[1]))
+      .try_fold(map, |map, entry| self.map_put(map, entry[0], entry[1]))
   }
 
-  fn hash(&self, value: Value, depth: usize) -> u64 {
+  fn entry(&self, entry: Value) -> (Value, Value) {
+    match self.heap.get(entry.address()) {
+      Object::Entry { key, value, .. } => (key, value),
+      object => unreachable!("{object:?} is not an entry"),
+    }
+  }
+
+  fn entry_position(
+    &self,
+    entries: &[Value],
+    key: Value,
+  ) -> Result<Option<usize>> {
+    let keys = entries.iter().map(|entry| self.entry(*entry).0);
+
+    Self::position(keys, |other| self.equal(other, key))
+  }
+
+  fn hash(&self, value: Value) -> Result<u64> {
+    if let Some(text) = self.string_value(value) {
+      return Ok(self.hash_text(text));
+    }
+
     let mut hasher = self.hasher.build_hasher();
 
-    match self.number(value) {
-      Some(Number::Float(value)) => match Number::truncate(value) {
-        Some(integer) if value.fract() == 0.0 => hasher.write_i64(integer),
-        _ => hasher.write_u64(value.to_bits()),
-      },
-      Some(Number::Integer(value)) => hasher.write_i64(value),
-      None => {
-        let Some(address) = value.as_object() else {
-          hasher.write_u64(value.bits());
-          return hasher.finish();
-        };
+    let mut budget = Self::HASH_BUDGET;
 
-        if let Object::String(text) = self.heap.get(address) {
-          return self.hash_text(text);
+    self.hash_value(value, &mut budget, &mut hasher)?;
+
+    Ok(hasher.finish())
+  }
+
+  fn hash_entry(&self, entry: &[Value], mut budget: usize) -> Result<u64> {
+    let mut hasher = self.hasher.build_hasher();
+
+    for value in entry {
+      self.hash_value(*value, &mut budget, &mut hasher)?;
+    }
+
+    Ok(hasher.finish())
+  }
+
+  fn hash_object(
+    &self,
+    value: Value,
+    budget: &mut usize,
+    hasher: &mut impl Hasher,
+  ) -> Result {
+    self.work(1)?;
+
+    match self.heap.get(value.address()) {
+      Object::Closure { .. } => hasher.write_u64(value.bits()),
+      Object::Instance { fields, structure } => {
+        hasher.write_usize(structure.index());
+
+        for field in fields {
+          self.hash_value(*field, budget, hasher)?;
+        }
+      }
+      Object::Map(_) | Object::Trie { .. } => {
+        let entries = self.map_entries(value)?;
+
+        let count = entries.len() / 2;
+
+        self.work(count)?;
+
+        let share = *budget / count.max(1);
+
+        let total = entries
+          .chunks(2)
+          .map(|entry| self.hash_entry(entry, share))
+          .try_fold(0u64, |total, hash| {
+            Ok::<u64, Error>(total.wrapping_add(hash?))
+          })?;
+
+        hasher.write_u64(total);
+
+        *budget = budget.saturating_sub(count);
+      }
+      Object::Pair { .. } => {
+        let mut list = value;
+
+        let mut count = 0usize;
+
+        while let Some((first, rest)) = self.split(list)
+          && let Some(left) = budget.checked_sub(1)
+        {
+          *budget = left;
+
+          self.hash_value(first, budget, hasher)?;
+
+          count += 1;
+
+          list = rest;
         }
 
-        if depth == 0 {
-          return hasher.finish();
-        }
+        hasher.write_usize(count);
+      }
+      Object::Place { name, .. } => hasher.write_usize(name.index()),
+      Object::String(text) => {
+        self.work(text.len() / Self::TEXT_STEP)?;
 
-        match self.heap.get(address) {
-          Object::Instance { fields, structure } => {
-            hasher.write_usize(structure.index());
-
-            for field in fields {
-              hasher.write_u64(self.hash(*field, depth - 1));
-            }
-          }
-          Object::Map(_) | Object::Trie { .. } => {
-            let total = self
-              .map_entries(value)
-              .unwrap()
-              .chunks(2)
-              .map(|entry| {
-                let mut hasher = self.hasher.build_hasher();
-                hasher.write_u64(self.hash(entry[0], depth - 1));
-                hasher.write_u64(self.hash(entry[1], depth - 1));
-                hasher.finish()
-              })
-              .fold(0, u64::wrapping_add);
-
-            hasher.write_u64(total);
-          }
-          Object::Pair { .. } => {
-            let items = iter::successors(self.split(value), |(_, rest)| {
-              self.split(*rest)
-            });
-
-            for (item, _) in items.take(Self::HASH_ITEMS) {
-              hasher.write_u64(self.hash(item, depth - 1));
-            }
-          }
-          Object::Place { name, .. } => hasher.write_usize(name.index()),
-          _ => hasher.write_u64(value.bits()),
-        }
+        hasher.write(text.as_bytes());
+      }
+      Object::Cell(_)
+      | Object::Entry { .. }
+      | Object::Integer(_)
+      | Object::Node { .. } => {
+        unreachable!("internal objects aren't hashed, numbers come first")
       }
     }
 
-    hasher.finish()
+    Ok(())
   }
 
   fn hash_text(&self, text: &str) -> u64 {
@@ -98,43 +147,63 @@ impl Vm {
     hasher.finish()
   }
 
+  fn hash_value(
+    &self,
+    value: Value,
+    budget: &mut usize,
+    hasher: &mut impl Hasher,
+  ) -> Result {
+    match self.number(value) {
+      None if value.as_object().is_none() => hasher.write_u64(value.bits()),
+      None => {
+        if let Some(left) = budget.checked_sub(1) {
+          *budget = left;
+
+          self.hash_object(value, budget, hasher)?;
+        }
+      }
+      Some(Number::Float(value)) => match Number::truncate(value) {
+        Some(integer) if value.fract() == 0.0 => hasher.write_i64(integer),
+        _ => hasher.write_u64(value.to_bits()),
+      },
+      Some(Number::Integer(value)) => hasher.write_i64(value),
+    }
+
+    Ok(())
+  }
+
   fn insert_child(
     &mut self,
     child: Value,
     shift: u32,
     hash: u64,
     entry: Value,
-  ) -> (Value, bool) {
+  ) -> Result<(Value, bool)> {
     let Object::Entry { key, sequence, .. } = self.heap.get(child.address())
     else {
       return self.insert_node(child, shift, hash, entry);
     };
 
-    let Object::Entry {
-      key: new, value, ..
-    } = self.heap.get(entry.address())
-    else {
-      unreachable!("only entries are inserted");
-    };
+    let (new, value) = self.entry(entry);
 
-    if self.equal(key, new) {
+    if self.equal(key, new)? {
       let entry = self.heap.allocate(Object::Entry {
         key,
         sequence,
         value,
       });
 
-      return (entry, false);
+      return Ok((entry, false));
     }
 
-    let other = self.hash(key, Self::HASH_DEPTH);
+    let other = self.hash(key)?;
 
     let empty = self.heap.allocate(Object::Node {
       bitmap: 0,
       children: &[],
     });
 
-    let (node, _) = self.insert_node(empty, shift, other, child);
+    let (node, _) = self.insert_node(empty, shift, other, child)?;
 
     self.insert_node(node, shift, hash, entry)
   }
@@ -145,17 +214,17 @@ impl Vm {
     shift: u32,
     hash: u64,
     entry: Value,
-  ) -> (Value, bool) {
+  ) -> Result<(Value, bool)> {
     let (bitmap, children) = self.node(node);
 
     let mut children = children.to_vec();
 
     let (bitmap, index, occupied) = if shift >= u64::BITS {
-      let Object::Entry { key, .. } = self.heap.get(entry.address()) else {
-        unreachable!("only entries are inserted");
-      };
+      let (key, _) = self.entry(entry);
 
-      let index = self.position(&children, key);
+      self.work(children.len())?;
+
+      let index = self.entry_position(&children, key)?;
 
       (0, index.unwrap_or(children.len()), index.is_some())
     } else {
@@ -170,7 +239,7 @@ impl Vm {
         shift + Self::LEVEL_BITS,
         hash,
         entry,
-      );
+      )?;
 
       children[index] = child;
 
@@ -186,7 +255,7 @@ impl Vm {
       children: &children,
     });
 
-    (node, added)
+    Ok((node, added))
   }
 
   pub(crate) fn map_entries(&self, map: Value) -> Result<Cow<'_, [Value]>> {
@@ -226,6 +295,19 @@ impl Vm {
     }
   }
 
+  pub(crate) fn map_find(
+    &self,
+    map: Value,
+    key: Value,
+    depth: usize,
+  ) -> Result<Option<Value>> {
+    self.search(
+      map,
+      || self.hash(key),
+      |other| self.equal_nested(other, key, depth),
+    )
+  }
+
   pub(crate) fn map_get(
     &self,
     map: Value,
@@ -233,18 +315,18 @@ impl Vm {
   ) -> Result<Option<Value>> {
     self.map_kind(map)?;
 
-    Ok(self.search(
-      map,
-      || self.hash(key, Self::HASH_DEPTH),
-      |other| self.equal(other, key),
-    ))
+    self.map_find(map, key, 0)
   }
 
-  pub(crate) fn map_get_text(&self, map: Value, text: &str) -> Option<Value> {
+  pub(crate) fn map_get_text(
+    &self,
+    map: Value,
+    text: &str,
+  ) -> Result<Option<Value>> {
     self.search(
       map,
-      || self.hash_text(text),
-      |other| self.string_value(other) == Some(text),
+      || Ok(self.hash_text(text)),
+      |other| Ok(self.string_value(other) == Some(text)),
     )
   }
 
@@ -261,10 +343,10 @@ impl Vm {
     map: Value,
     key: Value,
     value: Value,
-  ) -> Value {
+  ) -> Result<Value> {
     match self.heap.get(map.address()) {
       Object::Trie { length, next, root } => {
-        let hash = self.hash(key, Self::HASH_DEPTH);
+        let hash = self.hash(key)?;
 
         let entry = self.heap.allocate(Object::Entry {
           key,
@@ -272,18 +354,18 @@ impl Vm {
           value,
         });
 
-        let (root, added) = self.insert_node(root, 0, hash, entry);
+        let (root, added) = self.insert_node(root, 0, hash, entry)?;
 
-        self.heap.allocate(Object::Trie {
+        Ok(self.heap.allocate(Object::Trie {
           length: length + usize::from(added),
           next: next + 1,
           root,
-        })
+        }))
       }
       Object::Map(entries) => {
         let mut entries = entries.to_vec();
 
-        self.insert(&mut entries, key, value);
+        self.insert(&mut entries, key, value)?;
 
         self.allocate_map(&entries)
       }
@@ -291,13 +373,13 @@ impl Vm {
     }
   }
 
-  pub(crate) fn map_remove(&mut self, map: Value, key: Value) -> Value {
+  pub(crate) fn map_remove(&mut self, map: Value, key: Value) -> Result<Value> {
     match self.heap.get(map.address()) {
       Object::Trie { length, next, root } => {
-        let hash = self.hash(key, Self::HASH_DEPTH);
+        let hash = self.hash(key)?;
 
-        let Some(root) = self.remove_node(root, 0, hash, key) else {
-          return map;
+        let Some(root) = self.remove_node(root, 0, hash, key)? else {
+          return Ok(map);
         };
 
         let map = self.heap.allocate(Object::Trie {
@@ -307,22 +389,26 @@ impl Vm {
         });
 
         if length * 4 > Self::FLAT_WORDS {
-          return map;
+          return Ok(map);
         }
 
-        let entries = self.map_entries(map).unwrap().into_owned();
+        let entries = self.map_entries(map)?.into_owned();
 
         self.allocate_map(&entries)
       }
       Object::Map(entries) => {
-        let entries = entries
-          .chunks(2)
-          .filter(|entry| !self.equal(entry[0], key))
-          .flatten()
-          .copied()
-          .collect::<Vec<Value>>();
+        let mut entries = entries.to_vec();
 
-        self.allocate_map(&entries)
+        let keys = entries.iter().copied().step_by(2);
+
+        match Self::position(keys, |other| self.equal(other, key))? {
+          None => Ok(map),
+          Some(index) => {
+            entries.drain(2 * index..2 * index + 2);
+
+            self.allocate_map(&entries)
+          }
+        }
       }
       object => unreachable!("{object:?} is not a map"),
     }
@@ -343,51 +429,49 @@ impl Vm {
     (bit, usize::try_from(index).unwrap())
   }
 
-  fn position(&self, entries: &[Value], key: Value) -> Option<usize> {
-    entries.iter().position(|entry| {
-      matches!(
-        self.heap.get(entry.address()),
-        Object::Entry { key: other, .. } if self.equal(other, key)
-      )
-    })
-  }
-
   fn remove_node(
     &mut self,
     node: Value,
     shift: u32,
     hash: u64,
     key: Value,
-  ) -> Option<Value> {
+  ) -> Result<Option<Value>> {
     let (bitmap, children) = self.node(node);
 
     let mut children = children.to_vec();
 
     let (bit, index) = if shift >= u64::BITS {
-      (0, self.position(&children, key)?)
+      self.work(children.len())?;
+
+      (0, self.entry_position(&children, key)?)
     } else {
-      Self::place(bitmap, shift, hash)
+      let (bit, index) = Self::place(bitmap, shift, hash);
+
+      (bit, (bitmap & bit != 0).then_some(index))
     };
 
-    if shift < u64::BITS && bitmap & bit == 0 {
-      return None;
-    }
+    let Some(index) = index else {
+      return Ok(None);
+    };
 
     let child = children[index];
 
     let bitmap = if let Object::Entry { key: other, .. } =
       self.heap.get(child.address())
     {
-      if !self.equal(other, key) {
-        return None;
+      if !self.equal(other, key)? {
+        return Ok(None);
       }
 
       children.remove(index);
 
       bitmap & !bit
     } else {
-      let child =
-        self.remove_node(child, shift + Self::LEVEL_BITS, hash, key)?;
+      let shift = shift + Self::LEVEL_BITS;
+
+      let Some(child) = self.remove_node(child, shift, hash, key)? else {
+        return Ok(None);
+      };
 
       children[index] = match self.node(child).1 {
         [only]
@@ -401,62 +485,62 @@ impl Vm {
       bitmap
     };
 
-    Some(self.heap.allocate(Object::Node {
+    Ok(Some(self.heap.allocate(Object::Node {
       bitmap,
       children: &children,
-    }))
+    })))
   }
 
   fn search(
     &self,
     map: Value,
-    hash: impl FnOnce() -> u64,
-    matches: impl Fn(Value) -> bool,
-  ) -> Option<Value> {
+    hash: impl FnOnce() -> Result<u64>,
+    matches: impl Fn(Value) -> Result<bool>,
+  ) -> Result<Option<Value>> {
     let root = match self.heap.get(map.address()) {
       Object::Map(entries) => {
-        return entries
-          .chunks(2)
-          .find(|entry| matches(entry[0]))
-          .map(|entry| entry[1]);
+        let keys = entries.iter().copied().step_by(2);
+
+        return Ok(
+          Self::position(keys, matches)?.map(|index| entries[2 * index + 1]),
+        );
       }
       Object::Trie { root, .. } => root,
       object => unreachable!("{object:?} is not a map"),
     };
 
-    let hash = hash();
+    let hash = hash()?;
 
     let mut node = root;
 
     let mut shift = 0;
 
     loop {
-      match self.heap.get(node.address()) {
+      let (bitmap, children) = match self.heap.get(node.address()) {
         Object::Entry { key, value, .. } => {
-          return matches(key).then_some(value);
+          return Ok(matches(key)?.then_some(value));
         }
-        _ if shift >= u64::BITS => {
-          return self.node(node).1.iter().find_map(|entry| {
-            match self.heap.get(entry.address()) {
-              Object::Entry { key, value, .. } if matches(key) => Some(value),
-              _ => None,
-            }
-          });
-        }
-        _ => {
-          let (bitmap, children) = self.node(node);
+        _ => self.node(node),
+      };
 
-          let (bit, index) = Self::place(bitmap, shift, hash);
+      if shift >= u64::BITS {
+        let keys = children.iter().map(|entry| self.entry(*entry).0);
 
-          if bitmap & bit == 0 {
-            return None;
-          }
-
-          node = children[index];
-
-          shift += Self::LEVEL_BITS;
-        }
+        return Ok(
+          Self::position(keys, matches)?
+            .map(|index| self.entry(children[index]).1),
+        );
       }
+
+      let (bit, index) = Self::place(bitmap, shift, hash);
+
+      if bitmap & bit == 0 {
+        return Ok(None);
+      }
+
+      node = children[index];
+
+      shift += Self::LEVEL_BITS;
     }
   }
 }

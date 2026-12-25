@@ -3,7 +3,6 @@ use super::*;
 impl Vm {
   const MARGIN: usize = 1 << 12;
   const MAX_SHOWN: usize = 64;
-  const MAX_TEXT: usize = 200;
 
   pub(super) fn calls(&self, frame: &Frame, depth: usize) -> Vec<Call> {
     let innermost = self.frames.len();
@@ -243,11 +242,7 @@ impl Vm {
         (value != Value::UNDEFINED).then(|| Variable {
           name: self.name(name).into(),
           place,
-          value: self
-            .display(value, true)
-            .chars()
-            .take(Self::MAX_TEXT)
-            .collect(),
+          value: self.excerpt(value, true),
         })
       })
       .collect::<Vec<Variable>>();
@@ -347,6 +342,34 @@ mod tests {
     });
 
     assert!(!vm.metered);
+  }
+
+  #[test]
+  fn interrupts_stop_single_steps() {
+    let interrupt = Interrupt::default();
+
+    let mut vm = Vm::new();
+
+    vm.scope(|scope| {
+      let value = scope
+        .run(
+          "foo",
+          "(let loop (n 20 x [1]) (if (= n 0) x (loop (- n 1) [x x])))",
+        )
+        .unwrap();
+
+      interrupt.trigger();
+
+      let string = scope.global("string").unwrap();
+
+      assert_eq!(
+        scope
+          .interruptible(&interrupt, |scope| scope.call(string, &[value]))
+          .unwrap_err()
+          .to_string(),
+        "interrupted"
+      );
+    });
   }
 
   #[test]

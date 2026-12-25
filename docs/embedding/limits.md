@@ -6,7 +6,7 @@ A script starts with no files, no network and no clock. It can compute, print, a
 
 ## Time
 
-Fuel is spent on every call and every turn of a loop. When it runs out the script stops, and it can't catch that error.
+Fuel is spent on every call and every turn of a loop, and while sorting, comparing or printing large values. When it runs out the script stops, and it can't catch that error.
 
 ```rust
 use fy::Vm;

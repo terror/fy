@@ -4,9 +4,10 @@ use super::*;
 pub(crate) struct Suspension {
   pub(crate) busy: bool,
   pub(crate) caught: Option<(Root, Error)>,
-  pub(crate) fuel: Option<u64>,
+  pub(crate) fuel: Cell<Option<u64>>,
   pub(crate) handlers: Vec<Handler>,
   pub(crate) tape: Tape,
+  pub(crate) work: Cell<usize>,
 }
 
 impl Suspension {
@@ -16,5 +17,6 @@ impl Suspension {
     mem::swap(&mut vm.fuel, &mut state.fuel);
     mem::swap(&mut vm.handlers, &mut state.handlers);
     mem::swap(&mut vm.tape, &mut state.tape);
+    mem::swap(&mut vm.work, &mut state.work);
   }
 }

@@ -39,7 +39,7 @@ impl Vm {
     }
 
     if operator == Operator::Equal {
-      return Ok(Value::boolean(self.equal(left, right)));
+      return Ok(Value::boolean(self.equal(left, right)?));
     }
 
     let compares = matches!(

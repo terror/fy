@@ -102,9 +102,12 @@ impl Vm {
           structure: Self::ERROR,
         } = self.heap.get(address) =>
       {
-        self.display(fields[0], false)
+        match self.string_value(fields[0]) {
+          None => self.excerpt(fields[0], false),
+          Some(message) => message.into(),
+        }
       }
-      _ => format!("uncaught {}", self.display(value, true)),
+      _ => format!("uncaught {}", self.excerpt(value, true)),
     };
 
     Error::Raised {

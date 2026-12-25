@@ -150,10 +150,10 @@ impl Vm {
 
           vm.string_value(collection).unwrap().contains(item)
         }
-        _ => vm
-          .items(collection)?
-          .into_iter()
-          .any(|value| vm.equal(value, item)),
+        _ => {
+          Vm::position(vm.items(collection)?, |value| vm.equal(value, item))?
+            .is_some()
+        }
       };
 
       scope.value(contains)
@@ -202,7 +202,7 @@ impl Vm {
         (None, Some(default)) => Ok(default),
         (None, None) => Err(
           error::MissingKey {
-            key: scope.vm.display(key, false),
+            key: scope.vm.excerpt(key, false),
           }
           .build(),
         ),
@@ -226,7 +226,7 @@ impl Vm {
         scope.resolve(map),
         scope.resolve(key),
         scope.resolve(value),
-      );
+      )?;
 
       Ok(scope.push(map))
     });
@@ -238,7 +238,9 @@ impl Vm {
 
       scope.vm.reserve(Self::MAP_WORDS)?;
 
-      let map = scope.vm.map_remove(scope.resolve(map), scope.resolve(key));
+      let map = scope
+        .vm
+        .map_remove(scope.resolve(map), scope.resolve(key))?;
 
       Ok(scope.push(map))
     });
