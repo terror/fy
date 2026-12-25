@@ -68,6 +68,7 @@
 - The language server understands Windows paths
 - The language server points at the right parameter when a call uses labels, and
   leaves the definition out of references when asked to
+- The REPL reports a string without a closing quote instead of waiting for more
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

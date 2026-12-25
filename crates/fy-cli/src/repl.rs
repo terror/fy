@@ -17,12 +17,28 @@ impl Validator for ReplHelper {
 }
 
 fn is_incomplete(source: &str) -> bool {
-  Parse::new(source).errors.iter().any(|error| {
-    matches!(
-      error.kind,
-      SyntaxErrorKind::Unclosed { .. } | SyntaxErrorKind::UnclosedString
-    )
-  })
+  let code = match source.trim_start().strip_prefix(':') {
+    None => source,
+    Some(command) => match command.split_once(char::is_whitespace) {
+      Some(("return", code)) => code,
+      _ => return false,
+    },
+  };
+
+  let errors = Parse::new(code).errors;
+
+  let is_string = |error: &SyntaxError| {
+    error.kind == SyntaxErrorKind::UnclosedString
+      && error.span.text(code) == "\""
+  };
+
+  !errors.iter().any(is_string)
+    && errors.iter().any(|error| {
+      matches!(
+        error.kind,
+        SyntaxErrorKind::Unclosed { .. } | SyntaxErrorKind::UnclosedString
+      )
+    })
 }
 
 pub(crate) struct Repl {
@@ -232,9 +248,19 @@ mod tests {
 
   #[test]
   fn incomplete() {
-    assert!(is_incomplete("(foo"));
-    assert!(is_incomplete("\"\"\"\nfoo"));
-    assert!(!is_incomplete("(foo)"));
+    #[track_caller]
+    fn case(source: &str, expected: bool) {
+      assert_eq!(is_incomplete(source), expected);
+    }
+
+    case("(foo", true);
+    case("\"\"\"\nfoo", true);
+    case("r#\"foo", true);
+    case(":return (foo", true);
+    case("(foo)", false);
+    case("foo)", false);
+    case("(foo \"bar", false);
+    case(":load foo\"bar", false);
     assert!(!is_incomplete("foo)"));
   }
 }
