@@ -1,6 +1,5 @@
 use super::*;
 
-#[derive(Clone)]
 pub(crate) struct Printer<'a> {
   comments: VecDeque<Span>,
   output: String,
@@ -46,7 +45,12 @@ impl<'a> Printer<'a> {
       | DatumKind::String(_)
       | DatumKind::Symbol(_) => {
         self.output.push_str(span.text(self.source));
-        self.comments.retain(|comment| comment.start >= span.end);
+
+        while self
+          .comments
+          .pop_front_if(|comment| comment.start < span.end)
+          .is_some()
+        {}
       }
       DatumKind::Arm { pattern, result } => {
         let indent = self.column() + 2;
@@ -156,9 +160,15 @@ impl<'a> Printer<'a> {
     }
 
     let mut printer = Self {
+      comments: self
+        .comments
+        .iter()
+        .copied()
+        .take_while(|comment| comment.start < datum.span.end)
+        .collect(),
       output: String::new(),
+      source: self.source,
       width: usize::MAX,
-      ..self.clone()
     };
 
     printer.datum(datum);
