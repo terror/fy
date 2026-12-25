@@ -1,9 +1,5 @@
 use super::*;
 
-mod arithmetic;
-mod calls;
-mod memory;
-
 pub(crate) struct Compiler<'a> {
   address: Address,
   base: Value,
@@ -35,6 +31,125 @@ pub(crate) struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
+  const CALLEE: i32 = -8;
+
+  pub(super) fn address_of(&mut self, value: Value) -> Value {
+    let shifted = self.builder.ins().ishl_imm_u(value, 16);
+    let bytes = self.builder.ins().ushr_imm_u(shifted, 13);
+    let heap = self.field(offset_of!(Context, heap));
+
+    self.builder.ins().iadd(heap, bytes)
+  }
+
+  fn are_floats(&mut self, left: Value, right: Value) -> Value {
+    let left = self.is_float(left);
+    let right = self.is_float(right);
+
+    self.builder.ins().band(left, right)
+  }
+
+  fn are_integers(&mut self, left: Value, right: Value) -> Value {
+    match (
+      self.integers.contains(&left),
+      self.integers.contains(&right),
+    ) {
+      (false, true) => self.is_tagged(left, self.layout.integer),
+      (true, false) => self.is_tagged(right, self.layout.integer),
+      _ => {
+        let left = self.is_tagged(left, self.layout.integer);
+        let right = self.is_tagged(right, self.layout.integer);
+
+        self.builder.ins().band(left, right)
+      }
+    }
+  }
+
+  fn arithmetic(
+    &mut self,
+    operator: Operator,
+    left: Value,
+    right: Value,
+  ) -> Value {
+    if operator == Operator::Divide
+      || Self::has_floats(operator)
+        && (self.floats.contains_key(&left) || self.floats.contains_key(&right))
+    {
+      let left = self.widen(left);
+      let right = self.widen(right);
+
+      let (boxed, value) = self.float(operator, left, right);
+
+      self.floats.insert(boxed, value);
+
+      return boxed;
+    }
+
+    let done = self.block();
+
+    let result = self.builder.append_block_param(done, I64);
+
+    let integers = self.block();
+    let other = self.block();
+    let slow = self.block();
+
+    self.builder.set_cold_block(slow);
+
+    let condition = self.are_integers(left, right);
+
+    self.branch(condition, integers, other);
+
+    self.continue_in(integers);
+
+    let value = self.integer(operator, left, right, slow);
+
+    self.builder.ins().jump(done, &[value.into()]);
+
+    self.continue_in(other);
+
+    if Self::has_floats(operator) {
+      let floats = self.block();
+
+      let condition = self.are_floats(left, right);
+
+      self.branch(condition, floats, slow);
+      self.continue_in(floats);
+
+      let [left, right] = [left, right].map(|value| self.unboxed(value));
+
+      let (boxed, _) = self.float(operator, left, right);
+
+      self.builder.ins().jump(done, &[boxed.into()]);
+    } else {
+      self.builder.ins().jump(slow, &[]);
+    }
+
+    self.continue_in(slow);
+
+    let value = self.call_leaf(left, right, false);
+
+    self.builder.ins().jump(done, &[value.into()]);
+
+    self.continue_in(done);
+
+    result
+  }
+
+  fn assign(&mut self, to: Target, value: Value) {
+    match to {
+      Target::Local(slot) => self.write(slot.widen(), value),
+      Target::Stack => self.push(value),
+    }
+  }
+
+  fn binary(&mut self, operator: Operator, left: Value, right: Value) -> Value {
+    if let Some(comparison) = Comparison::new(operator) {
+      let condition = self.compare(comparison, left, right);
+      self.boolean(condition)
+    } else {
+      self.arithmetic(operator, left, right)
+    }
+  }
+
   fn block(&mut self) -> Block {
     self.builder.create_block()
   }
@@ -89,11 +204,227 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn boolean(&mut self, condition: Value) -> Value {
+    let no = self.immediate(self.layout.no);
+    let yes = self.immediate(self.layout.yes);
+
+    self.builder.ins().select(condition, yes, no)
+  }
+
   fn branch(&mut self, condition: Value, then: Block, otherwise: Block) {
     self
       .builder
       .ins()
       .brif(condition, then, &[], otherwise, &[]);
+  }
+
+  fn call(&mut self, count: usize) {
+    let entry = self.callee(count);
+
+    let first = self.prototype.locals + self.height - count;
+
+    let base = self
+      .builder
+      .ins()
+      .iadd_imm_s(self.base, i64::from(Self::word_offset(first)));
+
+    let code = self.check(entry, base);
+
+    let length = self.field(offset_of!(Context, frames_length));
+    let limit = self.field(offset_of!(Context, frames_limit));
+
+    let fits = self
+      .builder
+      .ins()
+      .icmp(IntCC::UnsignedLessThan, length, limit);
+
+    self.guard(fits);
+    self.flush();
+
+    let frame = self.frame(length);
+
+    let index = self.index(self.base);
+    let position = self.half(self.address.next().index());
+    let prototype = self.half(self.id.index());
+
+    for (offset, value) in [
+      (offset_of!(Frame, base), index),
+      (offset_of!(Frame, position), position),
+      (offset_of!(Frame, prototype), prototype),
+    ] {
+      self.store_at(value, frame, Self::offset(offset));
+    }
+
+    let length = self.builder.ins().iadd_imm_s(length, 1);
+
+    self.set_field(offset_of!(Context, frames_length), length);
+
+    let start = self.word(0);
+
+    self.transfer(code, base, start);
+  }
+
+  fn call_leaf(&mut self, left: Value, right: Value, windowed: bool) -> Value {
+    let place = self.immediate(
+      (self.id.index() as u64) << u32::BITS | self.address.index() as u64,
+    );
+
+    let length = self.word(if windowed {
+      self.prototype.locals + self.height
+    } else {
+      0
+    });
+
+    let leaf = self.word(self.leaf as usize);
+
+    let call = self.builder.ins().call_indirect(
+      self.leaf_signature,
+      leaf,
+      &[self.context, self.base, place, length, left, right],
+    );
+
+    let value = self.builder.inst_results(call)[0];
+
+    let succeeded = self.is_not(value, Jit::FAILED);
+
+    self.guard(succeeded);
+
+    value
+  }
+
+  fn callee(&mut self, count: usize) -> Value {
+    let index = self.prototype.locals + self.height - count - 1;
+
+    let function = self.get(index);
+
+    let object = self.is_tagged(function, self.layout.object);
+
+    self.guard(object);
+
+    let address = self.address_of(function);
+
+    let closure = self.is_kind(address, self.layout.closure);
+
+    self.guard(closure);
+
+    let header = self.load(address, 0);
+
+    let prototype = self.builder.ins().ushr_imm_u(header, 32);
+
+    let entries = self.field(offset_of!(Context, entries));
+    let length = self.field(offset_of!(Context, entries_length));
+
+    let known =
+      self
+        .builder
+        .ins()
+        .icmp(IntCC::UnsignedLessThan, prototype, length);
+
+    self.guard(known);
+
+    let entry = self.entry(entries, prototype);
+
+    let parameters =
+      self.load_at(entry, Self::offset(offset_of!(Entry, parameters)));
+
+    let count = self.word(count);
+
+    let matches = self.builder.ins().icmp(IntCC::Equal, parameters, count);
+
+    self.guard(matches);
+
+    entry
+  }
+
+  fn capture(&mut self, capture: CaptureId) -> Value {
+    let closure = self.load_at(self.base, Self::CALLEE);
+
+    let address = self.address_of(closure);
+
+    self.load(address, 1 + capture.index())
+  }
+
+  fn check(&mut self, entry: Value, base: Value) -> Value {
+    let index = self.index(base);
+    let limit = self.field(offset_of!(Context, roots_limit));
+    let size = self.load_at(entry, Self::offset(offset_of!(Entry, size)));
+
+    let end = self.builder.ins().iadd(index, size);
+
+    let fits = self.builder.ins().icmp(IntCC::UnsignedLessThan, end, limit);
+
+    self.guard(fits);
+
+    self.load_at(entry, Self::offset(offset_of!(Entry, code)))
+  }
+
+  fn compare(
+    &mut self,
+    comparison: Comparison,
+    left: Value,
+    right: Value,
+  ) -> Value {
+    if comparison == Comparison::Equal
+      && (self.immediates.contains(&left) || self.immediates.contains(&right))
+    {
+      return self.builder.ins().icmp(IntCC::Equal, left, right);
+    }
+
+    let done = self.block();
+
+    let result = self.builder.append_block_param(done, I8);
+
+    let integers = self.block();
+    let other = self.block();
+    let slow = self.block();
+
+    let condition = self.are_integers(left, right);
+
+    self.branch(condition, integers, other);
+
+    self.continue_in(integers);
+
+    let shifted =
+      [left, right].map(|value| self.builder.ins().ishl_imm_u(value, 16));
+
+    let condition =
+      self
+        .builder
+        .ins()
+        .icmp(comparison.integer(), shifted[0], shifted[1]);
+
+    self.builder.ins().jump(done, &[condition.into()]);
+
+    self.continue_in(other);
+
+    if let Some(float) = comparison.float() {
+      let floats = self.block();
+
+      let condition = self.are_floats(left, right);
+
+      self.branch(condition, floats, slow);
+      self.continue_in(floats);
+
+      let [left, right] = [left, right].map(|value| self.unboxed(value));
+
+      let condition = self.builder.ins().fcmp(float, left, right);
+
+      self.builder.ins().jump(done, &[condition.into()]);
+    } else {
+      self.builder.ins().jump(slow, &[]);
+    }
+
+    self.continue_in(slow);
+
+    let value = self.call_leaf(left, right, false);
+
+    let condition = self.is(value, self.layout.yes);
+
+    self.builder.ins().jump(done, &[condition.into()]);
+
+    self.continue_in(done);
+
+    result
   }
 
   pub(crate) fn compile(
@@ -109,6 +440,33 @@ impl<'a> Compiler<'a> {
     self.builder.finalize(target);
 
     (self.resumes, self.size)
+  }
+
+  fn constant(&mut self, constant: ConstantId) -> Value {
+    let bits = self.constants[constant.index()];
+
+    if self.layout.is_object(bits) {
+      let constants = self.field(offset_of!(Context, constants));
+
+      return self.load(constants, constant.index());
+    }
+
+    let value = self.immediate(bits);
+
+    if self.layout.is_integer(bits) {
+      self.integers.insert(value);
+    } else if self.layout.is_float(bits) {
+      let float = self.unboxed(value);
+      self.floats.insert(value, float);
+    } else {
+      self.immediates.insert(value);
+    }
+
+    value
+  }
+
+  fn consumed(&self) -> usize {
+    self.height + 1 - self.heights[&self.address.next()]
   }
 
   fn continue_in(&mut self, block: Block) {
@@ -152,6 +510,15 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn entry(&mut self, entries: Value, prototype: Value) -> Value {
+    let bytes = self
+      .builder
+      .ins()
+      .imul_imm_s(prototype, i64::try_from(size_of::<Entry>()).unwrap());
+
+    self.builder.ins().iadd(entries, bytes)
+  }
+
   fn exit(&mut self) {
     self.builder.switch_to_block(self.exit);
 
@@ -187,11 +554,91 @@ impl<'a> Compiler<'a> {
     self.exit();
   }
 
+  fn field(&mut self, offset: usize) -> Value {
+    self.load_at(self.context, Self::offset(offset))
+  }
+
+  fn float(
+    &mut self,
+    operator: Operator,
+    left: Value,
+    right: Value,
+  ) -> (Value, Value) {
+    let value = match operator {
+      Operator::Add => self.builder.ins().fadd(left, right),
+      Operator::Divide => {
+        let zero = self.builder.ins().f64const(0.0);
+
+        let divides = self.builder.ins().fcmp(FloatCC::NotEqual, right, zero);
+
+        self.guard(divides);
+
+        self.builder.ins().fdiv(left, right)
+      }
+      Operator::Multiply => self.builder.ins().fmul(left, right),
+      Operator::Subtract => self.builder.ins().fsub(left, right),
+      _ => unreachable!("{operator:?} has no floats"),
+    };
+
+    let bits = self.builder.ins().bitcast(I64, MemFlagsData::new(), value);
+
+    let ordered = self.builder.ins().fcmp(FloatCC::Ordered, value, value);
+
+    let nan = self.immediate(self.layout.nan);
+
+    (self.builder.ins().select(ordered, bits, nan), value)
+  }
+
+  fn flush(&mut self) {
+    if self.storage == Storage::Memory {
+      return;
+    }
+
+    for index in 0..self.prototype.locals + self.height {
+      let value = self.get(index);
+      self.save(index, value);
+    }
+  }
+
   fn forget(&mut self) {
     self.floats.clear();
     self.immediates.clear();
     self.integers.clear();
     self.saved.clear();
+  }
+
+  fn frame(&mut self, index: Value) -> Value {
+    let frames = self.field(offset_of!(Context, frames));
+
+    let bytes = self
+      .builder
+      .ins()
+      .imul_imm_s(index, i64::try_from(size_of::<Frame>()).unwrap());
+
+    self.builder.ins().iadd(frames, bytes)
+  }
+
+  fn get(&mut self, index: usize) -> Value {
+    match self.storage {
+      Storage::Memory => {
+        if let Some(value) = self.saved.get(&index) {
+          return *value;
+        }
+
+        let value = self.load(self.base, index);
+
+        self.saved.insert(index, value);
+
+        value
+      }
+      Storage::Registers => self.builder.use_var(self.variables[index]),
+    }
+  }
+
+  fn global(&mut self, index: usize) -> Value {
+    let globals = self.field(offset_of!(Context, globals));
+
+    self.load(globals, index)
   }
 
   fn guard(&mut self, condition: Value) {
@@ -220,6 +667,30 @@ impl<'a> Compiler<'a> {
 
     self.branch(condition, next, exit);
     self.continue_in(next);
+  }
+
+  fn guard_defined(&mut self, value: Value) {
+    let defined = self.is_not(value, self.layout.undefined);
+
+    self.guard(defined);
+  }
+
+  fn half(&mut self, value: usize) -> Value {
+    self
+      .builder
+      .ins()
+      .iconst(I32, i64::try_from(value).unwrap())
+  }
+
+  fn has_floats(operator: Operator) -> bool {
+    matches!(
+      operator,
+      Operator::Add | Operator::Multiply | Operator::Subtract
+    )
+  }
+
+  fn immediate(&mut self, bits: u64) -> Value {
+    self.builder.ins().iconst(I64, bits.cast_signed())
   }
 
   fn index(&mut self, pointer: Value) -> Value {
@@ -447,6 +918,70 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn integer(
+    &mut self,
+    operator: Operator,
+    left: Value,
+    right: Value,
+    slow: Block,
+  ) -> Value {
+    let [left, right] =
+      [left, right].map(|value| self.builder.ins().ishl_imm_u(value, 16));
+
+    let (value, overflow) = match operator {
+      Operator::Add => self.builder.ins().sadd_overflow(left, right),
+      Operator::Multiply => {
+        let left = self.builder.ins().sshr_imm_u(left, 16);
+        self.builder.ins().smul_overflow(left, right)
+      }
+      Operator::Quotient | Operator::Remainder => {
+        let left = self.builder.ins().sshr_imm_u(left, 16);
+        let right = self.builder.ins().sshr_imm_u(right, 16);
+
+        let positive =
+          self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, right, 0);
+
+        let next = self.block();
+
+        self.branch(positive, next, slow);
+        self.continue_in(next);
+
+        let remainder = self.builder.ins().srem(left, right);
+
+        let negative =
+          self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedLessThan, remainder, 0);
+
+        let value = if operator == Operator::Remainder {
+          let fixed = self.builder.ins().iadd(remainder, right);
+          self.builder.ins().select(negative, fixed, remainder)
+        } else {
+          let quotient = self.builder.ins().sdiv(left, right);
+          let lower = self.builder.ins().iadd_imm_s(quotient, -1);
+          self.builder.ins().select(negative, lower, quotient)
+        };
+
+        let shifted = self.builder.ins().ishl_imm_u(value, 16);
+
+        return self.tagged(shifted);
+      }
+      Operator::Subtract => self.builder.ins().ssub_overflow(left, right),
+      _ => unreachable!("{operator:?} is not integer arithmetic"),
+    };
+
+    let next = self.block();
+
+    self.branch(overflow, slow, next);
+    self.continue_in(next);
+
+    self.tagged(value)
+  }
+
   fn intrinsic(
     &mut self,
     intrinsic: Intrinsic,
@@ -506,6 +1041,54 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn is(&mut self, value: Value, bits: u64) -> Value {
+    let expected = self.immediate(bits);
+
+    self.builder.ins().icmp(IntCC::Equal, value, expected)
+  }
+
+  fn is_float(&mut self, value: Value) -> Value {
+    let limit = self.immediate(self.layout.constant << 48);
+
+    self
+      .builder
+      .ins()
+      .icmp(IntCC::UnsignedLessThan, value, limit)
+  }
+
+  fn is_kind(&mut self, address: Value, kind: u64) -> Value {
+    let header = self.load(address, 0);
+
+    let tag = self.builder.ins().band_imm_u(header, 0xff);
+
+    self
+      .builder
+      .ins()
+      .icmp_imm_u(IntCC::Equal, tag, kind.cast_signed())
+  }
+
+  fn is_not(&mut self, value: Value, bits: u64) -> Value {
+    let expected = self.immediate(bits);
+
+    self.builder.ins().icmp(IntCC::NotEqual, value, expected)
+  }
+
+  fn is_tagged(&mut self, value: Value, tag: u64) -> Value {
+    let actual = self.builder.ins().ushr_imm_u(value, 48);
+
+    self
+      .builder
+      .ins()
+      .icmp_imm_u(IntCC::Equal, actual, tag.cast_signed())
+  }
+
+  fn is_truthy(&mut self, value: Value) -> Value {
+    let no = self.is_not(value, self.layout.no);
+    let nil = self.is_not(value, self.layout.nil);
+
+    self.builder.ins().band(no, nil)
+  }
+
   fn leave(&mut self, base: Value, position: Value, prototype: Value) {
     let index = self.index(base);
 
@@ -516,6 +1099,17 @@ impl<'a> Compiler<'a> {
     let status = self.immediate(Jit::STEP);
 
     self.builder.ins().return_(&[status]);
+  }
+
+  fn load(&mut self, pointer: Value, index: usize) -> Value {
+    self.load_at(pointer, Self::word_offset(index))
+  }
+
+  fn load_at(&mut self, pointer: Value, offset: i32) -> Value {
+    self
+      .builder
+      .ins()
+      .load(I64, MemFlagsData::trusted(), pointer, offset)
   }
 
   pub(crate) fn new(
@@ -595,6 +1189,34 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn offset(bytes: usize) -> i32 {
+    i32::try_from(bytes).unwrap()
+  }
+
+  fn operand(&mut self, operand: Operand) -> Value {
+    match operand {
+      Operand::Constant(constant) => self.constant(constant.widen()),
+      Operand::Local(slot) => self.read(slot.widen()),
+      Operand::Stack => self.pop(),
+    }
+  }
+
+  fn pop(&mut self) -> Value {
+    self.height -= 1;
+
+    self.get(self.prototype.locals + self.height)
+  }
+
+  fn push(&mut self, value: Value) {
+    self.set(self.prototype.locals + self.height, value);
+
+    self.height += 1;
+  }
+
+  fn read(&mut self, slot: Slot) -> Value {
+    self.get(slot.index())
+  }
+
   fn restore(&mut self, address: Address) {
     let first = address == Address::FIRST;
 
@@ -628,6 +1250,99 @@ impl<'a> Compiler<'a> {
           self.set(index, value);
         }
       }
+    }
+  }
+
+  fn return_value(&mut self, value: Value) {
+    self.store_at(value, self.base, Self::CALLEE);
+
+    let height = self.index(self.base);
+
+    self.set_field(offset_of!(Context, roots_length), height);
+
+    let length = self.field(offset_of!(Context, frames_length));
+    let floor = self.field(offset_of!(Context, floor));
+
+    let nested = self.builder.ins().icmp(IntCC::NotEqual, length, floor);
+
+    let caller = self.block();
+    let finished = self.block();
+
+    self.builder.set_cold_block(finished);
+
+    self.branch(nested, caller, finished);
+
+    self.continue_in(finished);
+
+    let status = self.immediate(Jit::FINISHED);
+
+    self.builder.ins().return_(&[status]);
+
+    self.continue_in(caller);
+
+    let length = self.builder.ins().iadd_imm_s(length, -1);
+
+    self.set_field(offset_of!(Context, frames_length), length);
+
+    let frame = self.frame(length);
+
+    let base = self.load_at(frame, Self::offset(offset_of!(Frame, base)));
+
+    let [position, prototype] =
+      [offset_of!(Frame, position), offset_of!(Frame, prototype)].map(
+        |offset| {
+          self.builder.ins().uload32(
+            MemFlagsData::trusted(),
+            frame,
+            Self::offset(offset),
+          )
+        },
+      );
+
+    let roots = self.field(offset_of!(Context, roots));
+
+    let bytes = self.builder.ins().ishl_imm_u(base, 3);
+
+    let base = self.builder.ins().iadd(roots, bytes);
+
+    let entries = self.field(offset_of!(Context, entries));
+    let known = self.field(offset_of!(Context, entries_length));
+
+    let known =
+      self
+        .builder
+        .ins()
+        .icmp(IntCC::UnsignedLessThan, prototype, known);
+
+    let compiled = self.block();
+    let interpreted = self.block();
+    let lookup = self.block();
+
+    self.builder.set_cold_block(interpreted);
+
+    self.branch(known, lookup, interpreted);
+
+    self.continue_in(lookup);
+
+    let entry = self.entry(entries, prototype);
+
+    let code = self.load_at(entry, Self::offset(offset_of!(Entry, code)));
+
+    self.branch(code, compiled, interpreted);
+
+    self.continue_in(interpreted);
+
+    self.leave(base, position, prototype);
+
+    self.continue_in(compiled);
+
+    self.transfer(code, base, position);
+  }
+
+  fn save(&mut self, index: usize, value: Value) {
+    if self.saved.get(&index) != Some(&value) {
+      self.store(value, self.base, index);
+      self.saved.insert(index, value);
     }
   }
 
@@ -672,6 +1387,44 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn set(&mut self, index: usize, value: Value) {
+    match self.storage {
+      Storage::Memory => self.save(index, value),
+      Storage::Registers => {
+        self.builder.def_var(self.variables[index], value);
+      }
+    }
+  }
+
+  fn set_field(&mut self, offset: usize, value: Value) {
+    self.store_at(value, self.context, Self::offset(offset));
+  }
+
+  fn set_global(&mut self, index: usize, value: Value) {
+    let globals = self.field(offset_of!(Context, globals));
+
+    self.store(value, globals, index);
+  }
+
+  fn split(&mut self, list: Value) -> (Block, Value, Block) {
+    let object = self.block();
+    let other = self.block();
+    let pair = self.block();
+
+    let condition = self.is_tagged(list, self.layout.object);
+
+    self.branch(condition, object, other);
+    self.continue_in(object);
+
+    let address = self.address_of(list);
+
+    let condition = self.is_kind(address, self.layout.pair);
+
+    self.branch(condition, pair, other);
+
+    (pair, address, other)
+  }
+
   fn step(&mut self) {
     self.flush();
 
@@ -684,10 +1437,112 @@ impl<'a> Compiler<'a> {
       .jump(self.exit, &[position.into(), length.into()]);
   }
 
+  fn store(&mut self, value: Value, pointer: Value, index: usize) {
+    self.store_at(value, pointer, Self::word_offset(index));
+  }
+
+  fn store_at(&mut self, value: Value, pointer: Value, offset: i32) {
+    self
+      .builder
+      .ins()
+      .store(MemFlagsData::trusted(), value, pointer, offset);
+  }
+
+  fn tagged(&mut self, shifted: Value) -> Value {
+    let payload = self.builder.ins().ushr_imm_u(shifted, 16);
+
+    let tag = self.immediate(self.layout.integer << 48);
+
+    self.builder.ins().bor(payload, tag)
+  }
+
+  fn tail_call(&mut self, count: usize) {
+    let entry = self.callee(count);
+
+    let code = self.check(entry, self.base);
+
+    let first = self.prototype.locals + self.height - count - 1;
+
+    let values = (first..=first + count)
+      .map(|index| self.get(index))
+      .collect::<Vec<Value>>();
+
+    for (index, value) in values.into_iter().enumerate() {
+      self.store_at(value, self.base, Self::CALLEE + Self::word_offset(index));
+    }
+
+    let start = self.word(0);
+
+    self.transfer(code, self.base, start);
+  }
+
+  fn transfer(&mut self, code: Value, base: Value, position: Value) {
+    self.builder.ins().return_call_indirect(
+      self.signature,
+      code,
+      &[self.context, base, position],
+    );
+  }
+
+  fn unboxed(&mut self, value: Value) -> Value {
+    self.builder.ins().bitcast(F64, MemFlagsData::new(), value)
+  }
+
   fn unless(&mut self, condition: Value, target: Address) {
     let next = self.block();
 
     self.branch(condition, next, self.blocks[&target]);
     self.continue_in(next);
+  }
+
+  fn widen(&mut self, value: Value) -> Value {
+    if let Some(float) = self.floats.get(&value) {
+      return *float;
+    }
+
+    let done = self.block();
+
+    let result = self.builder.append_block_param(done, F64);
+
+    let float = self.block();
+    let other = self.block();
+
+    let condition = self.is_float(value);
+
+    self.branch(condition, float, other);
+
+    self.continue_in(float);
+
+    let unboxed = self.unboxed(value);
+
+    self.builder.ins().jump(done, &[unboxed.into()]);
+
+    self.continue_in(other);
+
+    let integer = self.is_tagged(value, self.layout.integer);
+
+    self.guard(integer);
+
+    let shifted = self.builder.ins().ishl_imm_u(value, 16);
+    let integer = self.builder.ins().sshr_imm_u(shifted, 16);
+    let converted = self.builder.ins().fcvt_from_sint(F64, integer);
+
+    self.builder.ins().jump(done, &[converted.into()]);
+
+    self.continue_in(done);
+
+    result
+  }
+
+  fn word(&mut self, value: usize) -> Value {
+    self.immediate(value as u64)
+  }
+
+  fn word_offset(index: usize) -> i32 {
+    Self::offset(index * size_of::<u64>())
+  }
+
+  fn write(&mut self, slot: Slot, value: Value) {
+    self.set(slot.index(), value);
   }
 }
