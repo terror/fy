@@ -76,6 +76,7 @@
 - `fy replay` fails when nothing ran in the recording
 - `--record` and `fy::live::record` refuse to write over a file that is not a
   recording
+- The REPL ends quietly when its output is closed, as in `fy | head`
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

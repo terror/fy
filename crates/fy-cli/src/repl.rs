@@ -48,6 +48,7 @@ pub(crate) struct Repl {
   frame: usize,
   requests: Sender<Request>,
   step: u64,
+  terminal: Arc<Mutex<Terminal>>,
 }
 
 impl Repl {
@@ -72,9 +73,7 @@ impl Repl {
       }
       Command::Goto(step) => Request::Travel(step),
       Command::Help => {
-        println!("{}", Command::HELP);
-
-        return Ok(true);
+        return Ok(self.output(format!("{}\n", Command::HELP)));
       }
       Command::Load(path) => Request::Evaluate {
         call: None,
@@ -87,11 +86,7 @@ impl Repl {
         call: self.frame,
         source,
       },
-      Command::Stack => {
-        self.stack();
-
-        return Ok(true);
-      }
+      Command::Stack => return Ok(self.output(self.stack())),
       Command::Step(steps) => Request::Travel(self.step.saturating_add(steps)),
     };
 
@@ -109,7 +104,7 @@ impl Repl {
       .ok()
       .map(|printer| Box::new(printer) as Box<dyn ExternalPrinter + Send>);
 
-    let mut terminal = Terminal::new(printer);
+    let terminal = Arc::new(Mutex::new(Terminal::new(printer)));
 
     let Client { events, requests } = client;
 
@@ -124,12 +119,16 @@ impl Repl {
 
     let (sender, receiver) = mpsc::channel();
 
-    thread::spawn(move || {
-      for event in events {
-        terminal.show(&event);
+    thread::spawn({
+      let terminal = terminal.clone();
 
-        if sender.send(event).is_err() {
-          return;
+      move || {
+        for event in events {
+          if terminal.lock().unwrap().show(&event).is_err()
+            || sender.send(event).is_err()
+          {
+            return;
+          }
         }
       }
     });
@@ -141,7 +140,12 @@ impl Repl {
       frame: 0,
       requests,
       step: 0,
+      terminal,
     })
+  }
+
+  fn output(&self, text: String) -> bool {
+    self.terminal.lock().unwrap().output(text).is_ok()
   }
 
   fn receive(&mut self, event: Event) {
@@ -196,24 +200,33 @@ impl Repl {
         self.receive(event);
       }
 
-      match line.parse().and_then(|command| self.execute(command)) {
-        Err(error) => print_error(&error),
-        Ok(false) => return Ok(()),
-        Ok(true) => {}
+      let running = line
+        .parse()
+        .and_then(|command| self.execute(command))
+        .unwrap_or_else(|error| {
+          self.terminal.lock().unwrap().error(&error).is_ok()
+        });
+
+      if !running {
+        return Ok(());
       }
     }
   }
 
-  fn stack(&self) {
+  fn stack(&self) -> String {
+    let mut stack = String::new();
+
     for (index, call) in self.calls.iter().enumerate() {
       let marker = if index == self.frame { '*' } else { ' ' };
 
-      println!("{marker} {index} {call}");
+      writeln!(stack, "{marker} {index} {call}").unwrap();
 
       for (name, value) in &call.variables {
-        println!("      {name} = {value}");
+        writeln!(stack, "      {name} = {value}").unwrap();
       }
     }
+
+    stack
   }
 
   pub(crate) fn wait(&mut self) -> bool {

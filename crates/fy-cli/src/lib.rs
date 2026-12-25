@@ -19,11 +19,15 @@ use {
   std::{
     backtrace::BacktraceStatus,
     env,
+    fmt::Write as _,
     fs::{self, File},
     io::{self, IsTerminal, Write},
     process::ExitCode,
     str::FromStr,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+      Arc, Mutex,
+      mpsc::{self, Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant},
   },

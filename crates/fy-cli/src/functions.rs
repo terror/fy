@@ -1,30 +1,34 @@
 use super::*;
 
-pub(crate) fn print_error(err: &Error) {
+pub(crate) fn describe(err: &Error, color: bool) -> String {
   let diagnostics = err.diagnostics();
 
-  let color = use_color();
-
-  for diagnostic in diagnostics {
-    eprint!("{}", report(diagnostic, color));
-  }
-
   if !diagnostics.is_empty() {
-    return;
+    return diagnostics
+      .iter()
+      .map(|diagnostic| report(diagnostic, color))
+      .collect();
   }
 
-  eprintln!("error: {err}");
+  let mut text = format!("error: {err}\n");
 
   for cause in snafu::ErrorCompat::iter_chain(err).skip(1) {
-    eprintln!("  because: {cause}");
+    writeln!(text, "  because: {cause}").unwrap();
   }
 
   if let Some(backtrace) = snafu::ErrorCompat::backtrace(err)
     && backtrace.status() == BacktraceStatus::Captured
   {
-    eprintln!("backtrace:");
-    eprintln!("{backtrace}");
+    writeln!(text, "backtrace:\n{backtrace}").unwrap();
   }
+
+  text
+}
+
+pub(crate) fn print_error(err: &Error) {
+  io::stderr()
+    .write_all(describe(err, use_color()).as_bytes())
+    .ok();
 }
 
 pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
@@ -87,7 +91,7 @@ pub(crate) fn vm(directory: &Utf8Path) -> Vm {
 
   vm.function("clear", || {
     if io::stdout().is_terminal() {
-      print!("\x1b[2J\x1b[H");
+      io::stdout().write_all(b"\x1b[2J\x1b[H").ok();
     }
   })
   .unwrap();

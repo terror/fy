@@ -6,13 +6,8 @@ pub(crate) struct Terminal {
 }
 
 impl Terminal {
-  fn error(&mut self, text: String) {
-    match &mut self.printer {
-      None => eprint!("{text}"),
-      Some(printer) => {
-        printer.print(text).ok();
-      }
-    }
+  pub(crate) fn error(&mut self, error: &Error) -> io::Result<()> {
+    self.print(io::stderr(), functions::describe(error, self.color))
   }
 
   pub(crate) fn new(printer: Option<Box<dyn ExternalPrinter + Send>>) -> Self {
@@ -22,16 +17,18 @@ impl Terminal {
     }
   }
 
-  fn output(&mut self, text: String) {
+  pub(crate) fn output(&mut self, text: String) -> io::Result<()> {
+    self.print(io::stdout(), text)
+  }
+
+  fn print(&mut self, mut stream: impl Write, text: String) -> io::Result<()> {
     match &mut self.printer {
-      None => print!("{text}"),
-      Some(printer) => {
-        printer.print(text).ok();
-      }
+      None => stream.write_all(text.as_bytes()),
+      Some(printer) => printer.print(text).map_err(io::Error::other),
     }
   }
 
-  fn report(&mut self, report: &fy_live::Report) {
+  fn report(&mut self, report: &fy_live::Report) -> io::Result<()> {
     let fy_live::Report {
       diagnostics,
       message,
@@ -46,31 +43,33 @@ impl Terminal {
         .collect()
     };
 
-    self.error(text);
+    self.print(io::stderr(), text)
   }
 
-  pub(crate) fn show(&mut self, event: &Event) {
+  pub(crate) fn show(&mut self, event: &Event) -> io::Result<()> {
     match event {
-      Event::Begin | Event::Done { .. } => {}
+      Event::Begin | Event::Done { .. } => Ok(()),
       Event::Output(text) => self.output(text.clone()),
       Event::Pause { calls, report } => {
-        self.report(report);
+        self.report(report)?;
 
-        if let Some(call) = calls.first() {
-          self.output(format!("paused in {call}, try `:help`\n"));
+        match calls.first() {
+          Some(call) => self.output(format!("paused in {call}, try `:help`\n")),
+          None => Ok(()),
         }
       }
       Event::Report(report) => self.report(report),
-      Event::Stop { calls, step, total } => {
-        if let Some(call) = calls.first() {
+      Event::Stop { calls, step, total } => match calls.first() {
+        Some(call) => {
           let line = call.position.0;
 
           self.output(format!(
             "step {step} of {total}, {call}\n{line} │ {}\n",
             call.text
-          ));
+          ))
         }
-      }
+        None => Ok(()),
+      },
       Event::Value(value) => self.output(format!("{value}\n")),
     }
   }

@@ -5,6 +5,7 @@ use {
   std::{
     ffi::OsStr,
     fs::{self, File},
+    io,
     path::Path,
     process::{Command, Stdio},
     str, thread,
@@ -412,6 +413,35 @@ fn repl() {
       error: unknown command `:foo`, try `:help`
     "})
     .success();
+}
+
+#[test]
+fn repl_without_output() {
+  #[track_caller]
+  fn case(line: &str) {
+    let tempdir = TempDir::new().unwrap();
+
+    let stdin = tempdir.path().join("stdin");
+
+    fs::write(&stdin, format!("{line}\n")).unwrap();
+
+    let (reader, writer) = io::pipe().unwrap();
+
+    drop(reader);
+
+    let output = Command::new(executable_path("fy"))
+      .stdin(File::open(stdin).unwrap())
+      .stdout(writer)
+      .stderr(Stdio::piped())
+      .output()
+      .unwrap();
+
+    assert_eq!(str::from_utf8(&output.stderr).unwrap(), "");
+    assert!(output.status.success());
+  }
+
+  case("1");
+  case(":help");
 }
 
 #[test]
