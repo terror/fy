@@ -7,7 +7,7 @@ impl Vm {
     program: &Program,
   ) -> Result {
     let previous =
-      mem::replace(self.namespace_of(origin)?, program.namespace.clone());
+      mem::replace(self.modules.namespace(origin)?, program.namespace.clone());
 
     let changed = previous
       .bindings
@@ -26,19 +26,23 @@ impl Vm {
 
     let programs = match self.reexpand(&changed, &program.defined) {
       Err(error) => {
-        *self.namespace_of(origin)? = previous;
+        *self.modules.namespace(origin)? = previous;
         return Err(error);
       }
       Ok(programs) => programs,
     };
 
     for program in programs {
-      self.remember(&program);
+      let script = self.store.prototypes[program.prototype].script.clone();
+
+      self.modules.remember(&script, &program);
       self.execute(program.prototype, &[])?;
       self.store.roots.pop();
     }
 
-    self.remember(program);
+    let script = self.store.prototypes[program.prototype].script.clone();
+
+    self.modules.remember(&script, program);
 
     Ok(())
   }
@@ -50,12 +54,16 @@ impl Vm {
   ) -> bool {
     let index = definition.index;
 
-    let is_bound = self.namespace_of(&script.origin).is_ok_and(|namespace| {
-      matches!(
-        namespace.bindings.get(&definition.name),
-        Some(Binding::Global { index: bound, .. }) if *bound == index
-      )
-    });
+    let is_bound =
+      self
+        .modules
+        .namespace(&script.origin)
+        .is_ok_and(|namespace| {
+          matches!(
+            namespace.bindings.get(&definition.name),
+            Some(Binding::Global { index: bound, .. }) if *bound == index
+          )
+        });
 
     is_bound
       && matches!(
@@ -73,18 +81,7 @@ impl Vm {
     changed: &[Rc<Transformer>],
     defined: &BTreeSet<GlobalId>,
   ) -> Result<Vec<Program>> {
-    let users = self
-      .definitions
-      .iter()
-      .filter(|(index, (_, definition))| {
-        !defined.contains(index)
-          && definition
-            .transformers
-            .iter()
-            .any(|transformer| changed.contains(transformer))
-      })
-      .map(|(_, user)| user.clone())
-      .collect::<Vec<(Rc<Script>, Definition)>>();
+    let users = self.modules.users(changed, defined);
 
     let mut programs = Vec::new();
 
@@ -93,7 +90,7 @@ impl Vm {
         continue;
       }
 
-      let namespace = self.namespace_of(&script.origin)?.clone();
+      let namespace = self.modules.namespace(&script.origin)?.clone();
 
       let module = Module {
         comments: Vec::new(),
@@ -104,16 +101,6 @@ impl Vm {
     }
 
     Ok(programs)
-  }
-
-  pub(crate) fn remember(&mut self, program: &Program) {
-    let script = self.store.prototypes[program.prototype].script.clone();
-
-    self
-      .definitions
-      .extend(program.definitions.iter().map(|definition| {
-        (definition.index, (script.clone(), definition.clone()))
-      }));
   }
 }
 

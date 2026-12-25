@@ -19,11 +19,13 @@ use {
   heap::Heap,
   indexmap::IndexSet,
   inputs::Inputs,
+  library::Library,
   loan::Loan,
   location::Location,
   member::Member,
   meter::Meter,
   module_state::ModuleState,
+  modules::Modules,
   native::Native,
   number::Number,
   object::Object,
@@ -87,7 +89,6 @@ type Loader = Rc<dyn Fn(&str) -> Result<String>>;
 
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
-mod builtins;
 mod call;
 mod class;
 mod class_id;
@@ -114,6 +115,7 @@ mod inputs;
 mod interrupt;
 mod into_value;
 mod kind;
+mod library;
 mod loan;
 mod location;
 mod machine;
@@ -121,6 +123,7 @@ mod member;
 mod meter;
 mod method;
 mod module_state;
+mod modules;
 mod monitor;
 mod native;
 mod number;

@@ -40,7 +40,7 @@ impl Vm {
     name: &str,
   ) -> Option<Value> {
     let bindings = match module {
-      None => &self.main.bindings,
+      None => &self.modules.main.bindings,
       Some(module) => &self.namespace(module)?.bindings,
     };
 
@@ -58,6 +58,7 @@ impl Vm {
     let modules =
       self
         .modules
+        .states
         .iter()
         .filter_map(|(module, state)| match state {
           ModuleState::Loaded(namespace) => {
@@ -66,7 +67,7 @@ impl Vm {
           ModuleState::Loading => None,
         });
 
-    iter::once((None, &self.main))
+    iter::once((None, &self.modules.main))
       .chain(modules)
       .flat_map(|(module, namespace)| {
         namespace
@@ -91,7 +92,7 @@ impl Vm {
       Some(_) => return Err(error::Diverged.build()),
     }
 
-    let result = self.loader.clone().ok_or_else(undefined)?(module);
+    let result = self.modules.loader.clone().ok_or_else(undefined)?(module);
 
     self.tape.record(|| Entry::Module {
       name: module.into(),

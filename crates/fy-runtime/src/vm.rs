@@ -6,18 +6,15 @@ pub struct Vm {
   pub(crate) busy: bool,
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: Table<ClassId, Rc<Class>>,
-  pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
   pub(crate) global_names: Table<GlobalId, NameId>,
   pub(crate) handlers: Vec<Handler>,
   pub(crate) host: BTreeMap<String, GlobalId>,
   pub(crate) input: Box<dyn BufRead>,
-  pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
-  pub(crate) main: Namespace,
   pub(crate) metered: bool,
-  pub(crate) modules: BTreeMap<String, ModuleState>,
+  pub(crate) modules: Modules,
   pub(crate) monitor: Option<Rc<dyn Monitor>>,
   pub(crate) origins: Vec<Origin>,
   pub(crate) output: Box<dyn Write>,
@@ -210,7 +207,7 @@ impl Vm {
   }
 
   pub fn loader(&mut self, loader: impl Fn(&str) -> Result<String> + 'static) {
-    self.loader = Some(Rc::new(loader));
+    self.modules.loader = Some(Rc::new(loader));
   }
 
   pub fn memory(&mut self, bytes: Option<usize>) {
@@ -336,18 +333,15 @@ impl Vm {
       busy: false,
       caught: None,
       classes: Table::default(),
-      definitions: BTreeMap::new(),
       depth: 0,
       frames: Vec::new(),
       global_names: Table::default(),
       handlers: Vec::new(),
       host: BTreeMap::new(),
       input: Box::new(io::empty()),
-      loader: None,
       loans: Vec::new(),
-      main: Namespace::default(),
       metered: false,
-      modules: BTreeMap::new(),
+      modules: Modules::default(),
       monitor: None,
       origins: Vec::new(),
       output: Box::new(io::stdout()),
@@ -359,7 +353,7 @@ impl Vm {
       tracer: None,
     };
 
-    vm.load_builtins();
+    Library::load(&mut vm);
 
     vm
   }

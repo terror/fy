@@ -1,23 +1,5 @@
 use super::*;
 
-impl Vm {
-  pub(crate) fn namespace_of(
-    &mut self,
-    origin: &Origin,
-  ) -> Result<&mut Namespace> {
-    match origin {
-      Origin::Main => Ok(&mut self.main),
-      Origin::Module(module) => match self.modules.get_mut(module) {
-        Some(ModuleState::Loaded(namespace)) => Ok(namespace),
-        Some(ModuleState::Loading) | None => {
-          Err(error::UndefinedModule { module }.build())
-        }
-      },
-      Origin::Prelude => unreachable!("the prelude is never evaluated again"),
-    }
-  }
-}
-
 impl Environment for Vm {
   type Error = Error;
 
@@ -56,7 +38,7 @@ impl Environment for Vm {
   }
 
   fn import(&mut self, module: &str) -> Result<Namespace> {
-    match self.modules.get(module) {
+    match self.modules.states.get(module) {
       Some(ModuleState::Loaded(namespace)) => return Ok(namespace.clone()),
       Some(ModuleState::Loading) => {
         return Err(error::ImportCycle { module }.build());
@@ -66,7 +48,10 @@ impl Environment for Vm {
 
     let source = self.load(module)?;
 
-    self.modules.insert(module.into(), ModuleState::Loading);
+    self
+      .modules
+      .states
+      .insert(module.into(), ModuleState::Loading);
 
     let result = self
       .compile(
@@ -77,7 +62,9 @@ impl Environment for Vm {
         &[],
       )
       .and_then(|program| {
-        self.remember(&program);
+        let script = self.store.prototypes[program.prototype].script.clone();
+
+        self.modules.remember(&script, &program);
         self.execute(program.prototype, &[])?;
         self.store.roots.pop();
         Ok(program.namespace)
@@ -87,12 +74,13 @@ impl Environment for Vm {
       Ok(namespace) => {
         self
           .modules
+          .states
           .insert(module.into(), ModuleState::Loaded(namespace.clone()));
 
         Ok(namespace)
       }
       Err(error) => {
-        self.modules.remove(module);
+        self.modules.states.remove(module);
         Err(error)
       }
     }
@@ -132,7 +120,7 @@ impl Environment for Vm {
   }
 
   fn namespace(&self, module: &str) -> Option<&Namespace> {
-    match self.modules.get(module)? {
+    match self.modules.states.get(module)? {
       ModuleState::Loaded(namespace) => Some(namespace),
       ModuleState::Loading => None,
     }

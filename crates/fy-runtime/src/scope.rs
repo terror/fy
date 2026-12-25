@@ -177,7 +177,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|variable| (variable.name.clone(), variable.place))
       .unzip();
 
-    let namespace = self.vm.namespace_of(&origin)?.clone();
+    let namespace = self.vm.modules.namespace(&origin)?.clone();
 
     self.vm.record_host(|_| {
       Ok(Some(Entry::Run {
@@ -242,6 +242,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   pub fn global(&mut self, name: &str) -> Result<Handle<'scope>> {
     let binding = self
       .vm
+      .modules
       .main
       .bindings
       .get(&name.into())
