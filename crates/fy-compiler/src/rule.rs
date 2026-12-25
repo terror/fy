@@ -10,42 +10,32 @@ pub(crate) struct Rule {
 
 impl Rule {
   fn bind(
-    items: &[Datum],
+    items: &[&Datum],
     depth: usize,
     depths: &mut BTreeMap<Name, usize>,
   ) -> Result {
-    if let Some(Datum {
-      kind: DatumKind::Ellipsis,
-      span,
-    }) = items.first()
+    if let Some(item) = items.first()
+      && item.kind == DatumKind::Ellipsis
     {
       return Err(CompileError::new(
         CompileErrorKind::Unexpected { text: "..." },
-        *span,
+        item.span,
       ));
     }
 
     let mut repeated = false;
 
     for (i, item) in items.iter().enumerate() {
-      let repeats = matches!(
-        items.get(i + 1),
-        Some(Datum {
-          kind: DatumKind::Ellipsis,
-          ..
-        })
-      );
+      let repeats = Self::repeats(items, i);
 
-      if repeats {
-        if repeated {
-          return Err(CompileError::new(
-            CompileErrorKind::MacroRepeat,
-            items[i + 1].span,
-          ));
-        }
-
-        repeated = true;
+      if repeats && repeated {
+        return Err(CompileError::new(
+          CompileErrorKind::MacroRepeat,
+          items[i + 1].span,
+        ));
       }
+
+      repeated |= repeats;
 
       Self::bind_datum(item, depth + usize::from(repeats), depths)?;
     }
@@ -58,75 +48,38 @@ impl Rule {
     depth: usize,
     depths: &mut BTreeMap<Name, usize>,
   ) -> Result {
-    let mut name = |name: Name| {
-      if name == *"_" || name == *"else" {
-        return Ok(());
-      }
+    let children = datum.children();
 
-      if depths.insert(name.clone(), depth).is_some() {
-        return Err(CompileError::new(
-          CompileErrorKind::Duplicate {
-            name: name.to_string(),
-          },
-          datum.span,
-        ));
-      }
-
-      Ok(())
-    };
-
-    match &datum.kind {
-      DatumKind::Accessor(_)
-      | DatumKind::Boolean(_)
-      | DatumKind::Ellipsis
-      | DatumKind::Float(_)
-      | DatumKind::Integer(_)
-      | DatumKind::Nil => Ok(()),
-      DatumKind::Arm { pattern, result } => {
-        Self::bind_datum(pattern, depth, depths)?;
-        Self::bind_datum(result, depth, depths)
-      }
-      DatumKind::Form(items)
-      | DatumKind::List(items)
-      | DatumKind::Map(items) => Self::bind(items, depth, depths),
-      DatumKind::Pair { key, value, .. } => match (key, value) {
-        (_, Some(value)) => Self::bind_datum(value, depth, depths),
-        (Key::Symbol(key), None) => name(key.clone()),
-        _ => Ok(()),
-      },
-      DatumKind::Path { object: datum, .. }
-      | DatumKind::Prefixed { datum, .. }
-      | DatumKind::Spread(datum) => Self::bind_datum(datum, depth, depths),
-      DatumKind::String(segments) => {
-        if segments
-          .iter()
-          .any(|segment| matches!(segment, Segment::Hole(_)))
-        {
-          return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
-        }
-
-        Ok(())
-      }
-      DatumKind::Symbol(symbol) => name(symbol.clone()),
+    if matches!(datum.kind, DatumKind::String(_)) && !children.is_empty() {
+      return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
     }
+
+    if let Some(name) = datum.name()
+      && *name != *"_"
+      && *name != *"else"
+      && depths.insert(name.clone(), depth).is_some()
+    {
+      return Err(CompileError::new(
+        CompileErrorKind::Duplicate {
+          name: name.to_string(),
+        },
+        datum.span,
+      ));
+    }
+
+    Self::bind(&children, depth, depths)
   }
 
   fn check(
-    items: &[Datum],
+    items: &[&Datum],
     depth: usize,
     quotes: usize,
     depths: &BTreeMap<Name, usize>,
   ) -> Result {
     items.iter().enumerate().try_for_each(|(i, item)| {
-      let repeats = matches!(
-        items.get(i + 1),
-        Some(Datum {
-          kind: DatumKind::Ellipsis,
-          ..
-        })
-      );
+      let depth = depth + usize::from(Self::repeats(items, i));
 
-      Self::check_datum(item, depth + usize::from(repeats), quotes, depths)
+      Self::check_datum(item, depth, quotes, depths)
     })
   }
 
@@ -136,67 +89,32 @@ impl Rule {
     quotes: usize,
     depths: &BTreeMap<Name, usize>,
   ) -> Result {
-    let name = |name: &Name| {
-      if depths.get(name).is_some_and(|known| *known > depth) {
-        return Err(CompileError::new(
-          CompileErrorKind::MacroVariable {
-            name: name.to_string(),
-          },
-          datum.span,
-        ));
-      }
+    if let Some(name) = datum.name()
+      && depths.get(name).is_some_and(|known| *known > depth)
+    {
+      return Err(CompileError::new(
+        CompileErrorKind::MacroVariable {
+          name: name.to_string(),
+        },
+        datum.span,
+      ));
+    }
 
-      Ok(())
+    let quotes = match &datum.kind {
+      DatumKind::Prefixed {
+        prefix: Prefix::Quasiquote,
+        ..
+      } => quotes + 1,
+      DatumKind::Prefixed {
+        prefix: Prefix::Splice | Prefix::Unquote,
+        ..
+      } => quotes.checked_sub(1).ok_or_else(|| {
+        CompileError::new(CompileErrorKind::MacroCode, datum.span)
+      })?,
+      _ => quotes,
     };
 
-    match &datum.kind {
-      DatumKind::Accessor(_)
-      | DatumKind::Boolean(_)
-      | DatumKind::Ellipsis
-      | DatumKind::Float(_)
-      | DatumKind::Integer(_)
-      | DatumKind::Nil => Ok(()),
-      DatumKind::Arm { pattern, result } => {
-        Self::check_datum(pattern, depth, quotes, depths)?;
-        Self::check_datum(result, depth, quotes, depths)
-      }
-      DatumKind::Form(items)
-      | DatumKind::List(items)
-      | DatumKind::Map(items) => Self::check(items, depth, quotes, depths),
-      DatumKind::Pair { key, value, .. } => match (key, value) {
-        (_, Some(value)) => Self::check_datum(value, depth, quotes, depths),
-        (Key::Symbol(key), None) => name(key),
-        _ => Ok(()),
-      },
-      DatumKind::Path { object: datum, .. } | DatumKind::Spread(datum) => {
-        Self::check_datum(datum, depth, quotes, depths)
-      }
-      DatumKind::Prefixed {
-        datum: inner,
-        prefix,
-      } => {
-        let quotes = match prefix {
-          Prefix::Quasiquote => quotes + 1,
-          Prefix::Quote => quotes,
-          Prefix::Splice | Prefix::Unquote => {
-            quotes.checked_sub(1).ok_or_else(|| {
-              CompileError::new(CompileErrorKind::MacroCode, datum.span)
-            })?
-          }
-        };
-
-        Self::check_datum(inner, depth, quotes, depths)
-      }
-      DatumKind::String(segments) => {
-        segments.iter().try_for_each(|segment| match segment {
-          Segment::Hole(datum) => {
-            Self::check_datum(datum, depth, quotes, depths)
-          }
-          Segment::Text(_) => Ok(()),
-        })
-      }
-      DatumKind::Symbol(symbol) => name(symbol),
-    }
+    Self::check(&datum.children(), depth, quotes, depths)
   }
 
   fn match_datum(
@@ -352,14 +270,20 @@ impl Rule {
   pub(crate) fn new(pattern: &[Datum], template: &[Datum]) -> Result<Self> {
     let mut depths = BTreeMap::new();
 
-    Self::bind(pattern, 0, &mut depths)?;
+    Self::bind(&pattern.iter().collect::<Vec<&Datum>>(), 0, &mut depths)?;
 
-    Self::check(template, 0, 0, &depths)?;
+    Self::check(&template.iter().collect::<Vec<&Datum>>(), 0, 0, &depths)?;
 
     Ok(Self {
       pattern: pattern.to_vec(),
       template: template.to_vec(),
     })
+  }
+
+  fn repeats(items: &[&Datum], i: usize) -> bool {
+    items
+      .get(i + 1)
+      .is_some_and(|item| item.kind == DatumKind::Ellipsis)
   }
 
   pub(crate) fn usage(&self, name: &str) -> String {

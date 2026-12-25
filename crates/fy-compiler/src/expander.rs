@@ -161,44 +161,10 @@ impl Expander<'_> {
   }
 
   fn names(datum: &Datum, names: &mut BTreeSet<Name>) {
-    match &datum.kind {
-      DatumKind::Accessor(_)
-      | DatumKind::Boolean(_)
-      | DatumKind::Ellipsis
-      | DatumKind::Float(_)
-      | DatumKind::Integer(_)
-      | DatumKind::Nil => {}
-      DatumKind::Arm { pattern, result } => {
-        Self::names(pattern, names);
-        Self::names(result, names);
-      }
-      DatumKind::Form(items)
-      | DatumKind::List(items)
-      | DatumKind::Map(items) => {
-        for item in items {
-          Self::names(item, names);
-        }
-      }
-      DatumKind::Pair { key, value, .. } => match (key, value) {
-        (_, Some(value)) => Self::names(value, names),
-        (Key::Symbol(key), None) => {
-          names.insert(key.clone());
-        }
-        _ => {}
-      },
-      DatumKind::Path { object: datum, .. }
-      | DatumKind::Prefixed { datum, .. }
-      | DatumKind::Spread(datum) => Self::names(datum, names),
-      DatumKind::String(segments) => {
-        for segment in segments {
-          if let Segment::Hole(datum) = segment {
-            Self::names(datum, names);
-          }
-        }
-      }
-      DatumKind::Symbol(name) => {
-        names.insert(name.clone());
-      }
+    names.extend(datum.name().cloned());
+
+    for child in datum.children() {
+      Self::names(child, names);
     }
   }
 

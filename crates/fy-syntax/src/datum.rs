@@ -13,13 +13,9 @@ impl Display for Datum {
 }
 
 impl Datum {
-  pub fn is_keyword(&self, text: &str) -> bool {
-    matches!(&self.kind, DatumKind::Symbol(name) if name == text)
-  }
-
   #[must_use]
-  pub fn measure(&self) -> Measure {
-    let children = match &self.kind {
+  pub fn children(&self) -> Vec<&Self> {
+    match &self.kind {
       DatumKind::Accessor(_)
       | DatumKind::Boolean(_)
       | DatumKind::Ellipsis
@@ -47,19 +43,39 @@ impl Datum {
           Segment::Text(_) => None,
         })
         .collect(),
-    };
+    }
+  }
 
-    let Measure { depth, size } = children.into_iter().map(Self::measure).fold(
-      Measure::default(),
-      |total, child| Measure {
+  pub fn is_keyword(&self, text: &str) -> bool {
+    matches!(&self.kind, DatumKind::Symbol(name) if name == text)
+  }
+
+  #[must_use]
+  pub fn measure(&self) -> Measure {
+    let Measure { depth, size } = self
+      .children()
+      .into_iter()
+      .map(Self::measure)
+      .fold(Measure::default(), |total, child| Measure {
         depth: total.depth.max(child.depth),
         size: total.size + child.size,
-      },
-    );
+      });
 
     Measure {
       depth: depth + 1,
       size: size + 1,
+    }
+  }
+
+  pub fn name(&self) -> Option<&Name> {
+    match &self.kind {
+      DatumKind::Pair {
+        key: Key::Symbol(name),
+        value: None,
+        ..
+      }
+      | DatumKind::Symbol(name) => Some(name),
+      _ => None,
     }
   }
 }
@@ -97,5 +113,19 @@ mod tests {
     case("(foo [1 2] & 'bar)", 4, 8);
     case("\"foo{(bar)}\"", 3, 3);
     case("{foo: bar baz:}", 3, 4);
+  }
+
+  #[test]
+  fn name() {
+    let module = parse("foo", "(foo bar: baz: 1 [])").unwrap();
+
+    assert_eq!(
+      module.data[0]
+        .children()
+        .into_iter()
+        .map(Datum::name)
+        .collect::<Vec<Option<&Name>>>(),
+      [Some(&"foo".into()), Some(&"bar".into()), None, None]
+    );
   }
 }
