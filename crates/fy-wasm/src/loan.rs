@@ -29,7 +29,8 @@ impl Loan {
     )
     .unwrap();
 
-    vm.output(Output::default());
+    vm.memory(Some(MEMORY));
+    vm.output(io::sink());
 
     Self {
       vm,
@@ -96,6 +97,30 @@ impl Default for Loan {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn limits() {
+    let mut loan = Loan::new();
+
+    let view = loan.start(
+      "(define (press)
+        (let loop (x \"foo\" n 18)
+          (if (= n 0)
+            (print x)
+            (loop \"{x}{x}\" (- n 1)))))",
+    );
+
+    assert_eq!(view.problems, []);
+    assert_eq!(loan.press(false).problems, []);
+
+    assert_eq!(
+      loan
+        .start("(let loop (x \"foo\") (loop \"{x}{x}\"))")
+        .problems[0]
+        .message,
+      "out of memory"
+    );
+  }
 
   #[test]
   fn writes_reach_the_window_while_it_is_lent() {

@@ -1,4 +1,5 @@
 use {
+  functions::MEMORY,
   fy_runtime::{Diagnostic, Error, HostType, Note, Vm},
   js_sys::Function,
   output::Output,

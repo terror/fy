@@ -2,7 +2,7 @@ use super::*;
 
 const FUEL: u64 = 100_000_000;
 
-const MEMORY: usize = 1 << 28;
+pub(crate) const MEMORY: usize = 1 << 28;
 
 #[must_use]
 pub fn check(source: &str) -> Vec<Problem> {
@@ -28,7 +28,7 @@ fn execute(
   source: &str,
   input: &str,
   fuel: Option<u64>,
-  sleep: impl Fn(&str, Duration) + 'static,
+  sleep: impl Fn(&str, Duration) -> Result<(), String> + 'static,
 ) -> Execution {
   let mut vm = Vm::new();
 
@@ -49,8 +49,10 @@ fn execute(
   let screen = output.clone();
 
   vm.function("sleep", move |seconds: f64| {
-    Duration::try_from_secs_f64(seconds)
-      .map(|duration| sleep(&screen.text(), duration))
+    let duration = Duration::try_from_secs_f64(seconds)
+      .map_err(|error| error.to_string())?;
+
+    sleep(&screen.text(), duration)
   })
   .unwrap();
 
@@ -84,7 +86,7 @@ pub fn format(source: &str) -> Option<String> {
 
 #[must_use]
 pub fn run(source: &str, input: &str) -> Execution {
-  execute(source, input, Some(FUEL), |_, _| {})
+  execute(source, input, Some(FUEL), |_, _| Ok(()))
 }
 
 #[wasm_bindgen(js_name = run)]
@@ -105,7 +107,8 @@ pub fn stream(
         &output.into(),
         &duration.as_secs_f64().into(),
       )
-      .unwrap();
+      .map(|_| ())
+      .map_err(|_| "failed to sleep".into())
   });
 
   Ok(execution.into_ts()?)
@@ -121,7 +124,7 @@ mod tests {
       include_str!("../../../examples/game-of-life.fy"),
       "",
       Some(100_000),
-      |_, _| {},
+      |_, _| Ok(()),
     );
 
     assert_eq!(execution.problems[0].message, "out of fuel");
@@ -132,6 +135,15 @@ mod tests {
     assert_eq!(
       run("(while true (print \"foo\"))", "").problems[0].message,
       "failed to write output"
+    );
+  }
+
+  #[test]
+  fn sleep_can_fail() {
+    assert_eq!(
+      execute("(sleep 1)", "", None, |_, _| Err("foo".into())).problems[0]
+        .message,
+      "foo"
     );
   }
 
@@ -147,6 +159,7 @@ mod tests {
       None,
       move |output, duration| {
         recorder.borrow_mut().push((output.to_owned(), duration));
+        Ok(())
       },
     );
 
