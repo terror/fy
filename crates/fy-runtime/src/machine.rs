@@ -1372,6 +1372,7 @@ mod tests {
     );
     case("(macro (f) 1) (define (g f) (f)) (g (fn () 2))", "2");
     case("(macro (f) 1) (define (g) (define (f) 2) (f)) (g)", "2");
+    case("(define (f) (define (begin a) [a]) (begin 1)) (f)", "[1]");
 
     error(
       "(macro (f a) (+ a b)) (f 1)",

@@ -91,6 +91,7 @@
 - A quoted map, or `with`, that gives a key twice is an error, as in any other map
 - `,` works everywhere inside a `` ` `` template: in maps, labels, paths, strings and
   after `&`
+- A function of your own called `begin` is called inside a body too
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

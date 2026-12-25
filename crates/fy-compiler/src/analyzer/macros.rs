@@ -98,14 +98,31 @@ impl<E: Environment> Analyzer<'_, E> {
     result
   }
 
-  fn flatten<'d>(&self, statements: Vec<Statement<'d>>) -> Vec<Statement<'d>> {
+  fn flatten<'d>(
+    &self,
+    statements: Vec<Statement<'d>>,
+    defined: &mut BTreeSet<Name>,
+  ) -> Vec<Statement<'d>> {
+    for Statement { datum, .. } in &statements {
+      let names = match self.core(datum) {
+        Some((CoreForm::Define | CoreForm::DefineOnce, [target, ..])) => {
+          Self::target_names(target).unwrap_or_default()
+        }
+        _ => Names::new(),
+      };
+
+      defined.extend(names.into_iter().map(|(name, _)| name));
+    }
+
     statements
       .into_iter()
       .flat_map(|statement| {
-        if !matches!(
-          self.core(&statement.datum),
-          Some((CoreForm::Begin, items)) if !items.is_empty()
-        ) {
+        if Self::is_shadowed(&statement.datum, defined)
+          || !matches!(
+            self.core(&statement.datum),
+            Some((CoreForm::Begin, items)) if !items.is_empty()
+          )
+        {
           return vec![statement];
         }
 
@@ -123,9 +140,20 @@ impl<E: Environment> Analyzer<'_, E> {
           _ => unreachable!("core forms are forms"),
         };
 
-        self.flatten(Self::statements(items, expansion.as_ref()))
+        self.flatten(Self::statements(items, expansion.as_ref()), defined)
       })
       .collect()
+  }
+
+  fn is_shadowed(datum: &Datum, defined: &BTreeSet<Name>) -> bool {
+    matches!(
+      &datum.kind,
+      DatumKind::Form(items) if matches!(
+        items.first(),
+        Some(Datum { kind: DatumKind::Symbol(name), .. })
+          if defined.contains(name)
+      )
+    )
   }
 
   fn locate(&self, error: CompileError) -> CompileError {
@@ -333,18 +361,7 @@ impl<E: Environment> Analyzer<'_, E> {
     level: &mut Level,
     defined: &mut BTreeSet<Name>,
   ) -> Vec<Statement<'d>> {
-    let statements = self.flatten(statements);
-
-    for Statement { datum, .. } in &statements {
-      let names = match self.core(datum) {
-        Some((CoreForm::Define | CoreForm::DefineOnce, [target, ..])) => {
-          Self::target_names(target).unwrap_or_default()
-        }
-        _ => Names::new(),
-      };
-
-      defined.extend(names.into_iter().map(|(name, _)| name));
-    }
+    let statements = self.flatten(statements, defined);
 
     if let Level::Top(declared) = level {
       for Statement { datum, expansion } in &statements {
@@ -364,16 +381,7 @@ impl<E: Environment> Analyzer<'_, E> {
     let mut unfolded = Vec::new();
 
     for statement in statements {
-      let shadowed = matches!(
-        &statement.datum.kind,
-        DatumKind::Form(items) if matches!(
-          items.first(),
-          Some(Datum { kind: DatumKind::Symbol(name), .. })
-            if defined.contains(name)
-        )
-      );
-
-      if shadowed {
+      if Self::is_shadowed(&statement.datum, defined) {
         unfolded.push(statement);
         continue;
       }
