@@ -63,6 +63,10 @@ run *args:
   cargo run --package fy-cli -- {{ args }}
 
 [group: 'test']
+soak *args:
+  cargo run --release --package fy-fuzz --bin soak -- {{ args }}
+
+[group: 'test']
 test:
   cargo test --all --features jit,live
   cargo test --package fy-runtime
