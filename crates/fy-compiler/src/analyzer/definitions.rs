@@ -241,13 +241,18 @@ impl<E: Environment> Analyzer<'_, E> {
         return Self::malformed(CoreForm::Export, datum.span);
       };
 
-      if !self.namespace.bindings.contains_key(name) {
+      let Some(binding) = self.namespace.bindings.get(name) else {
         return Self::fail(self.undefined(name), datum.span);
-      }
+      };
+
+      let predicate = matches!(binding, Binding::Structure(_))
+        .then(|| name.append("?"))
+        .filter(|name| self.namespace.bindings.contains_key(name));
 
       self.occurrence(name, datum.span, false);
 
       self.namespace.exports.insert(name.clone());
+      self.namespace.exports.extend(predicate);
     }
 
     Ok(ExpressionKind::Constant(Literal::Nil))

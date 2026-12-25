@@ -19,6 +19,7 @@ Each file is a module. `export` lists the names other files may use.
 (print (shapes.area 3 4))
 ```
 
+- **Structs** bring their test along: `(export Point)` lets other files use `Point?` too.
 - **Folders** use a slash. `(import lib/shapes)` loads `lib/shapes.fy` and calls it `shapes`.
 - **`as:`** picks another name: `(import lib/shapes as: s)`.
 - **`only:`** brings in the names themselves: `(import lib/shapes only: [area])`.

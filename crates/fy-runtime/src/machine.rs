@@ -1430,7 +1430,7 @@ mod tests {
 
     vm.loader(|module| match module {
       "lib/foo" => Ok(
-        "(define a 1) (define (g) a) (macro (h) (g)) (macro (f b) [(h) b]) (macro (bump) (set! a 2)) (export bump f)".into(),
+        "(define a 1) (define (g) a) (macro (h) (g)) (macro (f b) [(h) b]) (macro (bump) (set! a 2)) (struct Bar) (export Bar bump f)".into(),
       ),
       module => Err(error::UndefinedModule { module }.build()),
     });
@@ -1450,6 +1450,7 @@ mod tests {
     case("(import lib/foo only: [f]) (f 2)", "[1 2]");
     case("(import lib/foo) (define (g) 9) (foo.f 3)", "[1 3]");
     case("(import lib/foo) (foo.bump) (foo.f 1)", "[2 1]");
+    case("(import lib/foo) (foo.Bar? foo.Bar)", "true");
     case(
       "(import lib/foo) (foo.h)",
       "foo:1:19: ~lib/foo~ does not export ~h~",

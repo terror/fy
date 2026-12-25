@@ -101,6 +101,7 @@
 - Errors give the right line in files whose lines end in `\r`
 - An error in a path such as `a.b.c` marks the field that failed
 - An exported macro can change a variable that its file keeps private
+- Exporting a struct exports its test too: `(export Foo)` also gives out `Foo?`
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
