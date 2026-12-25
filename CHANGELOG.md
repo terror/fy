@@ -82,6 +82,8 @@
 - A failed `import` shows where it is, and says so when a module is there but
   can't be read
 - `(error)` without a message is an error of its own instead of an empty one
+- A default or a `when` pattern that uses a name before it has a value is now an
+  error, where it used to crash the program
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

@@ -498,6 +498,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         let variable =
           Variable::new(self.environment.intern(name), function, false);
 
+        variable.defined.set(true);
+
         (Name::from(name.as_str()), variable)
       })
       .collect::<Vec<(Name, Rc<Variable>)>>();
@@ -788,6 +790,25 @@ mod tests {
     );
     case("(fn (else) 1)", "else", "~else~ can't be used as a name");
     case("(set! + 1)", "+", "~+~ can't be assigned");
+    for (source, text) in [
+      ("(fn (a: a) 1)", "a"),
+      ("(fn (a: b b: 1) 1)", "b"),
+      ("(fn (a: (fn () b) b: 1) 1)", "b"),
+      ("(fn ((when a b) b) 1)", "b"),
+      ("(struct Foo a: b b: 1)", "b"),
+      ("(match [1] [(when a b) b] => 1)", "b"),
+      ("(match 1 (or [a b] [(when a b) b]) => 1)", "b"),
+      ("(let ([(when a b) b] 1) 1)", "b"),
+      ("(for ([(when a b) b] []) 1)", "b"),
+      ("(define [(when a b) b] 1)", "b"),
+      ("(fn () (define [(when a b) b] 1) 1)", "b"),
+    ] {
+      case(
+        source,
+        text,
+        &format!("~{text}~ is used before its definition"),
+      );
+    }
     case("{a: 1 a: 2}", "a:", "map has this key more than once");
     case("([1] 2)", "[1]", "lists and maps can't be called");
     case("()", "()", "~()~ has nothing to call");

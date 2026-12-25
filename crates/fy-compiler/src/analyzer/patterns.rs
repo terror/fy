@@ -1,6 +1,20 @@
 use super::*;
 
 impl<E: Environment> Analyzer<'_, E> {
+  fn alternative(&mut self, datum: &Datum) -> Result<Pattern> {
+    let mut names = Names::new();
+
+    Self::names(datum, &mut names)?;
+
+    let scope = self.scopes.last().unwrap();
+
+    for (name, _) in &names {
+      scope[name].defined.set(false);
+    }
+
+    self.pattern(datum)
+  }
+
   pub(super) fn arms(
     &mut self,
     data: &[Datum],
@@ -219,9 +233,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
         self.occurrence(&name, label, true);
 
-        Ok(Pattern::Variable(
-          self.scopes.last().unwrap()[&name].clone(),
-        ))
+        Ok(self.variable_pattern(&name))
       }
       _ => unreachable!("only names can stand for their own values"),
     }
@@ -247,7 +259,7 @@ impl<E: Environment> Analyzer<'_, E> {
             Pattern::Or(
               items
                 .iter()
-                .map(|item| self.pattern(item))
+                .map(|item| self.alternative(item))
                 .collect::<Result<Vec<Pattern>>>()?,
             )
           }
@@ -321,7 +333,7 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Symbol(name) if name == "_" => Pattern::Any,
       DatumKind::Symbol(name) if !Self::is_capitalized(&name.text) => {
         self.occurrence(name, span, false);
-        Pattern::Variable(self.scopes.last().unwrap()[name].clone())
+        self.variable_pattern(name)
       }
       DatumKind::Path { .. } | DatumKind::Symbol(_) => {
         let index = self.pattern_structure(datum)?;
@@ -404,6 +416,14 @@ impl<E: Environment> Analyzer<'_, E> {
       Some(item) => Self::fail(CompileErrorKind::SpreadPosition, item.span),
       None => Ok((items, rest)),
     }
+  }
+
+  pub(super) fn variable_pattern(&self, name: &Name) -> Pattern {
+    let variable = self.scopes.last().unwrap()[name].clone();
+
+    variable.defined.set(true);
+
+    Pattern::Variable(variable)
   }
 
   pub(super) fn variables<'d>(

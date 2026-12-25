@@ -72,17 +72,19 @@ impl<E: Environment> Analyzer<'_, E> {
   ) -> Result {
     variable.uses.update(|uses| uses + 1);
 
-    if variable.function == self.functions.len() - 1 {
-      return if variable.defined.get() {
-        Ok(())
-      } else {
-        Self::fail(
-          CompileErrorKind::UsedEarly {
-            name: self.environment.name(variable.name).into(),
-          },
-          span,
-        )
-      };
+    let local = variable.function == self.functions.len() - 1;
+
+    if !variable.defined.get() && (local || !variable.hoisted) {
+      return Self::fail(
+        CompileErrorKind::UsedEarly {
+          name: self.environment.name(variable.name).into(),
+        },
+        span,
+      );
+    }
+
+    if local {
+      return Ok(());
     }
 
     variable.captured.set(true);

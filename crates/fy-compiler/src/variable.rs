@@ -23,7 +23,7 @@ impl Variable {
     Rc::new(Self {
       assigned: Cell::new(false),
       captured: Cell::new(false),
-      defined: Cell::new(!hoisted),
+      defined: Cell::new(false),
       early: Cell::new(false),
       function,
       hoisted,

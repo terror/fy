@@ -465,6 +465,8 @@ impl<E: Environment> Analyzer<'_, E> {
             let variable =
               this.scopes.last().unwrap()[&name.as_str().into()].clone();
 
+            variable.defined.set(true);
+
             if let Some(symbol) = variable.symbol.get() {
               this.index.symbols[symbol].kind = SymbolKind::Label;
             }
@@ -538,16 +540,8 @@ impl<E: Environment> Analyzer<'_, E> {
     let (target, value) =
       self.isolate(span, |this| this.definition(items, span))?;
 
-    let names = Self::target_names(target)?;
-
-    let scope = self.scopes.last().unwrap();
-
-    for (name, _) in &names {
-      scope[name].defined.set(true);
-    }
-
     let pattern = if Self::is_function(target) {
-      Pattern::Variable(scope[&names[0].0].clone())
+      self.variable_pattern(&Self::target_names(target)?[0].0)
     } else {
       self.pattern(target)?
     };
