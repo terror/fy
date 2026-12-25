@@ -1,0 +1,261 @@
+{
+  "name": "fy",
+  "scopeName": "source.fy",
+  "patterns": [
+    {
+      "include": "#datum"
+    }
+  ],
+  "repository": {
+    "datum": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#binders"
+        },
+        {
+          "include": "#definitions"
+        },
+        {
+          "include": "#forms"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#labels"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#marks"
+        },
+        {
+          "include": "#accessors"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#brackets"
+        },
+        {
+          "include": "#names"
+        }
+      ]
+    },
+    "accessors": {
+      "match": "\\.[A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*",
+      "name": "variable.other.property.fy"
+    },
+    "binders": {
+      "match": "(\\()(fn|for|let)(?:\\s+([A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*))?\\s*(\\()([A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*(?!:))?",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "2": {
+          "name": "keyword.control.fy"
+        },
+        "3": {
+          "name": "entity.name.function.fy"
+        },
+        "4": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "5": {
+          "name": "variable.other.fy"
+        }
+      }
+    },
+    "brackets": {
+      "match": "[()\\[\\]{}]",
+      "name": "punctuation.section.brackets.fy"
+    },
+    "calls": {
+      "match": "(\\()(?!(?:true|false|nil)(?=[\\s()\\[\\]{}\";,]|$))([a-z_*/?!<>=+-][\\w*/?!<>=+-]*)(?!:)(?=[\\s()\\[\\]{}\";,]|$)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "2": {
+          "name": "entity.name.function.fy"
+        }
+      }
+    },
+    "comments": {
+      "patterns": [
+        {
+          "match": ";.*$",
+          "name": "comment.line.semicolon.fy"
+        },
+        {
+          "match": "#;",
+          "name": "comment.line.datum.fy"
+        }
+      ]
+    },
+    "constants": {
+      "match": "(?<![\\w*/?!<>=+-])(?:true|false|nil)(?=[\\s()\\[\\]{}\";,]|$)",
+      "name": "constant.language.fy"
+    },
+    "definitions": {
+      "match": "(\\()(define|macro)\\s+(\\()([A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "2": {
+          "name": "keyword.control.fy"
+        },
+        "3": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "4": {
+          "name": "entity.name.function.fy"
+        }
+      }
+    },
+    "forms": {
+      "match": "(\\()(->|and|begin|catch|cond|define|define-once|else|export|finally|fn|for|if|import|let|macro|match|or|quote|set!|struct|try|unless|update!|when|while|with)(?=[\\s()\\[\\]{}\";,]|$)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.fy"
+        },
+        "2": {
+          "name": "keyword.control.fy"
+        }
+      }
+    },
+    "hole": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.fy"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.fy"
+        }
+      },
+      "name": "meta.embedded.fy",
+      "patterns": [
+        {
+          "include": "#maps"
+        },
+        {
+          "include": "#datum"
+        }
+      ]
+    },
+    "keywords": {
+      "match": "(?<![\\w*/?!<>=+-])else(?=[\\s()\\[\\]{}\";,]|$)",
+      "name": "keyword.control.fy"
+    },
+    "labels": {
+      "match": "[A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*:(?=[\\s()\\[\\]{}\";,]|$)",
+      "name": "variable.parameter.fy"
+    },
+    "maps": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.brackets.fy"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.brackets.fy"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#maps"
+        },
+        {
+          "include": "#datum"
+        }
+      ]
+    },
+    "marks": {
+      "match": "=>|&|\\.\\.\\.",
+      "name": "keyword.operator.fy"
+    },
+    "names": {
+      "match": "[A-Za-z_*/?!<>=+-][\\w*/?!<>=+-]*",
+      "name": "variable.other.fy"
+    },
+    "numbers": {
+      "match": "(?<![\\w*/?!<>=+-])(?:-?0x[0-9A-Fa-f]+|-?\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:e[+-]?\\d[\\d_]*)?|[+-]inf|\\+nan)(?=[\\s()\\[\\]{}\";,]|$)",
+      "name": "constant.numeric.fy"
+    },
+    "strings": {
+      "patterns": [
+        {
+          "begin": "r#\"",
+          "end": "\"#",
+          "name": "string.quoted.raw.fy"
+        },
+        {
+          "begin": "r\"",
+          "end": "\"",
+          "name": "string.quoted.raw.fy"
+        },
+        {
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "name": "string.quoted.triple.fy",
+          "patterns": [
+            {
+              "include": "#text"
+            }
+          ]
+        },
+        {
+          "begin": "\"",
+          "end": "\"",
+          "name": "string.quoted.double.fy",
+          "patterns": [
+            {
+              "include": "#text"
+            }
+          ]
+        }
+      ]
+    },
+    "text": {
+      "patterns": [
+        {
+          "match": "\\\\(?:[\"\\\\{}nrt]|u\\{[0-9A-Fa-f]+\\})",
+          "name": "constant.character.escape.fy"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.fy"
+        },
+        {
+          "include": "#hole"
+        }
+      ]
+    },
+    "types": {
+      "match": "(?<![\\w*/?!<>=+-])[A-Z][\\w*/?!<>=+-]*",
+      "name": "entity.name.type.fy"
+    }
+  }
+}

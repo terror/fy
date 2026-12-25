@@ -1,0 +1,115 @@
+{
+  "name": "fy",
+  "displayName": "fy",
+  "description": "Highlighting, errors, completion and formatting for the fy language",
+  "version": "0.1.0",
+  "publisher": "terror",
+  "license": "CC0-1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/terror/fy",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://terror.github.io/fy/",
+  "icon": "icon.png",
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "keywords": [
+    "fy",
+    "lisp"
+  ],
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./dist/extension.js",
+  "private": true,
+  "contributes": {
+    "commands": [
+      {
+        "command": "fy.run",
+        "title": "Run File",
+        "category": "fy",
+        "icon": "$(play)"
+      },
+      {
+        "command": "fy.restart",
+        "title": "Restart Language Server",
+        "category": "fy"
+      }
+    ],
+    "configuration": {
+      "title": "fy",
+      "properties": {
+        "fy.path": {
+          "type": "string",
+          "default": "fy",
+          "description": "The `fy` command to use.",
+          "scope": "machine"
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[fy]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 2
+      }
+    },
+    "grammars": [
+      {
+        "language": "fy",
+        "path": "./syntaxes/fy.tmLanguage.json",
+        "scopeName": "source.fy"
+      }
+    ],
+    "languages": [
+      {
+        "id": "fy",
+        "aliases": [
+          "fy"
+        ],
+        "configuration": "./language-configuration.json",
+        "extensions": [
+          ".fy"
+        ]
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "fy.run",
+          "when": "editorLangId == fy"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "fy.run",
+          "when": "editorLangId == fy",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc && bun build src/extension.ts --target node --format cjs --external vscode --minify --outfile dist/extension.js",
+    "format": "prettier --write .",
+    "format-check": "prettier --check .",
+    "package": "bun run build && vsce package --no-dependencies --out fy.vsix",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@trivago/prettier-plugin-sort-imports": "^7.0.0",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
+  }
+}

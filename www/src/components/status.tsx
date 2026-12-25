@@ -40,6 +40,11 @@ const GROUPS = [
         text: 'A REPL, a formatter with no options and a language server.',
       },
       {
+        name: 'Editors',
+        page: 'reference/tools',
+        text: 'A VS Code extension, and anything that speaks the language server protocol.',
+      },
+      {
         name: 'Machine code',
         page: 'embedding/speed',
         text: 'Busy functions are compiled while the script runs.',
@@ -54,10 +59,6 @@ const GROUPS = [
   },
   {
     items: [
-      {
-        name: 'Editors',
-        text: 'An extension for VS Code.',
-      },
       {
         name: 'Executables',
         text: 'Turn a program into a single file you can share.',

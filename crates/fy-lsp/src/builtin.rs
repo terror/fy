@@ -161,6 +161,20 @@ mod tests {
   }
 
   #[test]
+  fn highlighters_know_every_form() {
+    for source in [
+      include_str!("../../../editors/vscode/syntaxes/fy.tmLanguage.json"),
+      include_str!("../../../www/src/lib/languages.ts"),
+    ] {
+      let words = source.split(['|', '(', ')', '\'']).collect::<Vec<&str>>();
+
+      for form in fy_compiler::forms() {
+        assert!(words.contains(&form), "{form}");
+      }
+    }
+  }
+
+  #[test]
   fn every_documented_function_is_listed() {
     let documentation = include_str!("../../../docs/reference/builtins.md");
 

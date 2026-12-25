@@ -16,6 +16,32 @@ env:
   RUSTFLAGS: --deny warnings
 
 jobs:
+  extension:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./editors/vscode
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: oven-sh/setup-bun@v2.2.0
+      with:
+        bun-version: 1.5.0
+
+    - name: Install Dependencies
+      run: bun install --frozen-lockfile
+
+    - name: Format
+      run: bun run format-check
+
+    - name: Test
+      run: bun run test
+
+    - name: Package
+      run: bun run package
+
   lint:
     runs-on: ubuntu-latest
 

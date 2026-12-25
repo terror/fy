@@ -18,6 +18,7 @@
 - `Scope::interruptible`, to stop a script from another thread
 - Busy functions are compiled to machine code, in the `fy` command and with the
   new `jit` feature of the library
+- A VS Code extension, in `editors/vscode`
 
 ### Changed
 
@@ -30,6 +31,7 @@
 
 - A macro that uses itself twice no longer takes seconds to be turned down, and
   each mistake inside a macro is reported once
+- Variables shared by two functions stay shared after a full garbage collection
 - Deeply nested code no longer overflows the stack of a small thread
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24

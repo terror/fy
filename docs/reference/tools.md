@@ -67,6 +67,21 @@ Your own program can record too. [Recording](../embedding/recording.md) shows ho
 - an outline of the file
 - folding, and growing the selection bracket by bracket
 
+### VS Code
+
+The extension is in `editors/vscode`. It isn't in the marketplace yet, so build it with [Bun](https://bun.sh) and install the file:
+
+```sh
+cd editors/vscode
+bun install
+bun run package
+code --install-extension fy.vsix
+```
+
+It uses the `fy` command. If that isn't on your `PATH`, set `fy.path` to where it is. The play button runs the open file.
+
+### Other editors
+
 Point your editor at `fy server` for files that end in `.fy`. In Neovim:
 
 ```lua
