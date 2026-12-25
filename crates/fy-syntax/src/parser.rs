@@ -1,9 +1,5 @@
 use super::*;
 
-mod groups;
-mod strings;
-mod words;
-
 pub(crate) struct Parser<'a> {
   aborted: bool,
   errors: Vec<SyntaxError>,
@@ -29,6 +25,121 @@ impl<'a> Parser<'a> {
     self.aborted = true;
 
     self.token(SyntaxKind::Error, Tag::Error, self.limit - start)
+  }
+
+  fn arm(
+    &mut self,
+    bracket: Bracket,
+    pattern: Option<Vec<Child>>,
+    arrow: Child,
+    children: &mut std::vec::IntoIter<Child>,
+  ) -> Child {
+    let span = arrow.span;
+
+    let matched = pattern.is_some();
+
+    let mut arm = pattern.unwrap_or_default();
+
+    arm.push(arrow);
+
+    let result = Self::take(children, &mut arm);
+
+    if bracket != Bracket::Round || !matched || !result {
+      self.error(SyntaxErrorKind::MisplacedArrow, span);
+    }
+
+    Child::node(SyntaxKind::Arm, Tag::Arm, arm)
+  }
+
+  fn block(&mut self) -> Child {
+    let start = self.position;
+
+    let newline = ["\r\n", "\n", "\r"]
+      .into_iter()
+      .find(|newline| self.rest()[3..].starts_with(newline));
+
+    if newline.is_none() {
+      self.error(SyntaxErrorKind::BlockLayout, Span::new(start, start + 3));
+    }
+
+    let mut children = vec![self.token(
+      SyntaxKind::StringOpen,
+      Tag::Datum,
+      3 + newline.map_or(0, str::len),
+    )];
+
+    let mut lines = vec![self.position];
+
+    loop {
+      let text = self
+        .rest()
+        .find("\"\"\"")
+        .into_iter()
+        .chain(self.rest().find(['{', '\\']))
+        .min()
+        .unwrap_or(self.rest().len());
+
+      if text > 0 {
+        let base = self.position;
+
+        lines.extend(
+          self.rest()[..text]
+            .match_indices(['\n', '\r'])
+            .filter(|(i, _)| !self.rest()[*i..].starts_with("\r\n"))
+            .map(|(i, _)| base + i + 1),
+        );
+
+        children.push(self.token(SyntaxKind::StringText, Tag::Datum, text));
+      }
+
+      match self.peek() {
+        None => {
+          self.error(
+            SyntaxErrorKind::UnclosedString,
+            Span::new(start, start + 3),
+          );
+
+          break;
+        }
+        Some('{') => children.push(self.hole()),
+        Some('\\') => children.push(self.escape()),
+        Some(_) => {
+          self.block_layout(&lines);
+
+          children.push(self.token(SyntaxKind::StringClose, Tag::Datum, 3));
+
+          break;
+        }
+      }
+    }
+
+    Child::node(SyntaxKind::String, Tag::Datum, children)
+  }
+
+  fn block_layout(&mut self, lines: &[usize]) {
+    let blank = |text: &str| text.chars().all(|c| matches!(c, ' ' | '\t'));
+
+    let close = self.position;
+
+    let indentation = &self.source[*lines.last().unwrap()..close];
+
+    if !blank(indentation) {
+      self.error(SyntaxErrorKind::BlockLayout, Span::new(close, close + 3));
+      return;
+    }
+
+    for line in lines {
+      let rest = &self.source[*line..close];
+
+      let text = &rest[..rest.find(['\n', '\r']).unwrap_or(rest.len())];
+
+      if !text.starts_with(indentation) && !blank(text) {
+        self.error(
+          SyntaxErrorKind::BlockIndentation,
+          Span::new(*line, line + text.len()),
+        );
+      }
+    }
   }
 
   fn boundary(&mut self) {
@@ -144,6 +255,60 @@ impl<'a> Parser<'a> {
     }
   }
 
+  fn classify(&mut self, word: &str, start: usize) -> Child {
+    let token = |kind, tag| Self::leaf(kind, tag, word, start);
+
+    match word {
+      "&" => return token(SyntaxKind::Ampersand, Tag::Ampersand),
+      "+inf" | "+nan" | "-inf" => {
+        return token(SyntaxKind::Float, Tag::Datum);
+      }
+      "." | ":" => return token(SyntaxKind::Symbol, Tag::Datum),
+      "..." => return token(SyntaxKind::Ellipsis, Tag::Ellipsis),
+      "=>" => return token(SyntaxKind::Arrow, Tag::Arrow),
+      "false" | "true" => return token(SyntaxKind::Boolean, Tag::Datum),
+      "nil" => return token(SyntaxKind::Nil, Tag::Datum),
+      _ => {}
+    }
+
+    if let Some(name) = word.strip_suffix(':') {
+      return self.label(name, start);
+    }
+
+    if Number::is_number(word) {
+      return match word.parse::<Number>() {
+        Ok(Number::Float(_)) => token(SyntaxKind::Float, Tag::Datum),
+        Ok(Number::Integer(_)) => token(SyntaxKind::Integer, Tag::Datum),
+        Err(kind) => {
+          self.error(kind, Span::new(start, start + word.len()));
+          token(SyntaxKind::Error, Tag::Error)
+        }
+      };
+    }
+
+    match word.find('.') {
+      None => self.name(word, start),
+      Some(0) if !word[1..].contains('.') => {
+        Child::node(SyntaxKind::Accessor, Tag::Datum, self.fields(word, start))
+      }
+      Some(0) => {
+        self.error(
+          SyntaxErrorKind::InvalidWord { text: word.into() },
+          Span::new(start, start + word.len()),
+        );
+
+        token(SyntaxKind::Error, Tag::Error)
+      }
+      Some(dot) => {
+        let mut children = vec![self.name(&word[..dot], start)];
+
+        children.extend(self.fields(&word[dot..], start + dot));
+
+        Child::node(SyntaxKind::Path, Tag::Datum, children)
+      }
+    }
+  }
+
   fn datum(&mut self) -> Child {
     let child = self.element();
 
@@ -225,6 +390,191 @@ impl<'a> Parser<'a> {
     self.errors.push(SyntaxError { kind, span });
   }
 
+  fn escape(&mut self) -> Child {
+    let start = self.position;
+
+    let length = if let Some((_, length)) = functions::unescape(self.rest()) {
+      length
+    } else {
+      let character = self.rest()[1..].chars().next();
+
+      let length = match self.rest().strip_prefix("\\u{") {
+        Some(rest) if let Some(end) = rest.find('}') => end + 4,
+        _ => 1 + character.map_or(0, char::len_utf8),
+      };
+
+      if let Some(character) = character {
+        self.error(
+          SyntaxErrorKind::InvalidEscape { character },
+          Span::new(start, start + length),
+        );
+      }
+
+      length
+    };
+
+    self.token(SyntaxKind::Escape, Tag::Datum, length)
+  }
+
+  fn fields(&mut self, word: &str, start: usize) -> Vec<Child> {
+    let mut children = Vec::new();
+
+    let mut position = start;
+
+    for field in word[1..].split('.') {
+      children.push(Self::leaf(SyntaxKind::Dot, Tag::Datum, ".", position));
+
+      if field.is_empty() {
+        self.error(
+          SyntaxErrorKind::MissingField,
+          Span::new(position, position + 1),
+        );
+      } else {
+        children.push(self.name(field, position + 1));
+      }
+
+      position += 1 + field.len();
+    }
+
+    children
+  }
+
+  fn group(&mut self, bracket: Bracket, children: Vec<Child>) -> Vec<Child> {
+    let mut output = Vec::<Child>::new();
+
+    let mut previous = None::<usize>;
+
+    let mut children = children.into_iter();
+
+    while let Some(child) = children.next() {
+      let child = match child.tag {
+        Tag::Ampersand => self.spread(child, &mut children),
+        Tag::Arrow => {
+          let start = previous.filter(|index| {
+            matches!(output[*index].tag, Tag::Datum | Tag::Error)
+              && !matches!(
+                output[*index].kind(),
+                SyntaxKind::Pair | SyntaxKind::Spread
+              )
+          });
+
+          let pattern = start.map(|start| output.split_off(start));
+
+          self.arm(bracket, pattern, child, &mut children)
+        }
+        Tag::Label => self.pair(bracket, child, &mut children),
+        Tag::Trivia => {
+          output.push(child);
+          continue;
+        }
+        Tag::Arm | Tag::Datum | Tag::Ellipsis | Tag::Error => {
+          if child.tag == Tag::Ellipsis && previous.is_none() {
+            self.error(SyntaxErrorKind::MisplacedEllipsis, child.span);
+          }
+
+          if bracket == Bracket::Curly
+            && child.tag == Tag::Datum
+            && child.kind() != SyntaxKind::Form
+          {
+            self.error(SyntaxErrorKind::MissingKey, child.span);
+          }
+
+          child
+        }
+      };
+
+      previous = Some(output.len());
+
+      output.push(child);
+    }
+
+    output
+  }
+
+  fn hole(&mut self) -> Child {
+    let start = self.position;
+
+    if self.stack.len() >= Self::MAX_DEPTH {
+      return self.abort();
+    }
+
+    let opener = self.token(SyntaxKind::Opener, Tag::Datum, 1);
+
+    self.stack.push(Some(Bracket::Curly));
+
+    let (mut children, closed) = self.children(Some(Bracket::Curly));
+
+    self.stack.pop();
+
+    if closed {
+      self.report_unclosed();
+    } else {
+      self.unclosed = None;
+
+      self.error(
+        SyntaxErrorKind::Unclosed { character: '{' },
+        Span::new(start, start + 1),
+      );
+    }
+
+    let mut data = children.iter().filter(|child| child.tag != Tag::Trivia);
+
+    let (first, second) = (data.next(), data.next());
+
+    if let Some(child) = first {
+      self.misplaced(child);
+    }
+
+    let end = self.position + usize::from(closed);
+
+    if closed && first.is_none() {
+      self.error(SyntaxErrorKind::EmptyHole, Span::new(start, end));
+    }
+
+    if let Some(second) = second {
+      self.error(SyntaxErrorKind::CrowdedHole, second.span);
+    } else if closed
+      && first.is_some_and(|child| {
+        matches!(
+          child.kind(),
+          SyntaxKind::Boolean
+            | SyntaxKind::Float
+            | SyntaxKind::Integer
+            | SyntaxKind::Nil
+            | SyntaxKind::String
+        )
+      })
+    {
+      self.error(SyntaxErrorKind::LiteralHole, Span::new(start, end));
+    }
+
+    children.insert(0, opener);
+
+    if closed {
+      children.push(self.token(SyntaxKind::Closer, Tag::Datum, 1));
+    }
+
+    Child::node(SyntaxKind::Hole, Tag::Datum, children)
+  }
+
+  fn label(&mut self, name: &str, start: usize) -> Child {
+    let key = if Number::is_number(name) {
+      match name.parse::<Number>() {
+        Ok(Number::Integer(_)) => {
+          Self::leaf(SyntaxKind::Integer, Tag::Datum, name, start)
+        }
+        _ => self.name(name, start),
+      }
+    } else {
+      self.name(name, start)
+    };
+
+    let colon =
+      Self::leaf(SyntaxKind::Colon, Tag::Datum, ":", start + name.len());
+
+    Child::node(SyntaxKind::Label, Tag::Label, vec![key, colon])
+  }
+
   fn leaf(kind: SyntaxKind, tag: Tag, text: &str, start: usize) -> Child {
     Child {
       element: NodeOrToken::Token(GreenToken::new(kind.into(), text)),
@@ -245,6 +595,24 @@ impl<'a> Parser<'a> {
     self.error(kind, child.span);
   }
 
+  fn name(&mut self, name: &str, start: usize) -> Child {
+    let valid = !name.is_empty()
+      && name.chars().all(CharExt::is_symbol_character)
+      && !Number::is_number(name)
+      && !matches!(name, "=>" | "false" | "nil" | "true");
+
+    if valid {
+      return Self::leaf(SyntaxKind::Symbol, Tag::Datum, name, start);
+    }
+
+    self.error(
+      SyntaxErrorKind::InvalidWord { text: name.into() },
+      Span::new(start, start + name.len().max(1)),
+    );
+
+    Self::leaf(SyntaxKind::Error, Tag::Error, name, start)
+  }
+
   pub(crate) fn new(
     source: &'a str,
     recover: bool,
@@ -261,6 +629,43 @@ impl<'a> Parser<'a> {
       stack,
       unclosed: None,
     }
+  }
+
+  fn pair(
+    &mut self,
+    bracket: Bracket,
+    label: Child,
+    children: &mut std::vec::IntoIter<Child>,
+  ) -> Child {
+    let span = label.span;
+
+    let symbol = match &label.element {
+      NodeOrToken::Node(node) => !matches!(
+        node.children().next().unwrap().kind(),
+        kind if kind == SyntaxKind::Integer.into()
+          || kind == SyntaxKind::String.into()
+      ),
+      NodeOrToken::Token(_) => unreachable!("labels are nodes"),
+    };
+
+    let mut pair = vec![label];
+
+    let value = Self::take(children, &mut pair);
+
+    match bracket {
+      Bracket::Curly if !symbol && !value => {
+        self.error(SyntaxErrorKind::MissingKey, span);
+      }
+      Bracket::Round if !symbol => {
+        self.error(SyntaxErrorKind::UnexpectedLabel, span);
+      }
+      Bracket::Square => {
+        self.error(SyntaxErrorKind::UnexpectedLabel, span);
+      }
+      Bracket::Curly | Bracket::Round => {}
+    }
+
+    Child::node(SyntaxKind::Pair, Tag::Datum, pair)
   }
 
   pub(crate) fn parse(mut self) -> Parse {
@@ -307,6 +712,49 @@ impl<'a> Parser<'a> {
     self.rest().chars().next()
   }
 
+  fn plain(&mut self) -> Child {
+    let start = self.position;
+
+    let limit = self.limit;
+
+    self.limit =
+      start + self.rest().find(['\n', '\r']).unwrap_or(limit - start);
+
+    let mut children = vec![self.token(SyntaxKind::StringOpen, Tag::Datum, 1)];
+
+    let mut closed = false;
+
+    loop {
+      let text = self
+        .rest()
+        .find(['"', '\\', '{'])
+        .unwrap_or(self.rest().len());
+
+      if text > 0 {
+        children.push(self.token(SyntaxKind::StringText, Tag::Datum, text));
+      }
+
+      match self.peek() {
+        None => break,
+        Some('\\') => children.push(self.escape()),
+        Some('{') => children.push(self.hole()),
+        Some(_) => {
+          children.push(self.token(SyntaxKind::StringClose, Tag::Datum, 1));
+          closed = true;
+          break;
+        }
+      }
+    }
+
+    if !closed {
+      self.error(SyntaxErrorKind::UnclosedString, Span::new(start, start + 1));
+    }
+
+    self.limit = limit;
+
+    Child::node(SyntaxKind::String, Tag::Datum, children)
+  }
+
   fn prefixed(&mut self, prefix: Prefix) -> Child {
     let start = self.position;
 
@@ -336,6 +784,31 @@ impl<'a> Parser<'a> {
     Child::node(SyntaxKind::Prefixed, Tag::Datum, vec![token, datum])
   }
 
+  fn raw(&mut self) -> Child {
+    let start = self.position;
+
+    let (open, close) = if self.rest().starts_with("r#") {
+      ("r#\"", "\"#")
+    } else {
+      ("r\"", "\"")
+    };
+
+    let length = if let Some(length) = self.rest()[open.len()..].find(close) {
+      open.len() + length + close.len()
+    } else {
+      self.error(
+        SyntaxErrorKind::UnclosedString,
+        Span::new(start, start + open.len()),
+      );
+
+      self.rest().find(['\n', '\r']).unwrap_or(self.rest().len())
+    };
+
+    let token = self.token(SyntaxKind::RawString, Tag::Datum, length);
+
+    Child::node(SyntaxKind::String, Tag::Datum, vec![token])
+  }
+
   fn report_unclosed(&mut self) {
     if let Some((character, start)) = self.unclosed.take()
       && !self.aborted
@@ -349,6 +822,78 @@ impl<'a> Parser<'a> {
 
   fn rest(&self) -> &'a str {
     &self.source[self.position..self.limit]
+  }
+
+  fn spread(
+    &mut self,
+    ampersand: Child,
+    children: &mut std::vec::IntoIter<Child>,
+  ) -> Child {
+    let span = ampersand.span;
+
+    let mut spread = vec![ampersand];
+
+    if !Self::take(children, &mut spread) {
+      self.error(SyntaxErrorKind::MisplacedSpread, span);
+    }
+
+    Child::node(SyntaxKind::Spread, Tag::Datum, spread)
+  }
+
+  fn string(&mut self) -> Child {
+    let string = if self.rest().starts_with("\"\"\"") {
+      self.block()
+    } else if self.rest().starts_with('r') {
+      self.raw()
+    } else {
+      self.plain()
+    };
+
+    if self.peek() != Some(':') {
+      self.boundary();
+
+      return string;
+    }
+
+    let holes = match &string.element {
+      NodeOrToken::Node(node) => node
+        .children()
+        .any(|child| child.kind() == SyntaxKind::Hole.into()),
+      NodeOrToken::Token(_) => unreachable!("strings are nodes"),
+    };
+
+    let colon = self.token(SyntaxKind::Colon, Tag::Datum, 1);
+
+    let label = Child::node(SyntaxKind::Label, Tag::Label, vec![string, colon]);
+
+    if holes {
+      self.error(SyntaxErrorKind::LabelHole, label.span);
+    }
+
+    self.boundary();
+
+    label
+  }
+
+  fn take(
+    children: &mut std::vec::IntoIter<Child>,
+    output: &mut Vec<Child>,
+  ) -> bool {
+    let next = children
+      .as_slice()
+      .iter()
+      .position(|child| child.tag != Tag::Trivia)
+      .filter(|index| {
+        matches!(children.as_slice()[*index].tag, Tag::Datum | Tag::Error)
+      });
+
+    let Some(next) = next else {
+      return false;
+    };
+
+    output.extend(children.by_ref().take(next + 1));
+
+    true
   }
 
   fn token(&mut self, kind: SyntaxKind, tag: Tag, length: usize) -> Child {
@@ -390,6 +935,16 @@ impl<'a> Parser<'a> {
         return;
       }
     }
+  }
+
+  fn word(&mut self) -> &'a str {
+    let rest = self.rest();
+
+    let word = &rest[..rest.find(CharExt::is_delimiter).unwrap_or(rest.len())];
+
+    self.position += word.len();
+
+    word
   }
 }
 
