@@ -49,9 +49,17 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
     message,
     name,
     notes,
+    severity,
     source,
     span,
   } = diagnostic;
+
+  let (kind, label_color, from, to) = match severity {
+    Severity::Error => (ReportKind::Error, Color::Red, "Error", "error"),
+    Severity::Warning => {
+      (ReportKind::Warning, Color::Yellow, "Warning", "warning")
+    }
+  };
 
   let span = (name.as_str(), span.start..span.end);
 
@@ -62,7 +70,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
   let mut buffer = Vec::new();
 
-  let report = Report::build(ReportKind::Error, span.clone())
+  let report = Report::build(kind, span.clone())
     .with_config(
       ariadne::Config::new()
         .with_color(color)
@@ -71,7 +79,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
     .with_message(message)
     .with_label(
       Label::new(span)
-        .with_color(Color::Red)
+        .with_color(label_color)
         .with_message(message),
     );
 
@@ -84,7 +92,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
   String::from_utf8(buffer)
     .unwrap()
-    .replacen("Error", "error", 1)
+    .replacen(from, to, 1)
     .split_inclusive('\n')
     .map(|line| {
       if is_note(line) {

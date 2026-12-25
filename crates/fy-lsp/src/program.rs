@@ -1,11 +1,11 @@
 use super::*;
 
 pub(crate) struct Program {
-  errors: Vec<(Span, String, lsp::DiagnosticSeverity)>,
   has_imports: bool,
   index: Index,
   modules: BTreeMap<String, ModuleFile>,
   names: Vec<(Span, Referent)>,
+  problems: Vec<Problem>,
   source: String,
 }
 
@@ -87,12 +87,6 @@ impl Program {
       .collect()
   }
 
-  pub(crate) fn errors(
-    &self,
-  ) -> impl Iterator<Item = &(Span, String, lsp::DiagnosticSeverity)> {
-    self.errors.iter()
-  }
-
   pub(crate) fn has_imports(&self) -> bool {
     self.has_imports
   }
@@ -163,6 +157,7 @@ impl Program {
       errors,
       failures,
       index,
+      warnings,
       ..
     } = fy_compiler::analyze(module, Origin::Main, &mut project);
 
@@ -178,31 +173,42 @@ impl Program {
         )
       })
       .map(|error| {
-        let severity =
-          if matches!(error.kind, CompileErrorKind::Undefined { .. }) {
-            lsp::DiagnosticSeverity::WARNING
-          } else {
-            lsp::DiagnosticSeverity::ERROR
-          };
+        let kind = if matches!(error.kind, CompileErrorKind::Undefined { .. }) {
+          ProblemKind::Undefined
+        } else {
+          ProblemKind::Error
+        };
 
         let message = iter::once(error.kind.to_string())
           .chain(error.notes().iter().map(Note::to_string))
           .collect::<Vec<String>>()
           .join("\n");
 
-        (error.span, message, severity)
+        Problem {
+          kind,
+          message,
+          span: error.span,
+        }
       });
 
-    let failures = failures
-      .into_iter()
-      .map(|(span, message)| (span, message, lsp::DiagnosticSeverity::ERROR));
+    let failures = failures.into_iter().map(|(span, message)| Problem {
+      kind: ProblemKind::Error,
+      message,
+      span,
+    });
 
-    let mut errors =
-      failures
-        .chain(errors)
-        .collect::<Vec<(Span, String, lsp::DiagnosticSeverity)>>();
+    let warnings = warnings.into_iter().map(|warning| Problem {
+      kind: ProblemKind::Lint(warning.lint),
+      message: warning.message,
+      span: warning.span,
+    });
 
-    errors.sort_by_key(|(span, _, _)| (span.start, span.end));
+    let mut problems = failures
+      .chain(errors)
+      .chain(warnings)
+      .collect::<Vec<Problem>>();
+
+    problems.sort_by_key(|problem| (problem.span.start, problem.span.end));
 
     let mut names = index
       .occurrences
@@ -219,13 +225,17 @@ impl Program {
     names.sort_by_key(|(span, _)| (span.start, span.end));
 
     Self {
-      errors,
       has_imports: functions::imports(module).next().is_some(),
       index,
       modules,
       names,
+      problems,
       source,
     }
+  }
+
+  pub(crate) fn problems(&self) -> impl Iterator<Item = &Problem> {
+    self.problems.iter()
   }
 
   pub(crate) fn referent(&self, offset: usize) -> Option<(Referent, Span)> {
@@ -307,7 +317,15 @@ impl Program {
 
     let after = Self::new(&module, renamed, path, workspace);
 
-    if self.errors.len() != after.errors.len()
+    let errors = |program: &Self| {
+      program
+        .problems
+        .iter()
+        .filter(|problem| !matches!(&problem.kind, ProblemKind::Lint(_)))
+        .count()
+    };
+
+    if errors(self) != errors(&after)
       || !self
         .index
         .occurrences

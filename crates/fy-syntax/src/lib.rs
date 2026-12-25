@@ -37,6 +37,7 @@ pub use {
   parse::Parse,
   prefix::Prefix,
   segment::Segment,
+  severity::Severity,
   span::Span,
   syntax_error::SyntaxError,
   syntax_error_kind::SyntaxErrorKind,
@@ -73,6 +74,7 @@ mod position;
 mod prefix;
 mod printer;
 mod segment;
+mod severity;
 mod span;
 mod syntax_error;
 mod syntax_error_kind;

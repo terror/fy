@@ -131,13 +131,22 @@ impl Document {
   }
 
   pub(crate) fn diagnostics(&self) -> Vec<lsp::Diagnostic> {
-    let diagnostic = |span, message, severity| lsp::Diagnostic {
-      message,
-      range: self.range(span),
-      severity: Some(severity),
-      source: Some("fy".into()),
-      ..lsp::Diagnostic::default()
-    };
+    let diagnostic =
+      |span: Span,
+       message: String,
+       severity: lsp::DiagnosticSeverity,
+       code: Option<lsp::NumberOrString>,
+       tags: Option<Vec<lsp::DiagnosticTag>>| {
+        lsp::Diagnostic {
+          code,
+          message,
+          range: self.range(span),
+          severity: Some(severity),
+          source: Some("fy".into()),
+          tags,
+          ..lsp::Diagnostic::default()
+        }
+      };
 
     self
       .parse
@@ -148,11 +157,35 @@ impl Document {
           error.span,
           error.kind.to_string(),
           lsp::DiagnosticSeverity::ERROR,
+          None,
+          None,
         )
       })
-      .chain(self.current().into_iter().flat_map(Program::errors).map(
-        |(span, message, severity)| {
-          diagnostic(*span, message.clone(), *severity)
+      .chain(self.current().into_iter().flat_map(Program::problems).map(
+        |problem| {
+          let (code, severity, tags) = match &problem.kind {
+            ProblemKind::Error => (None, lsp::DiagnosticSeverity::ERROR, None),
+            ProblemKind::Lint(name) => (
+              Some(lsp::NumberOrString::String((*name).into())),
+              lsp::DiagnosticSeverity::WARNING,
+              matches!(
+                *name,
+                "unused-import" | "unused-variable" | "unreachable-code"
+              )
+              .then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
+            ),
+            ProblemKind::Undefined => {
+              (None, lsp::DiagnosticSeverity::WARNING, None)
+            }
+          };
+
+          diagnostic(
+            problem.span,
+            problem.message.clone(),
+            severity,
+            code,
+            tags,
+          )
         },
       ))
       .collect()

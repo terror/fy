@@ -626,6 +626,29 @@ mod tests {
   }
 
   #[test]
+  fn warnings() {
+    let client = Client::new();
+
+    assert_eq!(
+      client.open("(fn () (let (foo 1) 2))"),
+      json!({
+        "diagnostics": [{
+          "code": "unused-variable",
+          "message": "`foo` is never used",
+          "range": range((0, 13), (0, 16)),
+          "severity": 2,
+          "source": "fy",
+          "tags": [1],
+        }],
+        "uri": "file:///foo.fy",
+        "version": 1,
+      })
+    );
+
+    client.finish();
+  }
+
+  #[test]
   fn requests() {
     let mut client = Client::new();
 

@@ -85,28 +85,32 @@ mod tests {
 
       assert_eq!(
         program
-          .errors()
-          .map(|(_, message, _)| message.as_str())
+          .problems()
+          .map(|problem| problem.message.as_str())
           .collect::<Vec<&str>>(),
         expected
       );
     }
 
-    case(&[("bar", "(import bar)")], &["`bar` imports itself"]);
+    case(&[("bar", "(import bar) bar.x")], &["`bar` imports itself"]);
     case(
       &[("bar", "(import baz) baz.x"), ("baz", "(import bar)")],
       &["`baz` imports itself"],
     );
     case(
-      &[("bar", "(import a/b)"), ("a/b", "(import c)"), ("a/c", "")],
+      &[
+        ("bar", "(import a/b) b.x"),
+        ("a/b", "(import c)"),
+        ("a/c", ""),
+      ],
       &["module `c` was not found"],
     );
     case(
-      &[("a/b", "(import c)"), ("c", "")],
+      &[("a/b", "(import c) c.x"), ("c", "")],
       &["module `c` was not found"],
     );
-    case(&[("a/b", "(export) (import c)"), ("c", "")], &[]);
-    case(&[("a/b", "(export) (import c)"), ("a/c", "")], &[]);
+    case(&[("a/b", "(export) (import c as: _c)"), ("c", "")], &[]);
+    case(&[("a/b", "(export) (import c as: _c)"), ("a/c", "")], &[]);
     case(
       &[
         ("a/b", "(export) (import c) c.x"),

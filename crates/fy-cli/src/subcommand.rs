@@ -1,6 +1,7 @@
 use super::*;
 
 mod attach;
+mod check;
 mod fmt;
 mod replay;
 
@@ -8,6 +9,8 @@ mod replay;
 pub(crate) enum Subcommand {
   #[command(about = "Attach to a running program")]
   Attach(attach::Attach),
+  #[command(about = "Look for mistakes without running")]
+  Check(check::Check),
   #[command(about = "Format source files")]
   Fmt(fmt::Fmt),
   #[command(about = "Step through a recorded program")]
@@ -20,6 +23,7 @@ impl Subcommand {
   pub(crate) fn run(self) -> Result {
     match self {
       Self::Attach(attach) => attach.run(),
+      Self::Check(check) => check.run(),
       Self::Fmt(fmt) => fmt.run(),
       Self::Replay(replay) => replay.run(),
       Self::Server => {

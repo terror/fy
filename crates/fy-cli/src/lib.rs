@@ -4,10 +4,10 @@ use {
   camino::{Utf8Path, Utf8PathBuf},
   command::Command,
   error::Error,
-  functions::{print_error, use_color, vm},
+  functions::{print_error, report, use_color, vm},
   fy_live::{Call, Client, Event, Request},
   fy_runtime::Vm,
-  fy_syntax::{Diagnostic, Parse, SyntaxError, SyntaxErrorKind},
+  fy_syntax::{Diagnostic, Parse, Severity, SyntaxError, SyntaxErrorKind},
   repl::Repl,
   rustyline::{
     Completer, Editor, ExternalPrinter, Helper, Highlighter, Hinter,

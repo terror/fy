@@ -53,11 +53,27 @@ Your own program can record too. [Recording](../embedding/recording.md) shows ho
 
 `fy fmt program.fy` rewrites a file in the one true style. It has no options. Add `--check` to only say whether a file needs it, which is handy in CI.
 
+## Check
+
+`fy check program.fy` looks for mistakes without running the program. It finds what would stop it from starting, such as a name that isn't defined, and warns about code that is probably wrong:
+
+| | |
+| --- | --- |
+| `unused-variable` | a parameter or local name that nothing uses |
+| `unused-import` | an import that nothing uses |
+| `unreachable-code` | an arm after one that matches everything, or code after `raise` |
+| `hidden-builtin` | a definition at the top of a file that replaces a built-in function |
+
+Start a name with `_` to say that you don't need it: `(fn (_key value) value)`. Labels and exported names are never reported, since other code may use them.
+
+Only errors make the command fail. Warnings never stop a program, here or when you run it.
+
 ## Editor
 
 `fy server` speaks the language server protocol over standard input and output. It gives you:
 
 - errors as you type, with names it doesn't know shown as warnings, since your program may add them
+- the warnings of `fy check`, with unused code faded
 - completion, for your names, exported names after `module.`, and everything built in
 - the parameters of a function as you call it, and its comment when you hover
 - go to definition across files, and every use of a name in the files you have open

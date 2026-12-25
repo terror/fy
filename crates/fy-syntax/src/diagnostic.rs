@@ -6,6 +6,7 @@ pub struct Diagnostic {
   pub message: String,
   pub name: String,
   pub notes: Vec<Note>,
+  pub severity: Severity,
   pub source: Arc<str>,
   pub span: Span,
 }
@@ -21,6 +22,7 @@ impl Diagnostic {
       message: message.to_string(),
       name: name.into(),
       notes: Vec::new(),
+      severity: Severity::Error,
       source: source.clone(),
       span,
     }
@@ -29,6 +31,11 @@ impl Diagnostic {
   #[must_use]
   pub fn notes(self, notes: Vec<Note>) -> Self {
     Self { notes, ..self }
+  }
+
+  #[must_use]
+  pub fn severity(self, severity: Severity) -> Self {
+    Self { severity, ..self }
   }
 }
 

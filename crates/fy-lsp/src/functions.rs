@@ -1,5 +1,34 @@
 use super::*;
 
+pub fn check(path: &str, source: &str) -> Vec<Diagnostic> {
+  let module = match fy_syntax::parse(path, source) {
+    Ok(module) => module,
+    Err(diagnostics) => return diagnostics,
+  };
+
+  let source = Arc::<str>::from(source);
+
+  let program = Program::new(
+    &module,
+    source.to_string(),
+    Some(Path::new(path)),
+    &Workspace::default(),
+  );
+
+  program
+    .problems()
+    .map(|problem| {
+      let severity = match problem.kind {
+        ProblemKind::Error | ProblemKind::Undefined => Severity::Error,
+        ProblemKind::Lint(_) => Severity::Warning,
+      };
+
+      Diagnostic::new(path, &source, problem.span, &problem.message)
+        .severity(severity)
+    })
+    .collect()
+}
+
 pub(crate) fn comment(source: &str, offset: usize) -> String {
   let start = source[..offset]
     .rfind('\n')
@@ -126,6 +155,29 @@ pub(crate) fn word(source: &str, offset: usize) -> &str {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn check() {
+    #[track_caller]
+    fn case(source: &str, expected: &[(Severity, &str)]) {
+      let diagnostics = super::check("foo.fy", source);
+
+      let actual = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.severity, diagnostic.message.as_str()))
+        .collect::<Vec<(Severity, &str)>>();
+
+      assert_eq!(actual, expected, "{source}");
+    }
+
+    case(
+      "(fn () (let (foo 1) 2))",
+      &[(Severity::Warning, "`foo` is never used")],
+    );
+    case("(foo)", &[(Severity::Error, "`foo` is not defined")]);
+    case("(print 1)", &[]);
+    case("(foo", &[(Severity::Error, "`(` is never closed")]);
+  }
 
   #[test]
   fn comments() {

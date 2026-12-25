@@ -19,6 +19,9 @@
 - Busy functions are compiled to machine code, in the `fy` command and with the
   new `jit` feature of the library
 - A VS Code extension, in `editors/vscode`
+- `fy check`, to look for mistakes without running a program, and warnings in the
+  editor for unused names, unused imports, hidden built-in functions and code that
+  never runs
 
 ### Changed
 

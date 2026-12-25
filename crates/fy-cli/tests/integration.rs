@@ -200,6 +200,27 @@ fn documentation_runs() {
 }
 
 #[test]
+fn examples_have_no_problems() {
+  let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+
+  for entry in fs::read_dir(examples).unwrap() {
+    let path = entry.unwrap().path();
+
+    if path.extension() != Some(OsStr::new("fy")) {
+      continue;
+    }
+
+    let output = Command::new(executable_path("fy"))
+      .args(["check", path.to_str().unwrap()])
+      .output()
+      .unwrap();
+
+    assert_eq!(str::from_utf8(&output.stderr).unwrap(), "", "{path:?}");
+    assert!(output.status.success(), "{path:?}");
+  }
+}
+
+#[test]
 fn examples_are_formatted() {
   let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
 
@@ -240,6 +261,37 @@ fn examples_run() {
       .stdout(&fs::read_to_string(path).unwrap())
       .success();
   }
+}
+
+#[test]
+fn check() {
+  Test::new()
+    .write("foo.fy", "(fn () (let (foo 1) 2))\n")
+    .argument("check")
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      warning: `foo` is never used
+         ╭─[ foo.fy:1:14 ]
+         │
+       1 │ (fn () (let (foo 1) 2))
+         │              ─┬─  
+         │               ╰─── `foo` is never used
+      ───╯
+    "})
+    .success()
+    .write("foo.fy", "(print bar)\n")
+    .argument("check")
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: `bar` is not defined
+         ╭─[ foo.fy:1:8 ]
+         │
+       1 │ (print bar)
+         │        ─┬─  
+         │         ╰─── `bar` is not defined
+      ───╯
+    "})
+    .failure();
 }
 
 #[test]
