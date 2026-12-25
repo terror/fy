@@ -485,6 +485,7 @@ impl Vm {
 mod tests {
   use super::*;
 
+  #[cfg_attr(miri, ignore)]
   #[test]
   fn errors_from_other_vms() {
     let mut vm = Vm::stress();
@@ -552,6 +553,7 @@ mod tests {
     });
   }
 
+  #[cfg_attr(miri, ignore)]
   #[test]
   fn hosts_do_not_change_the_prelude() {
     let mut vm = Vm::stress();
@@ -565,6 +567,7 @@ mod tests {
     });
   }
 
+  #[cfg_attr(miri, ignore)]
   #[test]
   fn limits_do_not_apply_to_the_prelude() {
     #[track_caller]
