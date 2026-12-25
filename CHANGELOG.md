@@ -71,6 +71,9 @@
 - The REPL reports a string without a closing quote instead of waiting for more
 - Files that start with a byte order mark work, and `fy fmt` keeps Windows line
   endings
+- `fy fmt` reports every file with a problem, not only the first, and never
+  leaves a file half written
+- `fy replay` fails when nothing ran in the recording
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

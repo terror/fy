@@ -18,8 +18,9 @@ use {
   snafu::{Backtrace, IntoError, OptionExt, ResultExt, Snafu, ensure},
   std::{
     backtrace::BacktraceStatus,
-    env, fs,
-    io::{self, IsTerminal},
+    env,
+    fs::{self, File},
+    io::{self, IsTerminal, Write},
     process::ExitCode,
     str::FromStr,
     sync::mpsc::{self, Receiver, Sender},
@@ -27,6 +28,7 @@ use {
     time::{Duration, Instant},
   },
   subcommand::Subcommand,
+  tempfile::NamedTempFile,
   terminal::Terminal,
 };
 

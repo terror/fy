@@ -261,6 +261,22 @@ fn fmt() {
 }
 
 #[test]
+fn fmt_reports_every_file() {
+  Test::new()
+    .write("foo.fy", "( foo )")
+    .write("bar.fy", "( bar )")
+    .argument("fmt")
+    .argument("--check")
+    .argument("foo.fy")
+    .argument("bar.fy")
+    .stderr(indoc! {"
+      error: `foo.fy` is not formatted
+      error: `bar.fy` is not formatted
+    "})
+    .failure();
+}
+
+#[test]
 fn fmt_syntax_error() {
   Test::new()
     .write(
@@ -479,6 +495,16 @@ fn replay() {
       error: a recording can't change
     "})
     .success();
+}
+
+#[test]
+fn replay_of_nothing() {
+  Test::new()
+    .write("foo", "")
+    .argument("replay")
+    .argument("foo")
+    .stderr("error: nothing ran in this recording\n")
+    .failure();
 }
 
 #[test]

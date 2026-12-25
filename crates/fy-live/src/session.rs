@@ -258,11 +258,7 @@ impl Session {
   }
 
   fn refuse(&self, message: &str) {
-    self.send(Event::Report(Report {
-      diagnostics: Vec::new(),
-      message: message.into(),
-    }));
-
+    self.report(message);
     self.done();
   }
 
@@ -285,7 +281,7 @@ impl Session {
     }
 
     if total == 0 {
-      self.refuse("nothing ran in this recording");
+      self.report("nothing ran in this recording");
       return;
     }
 
@@ -303,6 +299,13 @@ impl Session {
 
       step = next;
     }
+  }
+
+  fn report(&self, message: &str) {
+    self.send(Event::Report(Report {
+      diagnostics: Vec::new(),
+      message: message.into(),
+    }));
   }
 
   fn rerun(

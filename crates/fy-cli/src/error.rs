@@ -45,6 +45,8 @@ pub(crate) enum Error {
     backtrace: Option<Backtrace>,
     source: ReadlineError,
   },
+  #[snafu(display("already reported"))]
+  Reported { backtrace: Option<Backtrace> },
   #[snafu(transparent)]
   Runtime {
     backtrace: Option<Backtrace>,

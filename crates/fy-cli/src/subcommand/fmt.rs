@@ -9,25 +9,35 @@ pub(crate) struct Fmt {
 }
 
 impl Fmt {
+  fn format(&self, path: &Utf8Path) -> Result {
+    let source = filesystem::read_to_string(path)?;
+
+    let formatted = fy_syntax::format(path.as_str(), &source)
+      .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
+
+    if formatted == source {
+      return Ok(());
+    }
+
+    ensure! {
+      !self.check,
+      error::Unformatted { path: path.as_str() },
+    }
+
+    filesystem::write(path, &formatted)
+  }
+
   pub(crate) fn run(self) -> Result {
-    let Self { check, paths } = self;
+    let failures = self
+      .paths
+      .iter()
+      .filter_map(|path| self.format(path).err())
+      .inspect(print_error)
+      .count();
 
-    for path in &paths {
-      let source = filesystem::read_to_string(path)?;
-
-      let formatted = fy_syntax::format(path.as_str(), &source)
-        .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
-
-      if formatted == source {
-        continue;
-      }
-
-      ensure! {
-        !check,
-        error::Unformatted { path: path.as_str() },
-      }
-
-      filesystem::write(path, &formatted)?;
+    ensure! {
+      failures == 0,
+      error::Reported,
     }
 
     Ok(())

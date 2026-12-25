@@ -13,6 +13,11 @@ impl Replay {
   pub(crate) fn run(self) -> Result {
     let mut repl = Repl::new(fy_live::replay(fy_live::read(&self.path)?))?;
 
-    if repl.wait() { repl.run() } else { Ok(()) }
+    ensure! {
+      repl.wait(),
+      error::Reported,
+    }
+
+    repl.run()
   }
 }

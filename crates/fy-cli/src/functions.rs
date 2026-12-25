@@ -68,7 +68,9 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
 pub fn run() -> ExitCode {
   if let Err(err) = <Arguments as clap::Parser>::parse().run() {
-    print_error(&err);
+    if !matches!(err, Error::Reported { .. }) {
+      print_error(&err);
+    }
 
     return ExitCode::FAILURE;
   }
