@@ -76,9 +76,9 @@ impl Vm {
     frame: &mut Frame,
     depth: usize,
   ) -> Result<bool> {
-    let jit = self.tier.jit();
+    let exit = self.tier.jit().run(&mut Native { vm: self }, *frame, depth);
 
-    match jit.run(&mut Native { vm: self }, *frame, depth) {
+    match exit {
       Exit::Finished => Ok(true),
       Exit::Step(next) => {
         *frame = next;
@@ -246,5 +246,21 @@ mod tests {
 
       assert_eq!(run(&source, Some(0)), run(&source, None));
     }
+  }
+
+  #[test]
+  fn callbacks_compile() {
+    let mut vm = Vm::new();
+
+    vm.raw_function("foo", |scope, arguments| scope.call(arguments[0], &[]))
+      .unwrap();
+
+    vm.scope(|scope| {
+      let value = scope
+        .run("foo", "(define (bar) (foo (fn () 1))) (bar)")
+        .unwrap();
+
+      assert_eq!(scope.extract::<i64>(value).unwrap(), 1);
+    });
   }
 }
