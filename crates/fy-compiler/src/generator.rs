@@ -1,11 +1,5 @@
 use super::*;
 
-mod bindings;
-mod calls;
-mod control;
-mod operands;
-mod patterns;
-
 pub(crate) struct Generator<'a, E> {
   calls: Table<CallId, CallShape>,
   captures: Table<CaptureId, Rc<Variable>>,
@@ -25,16 +19,385 @@ pub(crate) struct Generator<'a, E> {
 impl<'a, E: Environment> Generator<'a, E> {
   const MAX_OPERAND: usize = 1 << 15;
 
+  fn arguments(
+    &mut self,
+    arguments: Vec<(Argument, Expression)>,
+    name: Option<NameId>,
+  ) -> CallId {
+    let (shape, arguments): (Vec<Argument>, Vec<Expression>) =
+      arguments.into_iter().unzip();
+
+    for argument in arguments {
+      self.expression(argument, Position::Value);
+    }
+
+    self.calls.push(CallShape {
+      arguments: shape,
+      name,
+    })
+  }
+
+  fn arms(
+    &mut self,
+    arms: Vec<(Pattern, Expression)>,
+    slot: Slot,
+    position: Position,
+  ) -> Vec<Jump> {
+    arms
+      .into_iter()
+      .filter_map(|(pattern, result)| {
+        self.temporary(|this| {
+          this.declare(&pattern.variables());
+
+          let mut failures = Vec::new();
+
+          this.pattern(pattern, slot, &mut failures);
+
+          let end = this.finish(result, position);
+
+          this.patch_all(failures);
+
+          end
+        })
+      })
+      .collect()
+  }
+
+  fn assign(&mut self, expression: Expression, slot: Slot) {
+    self.temporary(|this| {
+      this.locals = this.locals.max(slot.next().index());
+
+      let Some(to) = Short::new(slot) else {
+        this.expression(expression, Position::Value);
+        this.emit(Instruction::Store(slot));
+        return;
+      };
+
+      let Expression { kind, span } = expression;
+
+      this.spanned(span, |this| match kind {
+        ExpressionKind::Binary {
+          left,
+          operator,
+          right,
+        } => this.binary(*left, operator, *right, Target::Local(to)),
+        ExpressionKind::Fold {
+          arguments,
+          operator,
+        } => this.fold(arguments, operator, Target::Local(to)),
+        ExpressionKind::Intrinsic {
+          arguments,
+          intrinsic,
+        } => this.intrinsic(arguments, intrinsic, Target::Local(to)),
+        kind => {
+          let from = match kind {
+            ExpressionKind::Constant(_) => {
+              this.operand(Expression { kind, span })
+            }
+            ExpressionKind::Variable(ref variable)
+              if this.is_local(variable) =>
+            {
+              this.operand(Expression { kind, span })
+            }
+            kind => {
+              this.expression_kind(kind, Position::Value);
+              Operand::Stack
+            }
+          };
+
+          this.emit(Instruction::Move { from, to });
+        }
+      });
+    });
+  }
+
+  fn assign_all(&mut self, arguments: Vec<Expression>, slots: &[Slot]) {
+    self.temporary(|this| {
+      let mut moves = Vec::new();
+
+      let last = slots.last().copied();
+
+      for (argument, slot) in arguments.into_iter().zip(slots) {
+        if let ExpressionKind::Variable(variable) = &argument.kind
+          && !variable.assigned.get()
+          && this.is_local(variable)
+          && variable.slot() == *slot
+        {
+          continue;
+        }
+
+        if last == Some(*slot) {
+          this.assign(argument, *slot);
+          break;
+        }
+
+        let temporary = this.next;
+
+        this.assign(argument, temporary);
+
+        this.slot();
+
+        moves.push((temporary, *slot));
+      }
+
+      for (temporary, slot) in moves {
+        if let Some(to) = Short::new(slot) {
+          let from = this.local(temporary);
+          this.emit(Instruction::Move { from, to });
+        } else {
+          this.emit(Instruction::Load(temporary));
+          this.emit(Instruction::Store(slot));
+        }
+      }
+    });
+  }
+
+  fn binary(
+    &mut self,
+    left: Expression,
+    operator: Operator,
+    right: Expression,
+    to: Target,
+  ) {
+    let (left, right) = self.temporary(|this| this.operands(left, right));
+
+    self.emit(Instruction::Binary {
+      left,
+      operator,
+      right,
+      to,
+    });
+  }
+
+  fn bind(&mut self, pattern: Pattern) {
+    if let Pattern::Variable(variable) = pattern {
+      self.store(&variable);
+      return;
+    }
+
+    let slot = self.slot();
+
+    self.emit(Instruction::Store(slot));
+
+    self.destructure(pattern, slot);
+  }
+
+  fn block(
+    &mut self,
+    expressions: Vec<Expression>,
+    variables: &[Rc<Variable>],
+    position: Position,
+  ) {
+    self.temporary(|this| {
+      this.declare(variables);
+
+      for variable in variables.iter().filter(|variable| variable.is_boxed()) {
+        this.emit(Instruction::Undefine(variable.slot()));
+        this.emit(Instruction::Cell(variable.slot()));
+      }
+
+      this.sequence(expressions, position);
+    });
+  }
+
+  fn branch(&mut self, test: Expression) -> Vec<Jump> {
+    let Expression { kind, span } = test;
+
+    self.spanned(span, |this| match kind {
+      ExpressionKind::And(expressions) if !expressions.is_empty() => {
+        expressions
+          .into_iter()
+          .flat_map(|expression| this.branch(expression))
+          .collect()
+      }
+      ExpressionKind::Binary {
+        left,
+        operator,
+        right,
+      } => {
+        let (left, right) = this.temporary(|this| this.operands(*left, *right));
+
+        vec![this.jump(Instruction::JumpUnless {
+          left,
+          operator,
+          right,
+          target: Address::UNPATCHED,
+        })]
+      }
+      ExpressionKind::Or(mut expressions) if !expressions.is_empty() => {
+        let last = expressions.pop().unwrap();
+
+        let mut ends = Vec::new();
+
+        for expression in expressions {
+          let failures = this.branch(expression);
+          ends.push(this.jump(Instruction::Jump(Address::UNPATCHED)));
+          this.patch_all(failures);
+        }
+
+        let failures = this.branch(last);
+
+        this.patch_all(ends);
+
+        failures
+      }
+      ExpressionKind::Intrinsic {
+        mut arguments,
+        intrinsic: Intrinsic::Not,
+      } => {
+        let failures = this.branch(arguments.pop().unwrap());
+
+        let end = this.jump(Instruction::Jump(Address::UNPATCHED));
+
+        this.patch_all(failures);
+
+        vec![end]
+      }
+      kind => {
+        let operand =
+          this.temporary(|this| this.operand(Expression { kind, span }));
+
+        vec![this.jump_if_false(operand)]
+      }
+    })
+  }
+
+  fn call(
+    &mut self,
+    arguments: Vec<(Argument, Expression)>,
+    function: Expression,
+    position: Position,
+  ) {
+    if let ExpressionKind::Variable(variable) = &function.kind
+      && let Some((_, start, slots)) = self
+        .loops
+        .iter()
+        .find(|(other, _, _)| Rc::ptr_eq(other, variable))
+        .cloned()
+    {
+      let arguments = arguments
+        .into_iter()
+        .map(|(_, argument)| argument)
+        .collect();
+
+      self.assign_all(arguments, &slots);
+      self.emit(Instruction::Loop(start));
+
+      return;
+    }
+
+    self.expression(function, Position::Value);
+
+    let count = arguments.len();
+
+    let shape = self.arguments(arguments, None);
+
+    let simple = self.calls[shape].is_simple();
+
+    if simple {
+      self.calls.pop();
+    }
+
+    self.emit(match (simple, position) {
+      (false, Position::Value) => Instruction::CallWith(shape),
+      (false, Position::Tail) => Instruction::TailCallWith(shape),
+      (true, Position::Value) => Instruction::Call(count),
+      (true, Position::Tail) => Instruction::TailCall(count),
+    });
+  }
+
   fn captured(&self, variable: &Rc<Variable>) -> Option<CaptureId> {
     self
       .captures
       .position(|capture| Rc::ptr_eq(capture, variable))
   }
 
+  fn catch(&mut self, body: Expression, arms: Vec<(Pattern, Expression)>) {
+    if arms.is_empty() {
+      self.expression(body, Position::Value);
+      return;
+    }
+
+    self.temporary(|this| {
+      let handler = this.jump(Instruction::Handler(Address::UNPATCHED));
+
+      this.expression(body, Position::Value);
+
+      this.emit(Instruction::EndHandler);
+
+      let end = this.jump(Instruction::Jump(Address::UNPATCHED));
+
+      this.patch(handler);
+
+      let slot = this.slot();
+
+      this.emit(Instruction::Store(slot));
+
+      let ends = this.arms(arms, slot, Position::Value);
+
+      this.emit(Instruction::Load(slot));
+      this.emit(Instruction::Raise);
+      this.patch_all(ends);
+      this.patch(end);
+    });
+  }
+
+  fn closure(&mut self, lambda: Lambda) {
+    let captures = self.closure_captures(&lambda.captures);
+
+    let prototype = Self::prototype(
+      self.environment,
+      lambda,
+      captures,
+      &self.script,
+      Position::Tail,
+    );
+
+    self.emit(Instruction::Closure(prototype));
+  }
+
+  fn closure_captures(
+    &self,
+    captures: &[Rc<Variable>],
+  ) -> Table<CaptureId, Capture> {
+    captures
+      .iter()
+      .map(|variable| match self.captured(variable) {
+        Some(capture) => Capture::Capture(capture),
+        None => Capture::Slot(variable.slot()),
+      })
+      .collect()
+  }
+
+  fn conditional(
+    &mut self,
+    test: Expression,
+    then: Expression,
+    otherwise: Expression,
+    position: Position,
+  ) {
+    let failures = self.branch(test);
+
+    let end = self.finish(then, position);
+
+    self.patch_all(failures);
+    let other = self.finish(otherwise, position);
+
+    self.patch_all(end.into_iter().chain(other).collect());
+  }
+
   fn constant(&mut self, literal: &Literal) {
     let constant = self.environment.constant(literal);
 
     self.emit(Instruction::Constant(constant));
+  }
+
+  fn declare(&mut self, variables: &[Rc<Variable>]) {
+    for variable in variables {
+      let slot = self.slot();
+
+      variable.slot.set(Some(slot));
+    }
   }
 
   fn define(&mut self, index: GlobalId, once: bool, value: Expression) {
@@ -54,6 +417,24 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
 
     self.constant(&Literal::Nil);
+  }
+
+  fn destructure(&mut self, pattern: Pattern, slot: Slot) {
+    let mut failures = Vec::new();
+
+    self.pattern(pattern, slot, &mut failures);
+
+    if failures.is_empty() {
+      return;
+    }
+
+    let end = self.jump(Instruction::Jump(Address::UNPATCHED));
+
+    self.patch_all(failures);
+
+    self.emit(Instruction::NoMatch(slot));
+
+    self.patch(end);
   }
 
   fn effect(&mut self, expression: Expression) {
@@ -325,6 +706,44 @@ impl<'a, E: Environment> Generator<'a, E> {
     }
   }
 
+  fn finally(
+    &mut self,
+    body: Expression,
+    arms: Vec<(Pattern, Expression)>,
+    finally: Expression,
+  ) {
+    self.temporary(|this| {
+      let failed = this.slot();
+
+      let result = this.slot();
+
+      let handler = this.jump(Instruction::Handler(Address::UNPATCHED));
+
+      this.catch(body, arms);
+
+      this.emit(Instruction::EndHandler);
+      this.emit(Instruction::Store(result));
+      this.constant(&Literal::Boolean(false));
+
+      let start = this.jump(Instruction::Jump(Address::UNPATCHED));
+
+      this.patch(handler);
+      this.emit(Instruction::Store(result));
+      this.constant(&Literal::Boolean(true));
+      this.patch(start);
+      this.emit(Instruction::Store(failed));
+      this.expression(finally, Position::Value);
+      this.emit(Instruction::Pop);
+      this.emit(Instruction::Load(result));
+      this.emit(Instruction::Load(failed));
+
+      let end = this.jump_if_false(Operand::Stack);
+
+      this.emit(Instruction::Raise);
+      this.patch(end);
+    });
+  }
+
   fn finish(
     &mut self,
     expression: Expression,
@@ -359,6 +778,69 @@ impl<'a, E: Environment> Generator<'a, E> {
     None
   }
 
+  fn fold(
+    &mut self,
+    arguments: Vec<Expression>,
+    operator: Operator,
+    to: Target,
+  ) {
+    self.temporary(|this| {
+      let mut terms = arguments
+        .into_iter()
+        .map(|argument| this.term(argument))
+        .collect::<Vec<Term>>();
+
+      let last = terms.pop().unwrap();
+
+      let total = this.slot();
+
+      let mut terms = terms.into_iter();
+
+      let mut left = terms.next().unwrap();
+
+      for right in terms {
+        let to = Short::new(total).map_or(Target::Stack, Target::Local);
+
+        this.step(left, operator, right, to);
+
+        if let Target::Stack = to {
+          this.emit(Instruction::Store(total));
+        }
+
+        left = Term::Slot(total);
+      }
+
+      this.step(left, operator, last, to);
+    });
+  }
+
+  fn for_loop(&mut self, pattern: Pattern, list: Expression, body: Expression) {
+    self.temporary(|this| {
+      this.expression(list, Position::Value);
+
+      let rest = this.slot();
+
+      this.emit(Instruction::Store(rest));
+
+      this.declare(&pattern.variables());
+
+      let start = this.code.next();
+
+      this.emit(Instruction::Load(rest));
+
+      let end = this.jump(Instruction::Iterate(Address::UNPATCHED));
+
+      let first = this.slot();
+
+      this.emit(Instruction::Store(first));
+      this.emit(Instruction::Store(rest));
+      this.destructure(pattern, first);
+      this.effect(body);
+      this.emit(Instruction::Loop(start));
+      this.patch(end);
+    });
+  }
+
   pub(crate) fn generate(
     environment: &'a mut E,
     lambda: Lambda,
@@ -371,6 +853,547 @@ impl<'a, E: Environment> Generator<'a, E> {
       script,
       Position::Value,
     )
+  }
+
+  fn inline(&mut self, named: NamedLoop, position: Position) {
+    let NamedLoop {
+      arguments,
+      lambda,
+      variable,
+      ..
+    } = named;
+
+    self.temporary(|this| {
+      let slots = arguments
+        .into_iter()
+        .map(|argument| {
+          let slot = this.next;
+
+          this.assign(argument, slot);
+          this.slot()
+        })
+        .collect::<Vec<Slot>>();
+
+      this.loops.push((variable, this.code.next(), slots.clone()));
+
+      for (pattern, slot) in lambda.positional.into_iter().zip(slots) {
+        this.parameter(pattern, slot);
+      }
+
+      this.expression(*lambda.body, position);
+
+      this.loops.pop();
+    });
+  }
+
+  fn intrinsic(
+    &mut self,
+    arguments: Vec<Expression>,
+    intrinsic: Intrinsic,
+    to: Target,
+  ) {
+    let (left, right) = self.temporary(|this| {
+      let mut arguments = arguments.into_iter();
+
+      let left = arguments.next().unwrap();
+
+      if let Some(right) = arguments.next() {
+        this.operands(left, right)
+      } else {
+        let operand = this.operand(left);
+        (operand, operand)
+      }
+    });
+
+    self.emit(Instruction::Intrinsic {
+      intrinsic,
+      left,
+      right,
+      to,
+    });
+  }
+
+  fn invoke(
+    &mut self,
+    arguments: Vec<(Argument, Expression)>,
+    name: NameId,
+    object: Expression,
+    position: Position,
+  ) {
+    self.expression(object, Position::Value);
+
+    let shape = self.arguments(arguments, Some(name));
+
+    self.emit(if position == Position::Tail {
+      Instruction::TailInvoke(shape)
+    } else {
+      Instruction::Invoke(shape)
+    });
+  }
+
+  fn is_local(&self, variable: &Rc<Variable>) -> bool {
+    !variable.is_boxed() && self.captured(variable).is_none()
+  }
+
+  fn jump(&mut self, instruction: Instruction) -> Jump {
+    Jump::new(self.push(instruction))
+  }
+
+  fn jump_if_false(&mut self, operand: Operand) -> Jump {
+    self.jump(Instruction::JumpIfFalse {
+      operand,
+      target: Address::UNPATCHED,
+    })
+  }
+
+  fn label(&mut self, label: LabelParameter, slot: Slot) {
+    if let Some(default) = label.default {
+      self.emit(Instruction::Supplied(slot));
+
+      let missing = self.jump_if_false(Operand::Stack);
+
+      let end = self.jump(Instruction::Jump(Address::UNPATCHED));
+
+      self.patch(missing);
+      self.expression(default, Position::Value);
+      self.emit(Instruction::Store(slot));
+      self.patch(end);
+    }
+
+    self.parameter(Pattern::Variable(label.variable), slot);
+  }
+
+  fn let_form(
+    &mut self,
+    bindings: Vec<(Pattern, Expression)>,
+    body: Expression,
+    position: Position,
+  ) {
+    self.temporary(|this| {
+      for (pattern, value) in bindings {
+        if let Pattern::Variable(variable) = &pattern
+          && !variable.is_boxed()
+        {
+          let slot = this.next;
+
+          this.assign(value, slot);
+          this.declare(slice::from_ref(variable));
+          this.live(variable);
+
+          continue;
+        }
+
+        this.expression(value, Position::Value);
+        this.declare(&pattern.variables());
+        this.bind(pattern);
+      }
+
+      this.expression(body, position);
+    });
+  }
+
+  fn list(&mut self, items: Vec<(Argument, Expression)>) {
+    let count = items.len();
+
+    let shape = self.arguments(items, None);
+
+    if self.calls[shape].is_simple() {
+      self.calls.pop();
+      self.emit(Instruction::List(count));
+    } else {
+      self.emit(Instruction::ListWith(shape));
+    }
+  }
+
+  fn list_pattern(
+    &mut self,
+    items: Vec<Pattern>,
+    rest: Option<Box<Pattern>>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    let list = if items.is_empty() {
+      if rest.is_some() {
+        self.emit(Instruction::Load(slot));
+        self.emit(Instruction::IsList);
+        failures.push(self.jump_if_false(Operand::Stack));
+      }
+
+      slot
+    } else {
+      let list = self.slot();
+
+      self.emit(Instruction::Load(slot));
+      self.emit(Instruction::Store(list));
+
+      list
+    };
+
+    for item in items {
+      let first = match &item {
+        Pattern::Variable(variable) if !variable.is_boxed() => variable.slot(),
+        _ => self.slot(),
+      };
+
+      failures.push(self.jump(Instruction::Split {
+        first,
+        list,
+        target: Address::UNPATCHED,
+      }));
+
+      match item {
+        Pattern::Variable(variable) if !variable.is_boxed() => {
+          self.live(&variable);
+        }
+        item => self.pattern(item, first, failures),
+      }
+    }
+
+    let rest = rest.map_or_else(
+      || Pattern::Constant(Literal::List(Vec::new())),
+      |rest| *rest,
+    );
+
+    self.pattern(rest, list, failures);
+  }
+
+  fn live(&mut self, variable: &Rc<Variable>) {
+    if !self
+      .live
+      .iter()
+      .any(|(other, _)| Rc::ptr_eq(other, variable))
+    {
+      self.live.push((variable.clone(), self.code.next()));
+    }
+  }
+
+  fn load(&mut self, variable: &Rc<Variable>) {
+    let instruction = match self.captured(variable) {
+      Some(capture) => Instruction::Capture(capture),
+      None => Instruction::Load(variable.slot()),
+    };
+
+    self.emit(instruction);
+
+    if variable.is_boxed() {
+      self.emit(Instruction::Unbox(variable.name));
+    }
+  }
+
+  fn local(&mut self, slot: Slot) -> Operand {
+    if let Some(slot) = Short::new(slot) {
+      Operand::Local(slot)
+    } else {
+      self.emit(Instruction::Load(slot));
+      Operand::Stack
+    }
+  }
+
+  fn logical(
+    &mut self,
+    expressions: Vec<Expression>,
+    connective: Connective,
+    position: Position,
+  ) {
+    let mut ends = Vec::new();
+
+    let count = expressions.len();
+
+    if count == 0 {
+      self.constant(&Literal::Boolean(connective == Connective::And));
+    }
+
+    for (i, expression) in expressions.into_iter().enumerate() {
+      let last = i + 1 == count;
+
+      self
+        .expression(expression, if last { position } else { Position::Value });
+
+      if last {
+        break;
+      }
+
+      self.emit(Instruction::Duplicate);
+
+      let test = self.jump_if_false(Operand::Stack);
+
+      if connective == Connective::And {
+        ends.push(test);
+      } else {
+        ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
+        self.patch(test);
+      }
+
+      self.emit(Instruction::Pop);
+    }
+
+    self.patch_all(ends);
+  }
+
+  fn map_pattern(
+    &mut self,
+    entries: Vec<(Literal, Pattern)>,
+    rest: Option<Box<Pattern>>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    self.emit(Instruction::Load(slot));
+    self.emit(Instruction::IsMap);
+    failures.push(self.jump_if_false(Operand::Stack));
+
+    let mut keys = Vec::new();
+
+    for (key, pattern) in entries {
+      keys.push(MapEntry::Key(self.environment.constant(&key)));
+
+      self.emit(Instruction::Load(slot));
+      self.constant(&key);
+      failures.push(self.jump(Instruction::Find(Address::UNPATCHED)));
+      self.subpattern(pattern, failures);
+    }
+
+    if let Some(rest) = rest {
+      let keys = self.entries.push(keys);
+
+      self.emit(Instruction::Load(slot));
+      self.emit(Instruction::Without(keys));
+      self.subpattern(*rest, failures);
+    }
+  }
+
+  fn match_form(
+    &mut self,
+    arms: Vec<(Pattern, Expression)>,
+    value: Expression,
+    position: Position,
+  ) {
+    self.temporary(|this| {
+      this.expression(value, Position::Value);
+
+      let slot = this.slot();
+
+      this.emit(Instruction::Store(slot));
+
+      let ends = this.arms(arms, slot, position);
+
+      this.emit(Instruction::NoMatch(slot));
+
+      this.patch_all(ends);
+    });
+  }
+
+  fn named(&mut self, named: NamedLoop, position: Position) {
+    if named.is_inline() {
+      self.inline(named, position);
+      return;
+    }
+
+    let NamedLoop {
+      arguments,
+      lambda,
+      variable,
+      ..
+    } = named;
+
+    let expression = |kind| Expression {
+      kind,
+      span: self.span,
+    };
+
+    let block = ExpressionKind::Block {
+      expressions: vec![
+        expression(ExpressionKind::Bind {
+          pattern: Pattern::Variable(variable.clone()),
+          value: expression(ExpressionKind::Lambda(lambda)).into(),
+        }),
+        expression(ExpressionKind::Call {
+          arguments: arguments
+            .into_iter()
+            .map(|argument| (Argument::Positional, argument))
+            .collect(),
+          function: expression(ExpressionKind::Variable(variable.clone()))
+            .into(),
+        }),
+      ],
+      variables: vec![variable],
+    };
+
+    self.expression_kind(block, position);
+  }
+
+  fn operand(&mut self, expression: Expression) -> Operand {
+    match expression.kind {
+      ExpressionKind::Constant(literal) => {
+        let constant = self.environment.constant(&literal);
+
+        self.operand_constant(constant)
+      }
+      ExpressionKind::Variable(variable) if self.is_local(&variable) => {
+        self.local(variable.slot())
+      }
+      ExpressionKind::Binary { .. }
+      | ExpressionKind::Fold { .. }
+      | ExpressionKind::Intrinsic { .. }
+        if Short::new(self.next).is_some() =>
+      {
+        let slot = self.next;
+
+        self.assign(expression, slot);
+
+        self.slot();
+
+        self.local(slot)
+      }
+      _ => {
+        self.expression(expression, Position::Value);
+        Operand::Stack
+      }
+    }
+  }
+
+  fn operand_constant(&mut self, constant: ConstantId) -> Operand {
+    if let Some(constant) = Short::new(constant) {
+      Operand::Constant(constant)
+    } else {
+      self.emit(Instruction::Constant(constant));
+      Operand::Stack
+    }
+  }
+
+  fn operands(
+    &mut self,
+    left: Expression,
+    right: Expression,
+  ) -> (Operand, Operand) {
+    let simple = match &right.kind {
+      ExpressionKind::Constant(_) => true,
+      ExpressionKind::Variable(variable) => self.is_local(variable),
+      _ => false,
+    } && self.next.index() < Self::MAX_OPERAND;
+
+    let direct = match &left.kind {
+      ExpressionKind::Variable(variable) => !variable.assigned.get(),
+      _ => true,
+    } && self.next.index() < Self::MAX_OPERAND;
+
+    let left = if simple || direct {
+      self.operand(left)
+    } else {
+      self.expression(left, Position::Value);
+      Operand::Stack
+    };
+
+    (left, self.operand(right))
+  }
+
+  fn or_pattern(
+    &mut self,
+    patterns: Vec<Pattern>,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    let count = patterns.len();
+
+    let mut ends = Vec::new();
+
+    for (i, pattern) in patterns.into_iter().enumerate() {
+      if i + 1 == count {
+        self.pattern(pattern, slot, failures);
+      } else {
+        let mut failures = Vec::new();
+
+        self.pattern(pattern, slot, &mut failures);
+
+        ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
+
+        self.patch_all(failures);
+      }
+    }
+
+    self.patch_all(ends);
+  }
+
+  fn parameter(&mut self, pattern: Pattern, slot: Slot) {
+    if let Pattern::Variable(variable) = pattern {
+      variable.slot.set(Some(slot));
+
+      if variable.is_boxed() {
+        self.emit(Instruction::Cell(slot));
+      }
+
+      self.live(&variable);
+
+      return;
+    }
+
+    self.declare(&pattern.variables());
+
+    self.destructure(pattern, slot);
+  }
+
+  fn patch(&mut self, jump: Jump) {
+    let end = self.code.next();
+
+    *self.code[jump.address()].target_mut().unwrap() = end;
+  }
+
+  fn patch_all(&mut self, jumps: Vec<Jump>) {
+    for jump in jumps {
+      self.patch(jump);
+    }
+  }
+
+  fn pattern(
+    &mut self,
+    pattern: Pattern,
+    slot: Slot,
+    failures: &mut Vec<Jump>,
+  ) {
+    match pattern {
+      Pattern::Any => {}
+      Pattern::Constant(literal) => {
+        let left = self.local(slot);
+
+        let constant = self.environment.constant(&literal);
+
+        let right = self.operand_constant(constant);
+
+        failures.push(self.jump(Instruction::JumpUnless {
+          left,
+          operator: Operator::Equal,
+          right,
+          target: Address::UNPATCHED,
+        }));
+      }
+      Pattern::Guard { pattern, test } => {
+        self.pattern(*pattern, slot, failures);
+        failures.extend(self.branch(*test));
+      }
+      Pattern::Instance { fields, structure } => {
+        self.emit(Instruction::Load(slot));
+        self.emit(Instruction::Test(structure));
+        failures.push(self.jump_if_false(Operand::Stack));
+
+        for (index, pattern) in fields {
+          self.emit(Instruction::Load(slot));
+          self.emit(Instruction::Field(index));
+          self.subpattern(pattern, failures);
+        }
+      }
+      Pattern::List { items, rest } => {
+        self.list_pattern(items, rest, slot, failures);
+      }
+      Pattern::Map { entries, rest } => {
+        self.map_pattern(entries, rest, slot, failures);
+      }
+      Pattern::Or(patterns) => {
+        self.or_pattern(patterns, slot, failures);
+      }
+      Pattern::Variable(variable) => {
+        self.emit(Instruction::Load(slot));
+        self.store(&variable);
+      }
+    }
   }
 
   fn prototype(
@@ -481,6 +1504,22 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.code.push(instruction)
   }
 
+  fn release(&mut self, next: Slot) {
+    let end = self.code.next();
+
+    self.variables.extend(
+      self
+        .live
+        .extract_if(.., |(variable, _)| variable.slot().index() >= next.index())
+        .map(|(variable, start)| Local {
+          end,
+          name: variable.name,
+          slot: variable.slot(),
+          start,
+        }),
+    );
+  }
+
   fn sequence(&mut self, expressions: Vec<Expression>, position: Position) {
     let count = expressions.len();
 
@@ -518,6 +1557,44 @@ impl<'a, E: Environment> Generator<'a, E> {
     value
   }
 
+  fn step(&mut self, left: Term, operator: Operator, right: Term, to: Target) {
+    let left = self.term_operand(left);
+    let right = self.term_operand(right);
+
+    self.emit(Instruction::Binary {
+      left,
+      operator,
+      right,
+      to,
+    });
+  }
+
+  fn store(&mut self, variable: &Rc<Variable>) {
+    let slot = variable.slot();
+
+    if variable.is_boxed() && variable.hoisted {
+      self.emit(Instruction::StoreCell(slot));
+      self.live(variable);
+      return;
+    }
+
+    self.emit(Instruction::Store(slot));
+
+    if variable.is_boxed() {
+      self.emit(Instruction::Cell(slot));
+    }
+
+    self.live(variable);
+  }
+
+  fn subpattern(&mut self, pattern: Pattern, failures: &mut Vec<Jump>) {
+    let slot = self.slot();
+
+    self.emit(Instruction::Store(slot));
+
+    grow(|| self.pattern(pattern, slot, failures));
+  }
+
   fn temporary<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
     let next = self.next;
 
@@ -528,5 +1605,32 @@ impl<'a, E: Environment> Generator<'a, E> {
     self.next = next;
 
     value
+  }
+
+  fn term(&mut self, expression: Expression) -> Term {
+    match &expression.kind {
+      ExpressionKind::Constant(literal) => {
+        Term::Constant(self.environment.constant(literal))
+      }
+      ExpressionKind::Variable(variable)
+        if !variable.assigned.get() && self.is_local(variable) =>
+      {
+        Term::Slot(variable.slot())
+      }
+      _ => {
+        let slot = self.next;
+
+        self.assign(expression, slot);
+
+        Term::Slot(self.slot())
+      }
+    }
+  }
+
+  fn term_operand(&mut self, term: Term) -> Operand {
+    match term {
+      Term::Constant(constant) => self.operand_constant(constant),
+      Term::Slot(slot) => self.local(slot),
+    }
   }
 }
