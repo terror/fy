@@ -10,8 +10,8 @@ impl Compiler<'_> {
 
   fn are_integers(&mut self, left: Value, right: Value) -> Value {
     match (
-      self.integers.contains_key(&left),
-      self.integers.contains_key(&right),
+      self.integers.contains(&left),
+      self.integers.contains(&right),
     ) {
       (false, true) => self.is_tagged(left, self.layout.integer),
       (true, false) => self.is_tagged(right, self.layout.integer),
@@ -24,16 +24,12 @@ impl Compiler<'_> {
     }
   }
 
-  pub(super) fn binary(
+  pub(super) fn arithmetic(
     &mut self,
     operator: Operator,
     left: Value,
     right: Value,
   ) -> Value {
-    if let Some(condition) = self.compare(operator, left, right) {
-      return self.boolean(condition);
-    }
-
     if operator == Operator::Divide
       || Self::has_floats(operator)
         && (self.floats.contains_key(&left) || self.floats.contains_key(&right))
@@ -41,7 +37,11 @@ impl Compiler<'_> {
       let left = self.widen(left);
       let right = self.widen(right);
 
-      return self.float(operator, left, right);
+      let (boxed, value) = self.float(operator, left, right);
+
+      self.floats.insert(boxed, value);
+
+      return boxed;
     }
 
     let done = self.block();
@@ -58,8 +58,6 @@ impl Compiler<'_> {
 
     self.branch(condition, integers, other);
 
-    let known = (self.floats.clone(), self.integers.clone());
-
     self.continue_in(integers);
 
     let value = self.integer(operator, left, right, slow);
@@ -67,8 +65,6 @@ impl Compiler<'_> {
     self.builder.ins().jump(done, &[value.into()]);
 
     self.continue_in(other);
-
-    (self.floats, self.integers) = known.clone();
 
     if Self::has_floats(operator) {
       let floats = self.block();
@@ -78,12 +74,11 @@ impl Compiler<'_> {
       self.branch(condition, floats, slow);
       self.continue_in(floats);
 
-      let left = self.unboxed(left);
-      let right = self.unboxed(right);
+      let [left, right] = [left, right].map(|value| self.unboxed(value));
 
-      let value = self.float(operator, left, right);
+      let (boxed, _) = self.float(operator, left, right);
 
-      self.builder.ins().jump(done, &[value.into()]);
+      self.builder.ins().jump(done, &[boxed.into()]);
     } else {
       self.builder.ins().jump(slow, &[]);
     }
@@ -94,45 +89,35 @@ impl Compiler<'_> {
 
     self.builder.ins().jump(done, &[value.into()]);
 
-    (self.floats, self.integers) = known;
-
     self.continue_in(done);
 
     result
   }
 
-  pub(super) fn compare(
+  pub(super) fn binary(
     &mut self,
     operator: Operator,
     left: Value,
     right: Value,
-  ) -> Option<Value> {
-    let (float, integer) = match operator {
-      Operator::Equal => (None, IntCC::Equal),
-      Operator::Greater => {
-        (Some(FloatCC::GreaterThan), IntCC::SignedGreaterThan)
-      }
-      Operator::GreaterOrEqual => (
-        Some(FloatCC::GreaterThanOrEqual),
-        IntCC::SignedGreaterThanOrEqual,
-      ),
-      Operator::Less => (Some(FloatCC::LessThan), IntCC::SignedLessThan),
-      Operator::LessOrEqual => {
-        (Some(FloatCC::LessThanOrEqual), IntCC::SignedLessThanOrEqual)
-      }
-      Operator::Add
-      | Operator::Divide
-      | Operator::Multiply
-      | Operator::Quotient
-      | Operator::Remainder
-      | Operator::Subtract => return None,
-    };
+  ) -> Value {
+    if let Some(comparison) = Comparison::new(operator) {
+      let condition = self.compare(comparison, left, right);
+      self.boolean(condition)
+    } else {
+      self.arithmetic(operator, left, right)
+    }
+  }
 
-    if operator == Operator::Equal
-      && (self.immediates.contains_key(&left)
-        || self.immediates.contains_key(&right))
+  pub(super) fn compare(
+    &mut self,
+    comparison: Comparison,
+    left: Value,
+    right: Value,
+  ) -> Value {
+    if comparison == Comparison::Equal
+      && (self.immediates.contains(&left) || self.immediates.contains(&right))
     {
-      return Some(self.builder.ins().icmp(IntCC::Equal, left, right));
+      return self.builder.ins().icmp(IntCC::Equal, left, right);
     }
 
     let done = self.block();
@@ -152,13 +137,17 @@ impl Compiler<'_> {
     let shifted =
       [left, right].map(|value| self.builder.ins().ishl_imm_u(value, 16));
 
-    let condition = self.builder.ins().icmp(integer, shifted[0], shifted[1]);
+    let condition =
+      self
+        .builder
+        .ins()
+        .icmp(comparison.integer(), shifted[0], shifted[1]);
 
     self.builder.ins().jump(done, &[condition.into()]);
 
     self.continue_in(other);
 
-    if let Some(float) = float {
+    if let Some(float) = comparison.float() {
       let floats = self.block();
 
       let condition = self.are_floats(left, right);
@@ -166,9 +155,7 @@ impl Compiler<'_> {
       self.branch(condition, floats, slow);
       self.continue_in(floats);
 
-      let [left, right] = [left, right].map(|value| {
-        self.builder.ins().bitcast(F64, MemFlagsData::new(), value)
-      });
+      let [left, right] = [left, right].map(|value| self.unboxed(value));
 
       let condition = self.builder.ins().fcmp(float, left, right);
 
@@ -187,10 +174,15 @@ impl Compiler<'_> {
 
     self.continue_in(done);
 
-    Some(result)
+    result
   }
 
-  fn float(&mut self, operator: Operator, left: Value, right: Value) -> Value {
+  fn float(
+    &mut self,
+    operator: Operator,
+    left: Value,
+    right: Value,
+  ) -> (Value, Value) {
     let value = match operator {
       Operator::Add => self.builder.ins().fadd(left, right),
       Operator::Divide => {
@@ -213,11 +205,7 @@ impl Compiler<'_> {
 
     let nan = self.immediate(self.layout.nan);
 
-    let boxed = self.builder.ins().select(ordered, bits, nan);
-
-    self.floats.insert(boxed, value);
-
-    boxed
+    (self.builder.ins().select(ordered, bits, nan), value)
   }
 
   fn has_floats(operator: Operator) -> bool {
@@ -300,18 +288,6 @@ impl Compiler<'_> {
       .icmp(IntCC::UnsignedLessThan, value, limit)
   }
 
-  pub(super) fn shifted(&mut self, value: Value) -> Value {
-    if let Some(shifted) = self.integers.get(&value) {
-      return *shifted;
-    }
-
-    let shifted = self.builder.ins().ishl_imm_u(value, 16);
-
-    self.integers.insert(value, shifted);
-
-    shifted
-  }
-
   fn tagged(&mut self, shifted: Value) -> Value {
     let payload = self.builder.ins().ushr_imm_u(shifted, 16);
 
@@ -321,20 +297,12 @@ impl Compiler<'_> {
   }
 
   pub(super) fn unboxed(&mut self, value: Value) -> Value {
-    if let Some(float) = self.floats.get(&value) {
-      return *float;
-    }
-
-    let float = self.builder.ins().bitcast(F64, MemFlagsData::new(), value);
-
-    self.floats.insert(value, float);
-
-    float
+    self.builder.ins().bitcast(F64, MemFlagsData::new(), value)
   }
 
   fn widen(&mut self, value: Value) -> Value {
-    if self.floats.contains_key(&value) {
-      return self.unboxed(value);
+    if let Some(float) = self.floats.get(&value) {
+      return *float;
     }
 
     let done = self.block();
@@ -350,7 +318,7 @@ impl Compiler<'_> {
 
     self.continue_in(float);
 
-    let unboxed = self.builder.ins().bitcast(F64, MemFlagsData::new(), value);
+    let unboxed = self.unboxed(value);
 
     self.builder.ins().jump(done, &[unboxed.into()]);
 

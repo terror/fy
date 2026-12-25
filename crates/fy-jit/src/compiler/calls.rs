@@ -1,10 +1,6 @@
 use super::*;
 
 impl Compiler<'_> {
-  fn bytes(index: usize) -> i32 {
-    i32::try_from(index * size_of::<u64>()).unwrap()
-  }
-
   pub(super) fn call(&mut self, count: usize) {
     let entry = self.callee(count);
 
@@ -13,7 +9,7 @@ impl Compiler<'_> {
     let base = self
       .builder
       .ins()
-      .iadd_imm_s(self.base, i64::from(Self::bytes(first)));
+      .iadd_imm_s(self.base, i64::from(Self::word_offset(first)));
 
     let code = self.check(entry, base);
 
@@ -39,12 +35,7 @@ impl Compiler<'_> {
       (offset_of!(Frame, position), position),
       (offset_of!(Frame, prototype), prototype),
     ] {
-      self.builder.ins().store(
-        MemFlagsData::trusted(),
-        value,
-        frame,
-        i32::try_from(offset).unwrap(),
-      );
+      self.store_at(value, frame, Self::offset(offset));
     }
 
     let length = self.builder.ins().iadd_imm_s(length, 1);
@@ -88,7 +79,8 @@ impl Compiler<'_> {
 
     let entry = self.entry(entries, prototype);
 
-    let parameters = self.member(entry, offset_of!(Entry, parameters));
+    let parameters =
+      self.load_at(entry, Self::offset(offset_of!(Entry, parameters)));
 
     let count = self.word(count);
 
@@ -102,7 +94,7 @@ impl Compiler<'_> {
   fn check(&mut self, entry: Value, base: Value) -> Value {
     let index = self.index(base);
     let limit = self.field(offset_of!(Context, roots_limit));
-    let size = self.member(entry, offset_of!(Entry, size));
+    let size = self.load_at(entry, Self::offset(offset_of!(Entry, size)));
 
     let end = self.builder.ins().iadd(index, size);
 
@@ -110,7 +102,7 @@ impl Compiler<'_> {
 
     self.guard(fits);
 
-    self.member(entry, offset_of!(Entry, code))
+    self.load_at(entry, Self::offset(offset_of!(Entry, code)))
   }
 
   fn entry(&mut self, entries: Value, prototype: Value) -> Value {
@@ -140,20 +132,8 @@ impl Compiler<'_> {
       .iconst(I32, i64::try_from(value).unwrap())
   }
 
-  fn member(&mut self, pointer: Value, offset: usize) -> Value {
-    self.builder.ins().load(
-      I64,
-      MemFlagsData::trusted(),
-      pointer,
-      i32::try_from(offset).unwrap(),
-    )
-  }
-
   pub(super) fn return_value(&mut self, value: Value) {
-    self
-      .builder
-      .ins()
-      .store(MemFlagsData::trusted(), value, self.base, -8);
+    self.store_at(value, self.base, Self::CALLEE);
 
     let height = self.index(self.base);
 
@@ -185,7 +165,7 @@ impl Compiler<'_> {
 
     let frame = self.frame(length);
 
-    let base = self.member(frame, offset_of!(Frame, base));
+    let base = self.load_at(frame, Self::offset(offset_of!(Frame, base)));
 
     let [position, prototype] =
       [offset_of!(Frame, position), offset_of!(Frame, prototype)].map(
@@ -193,7 +173,7 @@ impl Compiler<'_> {
           self.builder.ins().uload32(
             MemFlagsData::trusted(),
             frame,
-            i32::try_from(offset).unwrap(),
+            Self::offset(offset),
           )
         },
       );
@@ -225,7 +205,7 @@ impl Compiler<'_> {
 
     let entry = self.entry(entries, prototype);
 
-    let code = self.member(entry, offset_of!(Entry, code));
+    let code = self.load_at(entry, Self::offset(offset_of!(Entry, code)));
 
     self.branch(code, compiled, interpreted);
 
@@ -250,12 +230,7 @@ impl Compiler<'_> {
       .collect::<Vec<Value>>();
 
     for (index, value) in values.into_iter().enumerate() {
-      self.builder.ins().store(
-        MemFlagsData::trusted(),
-        value,
-        self.base,
-        Self::bytes(index) - Self::bytes(1),
-      );
+      self.store_at(value, self.base, Self::CALLEE + Self::word_offset(index));
     }
 
     let start = self.word(0);
@@ -265,7 +240,7 @@ impl Compiler<'_> {
 
   fn transfer(&mut self, code: Value, base: Value, position: Value) {
     self.builder.ins().return_call_indirect(
-      self.signature.unwrap(),
+      self.signature,
       code,
       &[self.context, base, position],
     );

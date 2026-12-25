@@ -16,16 +16,16 @@ pub(crate) struct Compiler<'a> {
   height: usize,
   heights: &'a BTreeMap<Address, usize>,
   id: PrototypeId,
-  immediates: HashMap<Value, u64>,
-  integers: HashMap<Value, Value>,
+  immediates: HashSet<Value>,
+  integers: HashSet<Value>,
   layout: Layout,
   leaf: *const u8,
-  leaf_signature: Option<SigRef>,
+  leaf_signature: SigRef,
   prototype: &'a Prototype,
   resume: Value,
   resumes: BTreeSet<Address>,
   saved: HashMap<usize, Value>,
-  signature: Option<SigRef>,
+  signature: SigRef,
   stubs: BTreeMap<Address, Block>,
   targets: BTreeSet<Address>,
   variables: Vec<Variable>,
@@ -340,11 +340,14 @@ impl<'a> Compiler<'a> {
         let right = self.operand(right);
         let left = self.operand(left);
 
-        if let Some(condition) = self.compare(operator, left, right) {
-          self.unless(condition, target);
+        let condition = if let Some(comparison) = Comparison::new(operator) {
+          self.compare(comparison, left, right)
         } else {
-          self.binary(operator, left, right);
-        }
+          let value = self.arithmetic(operator, left, right);
+          self.is_truthy(value)
+        };
+
+        self.unless(condition, target);
       }
       Instruction::Load(slot) => {
         let value = self.read(slot);
@@ -508,13 +511,23 @@ impl<'a> Compiler<'a> {
 
   pub(crate) fn new(
     mut builder: FunctionBuilder<'a>,
-    id: PrototypeId,
-    prototype: &'a Prototype,
-    heights: &'a BTreeMap<Address, usize>,
-    constants: &'a [u64],
+    source: Source<'a>,
     layout: Layout,
     leaf: *const u8,
+    signature: Signature,
+    leaf_signature: Signature,
   ) -> Self {
+    let Source {
+      constants,
+      heights,
+      id,
+      prototype,
+    } = source;
+
+    let signature = builder.import_signature(signature);
+
+    let leaf_signature = builder.import_signature(leaf_signature);
+
     let entry = builder.create_block();
 
     builder.append_block_params_for_function_params(entry);
@@ -541,16 +554,16 @@ impl<'a> Compiler<'a> {
       height: 0,
       heights,
       id,
-      immediates: HashMap::new(),
-      integers: HashMap::new(),
+      immediates: HashSet::new(),
+      integers: HashSet::new(),
       layout,
       leaf,
-      leaf_signature: None,
+      leaf_signature,
       prototype,
       resume: parameters[2],
       resumes: BTreeSet::from([Address::FIRST]),
       saved: HashMap::new(),
-      signature: None,
+      signature,
       stubs: BTreeMap::new(),
       targets: BTreeSet::new(),
       variables,
@@ -618,18 +631,6 @@ impl<'a> Compiler<'a> {
         self.targets.insert(*address);
       }
     }
-  }
-
-  pub(crate) fn signatures(
-    mut self,
-    signature: &Signature,
-    leaf: &Signature,
-  ) -> Self {
-    self.signature = Some(self.builder.import_signature(signature.clone()));
-
-    self.leaf_signature = Some(self.builder.import_signature(leaf.clone()));
-
-    self
   }
 
   fn step(&mut self) {

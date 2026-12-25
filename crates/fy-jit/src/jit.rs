@@ -26,7 +26,14 @@ impl Jit {
     heights: &BTreeMap<Address, usize>,
     constants: &[T],
   ) {
-    match self.define(id, prototype, heights, bytemuck::cast_slice(constants)) {
+    let source = Source {
+      constants: bytemuck::cast_slice(constants),
+      heights,
+      id,
+      prototype,
+    };
+
+    match self.define(source) {
       Err(ModuleError::Compilation(_)) => {}
       Err(_) => self.full = true,
       Ok((entry, resumes)) => {
@@ -42,11 +49,10 @@ impl Jit {
 
   fn define(
     &mut self,
-    id: PrototypeId,
-    prototype: &Prototype,
-    heights: &BTreeMap<Address, usize>,
-    constants: &[u64],
+    source: Source,
   ) -> ModuleResult<(Entry, BTreeSet<Address>)> {
+    let prototype = source.prototype;
+
     let module = self.module.as_mut().unwrap();
 
     let mut context = module.make_context();
@@ -64,16 +70,8 @@ impl Jit {
 
     let leaf = Self::leaf_signature(module);
 
-    let compiler = Compiler::new(
-      builder,
-      id,
-      prototype,
-      heights,
-      constants,
-      self.layout,
-      self.leaf,
-    )
-    .signatures(&signature, &leaf);
+    let compiler =
+      Compiler::new(builder, source, self.layout, self.leaf, signature, leaf);
 
     let (resumes, size) = compiler.compile(module.target_config());
 

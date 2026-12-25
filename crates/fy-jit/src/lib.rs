@@ -1,5 +1,6 @@
 use {
   bytemuck::Pod,
+  comparison::Comparison,
   compiler::Compiler,
   context::Context,
   cranelift_codegen::{
@@ -31,9 +32,10 @@ use {
   },
   leaf::leaf,
   limited_memory::LimitedMemory,
+  source::Source,
   std::{
     any::Any,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::c_void,
     io,
     mem::{self, offset_of},
@@ -46,6 +48,7 @@ pub use {
   exit::Exit, host::Host, jit::Jit, layout::Layout, registers::Registers,
 };
 
+mod comparison;
 mod compiler;
 mod context;
 mod departure;
@@ -58,3 +61,4 @@ mod layout;
 mod leaf;
 mod limited_memory;
 mod registers;
+mod source;

@@ -1,6 +1,8 @@
 use super::*;
 
 impl Compiler<'_> {
+  pub(super) const CALLEE: i32 = -8;
+
   pub(super) fn address_of(&mut self, value: Value) -> Value {
     let shifted = self.builder.ins().ishl_imm_u(value, 16);
     let bytes = self.builder.ins().ushr_imm_u(shifted, 13);
@@ -42,7 +44,7 @@ impl Compiler<'_> {
     let leaf = self.word(self.leaf as usize);
 
     let call = self.builder.ins().call_indirect(
-      self.leaf_signature.unwrap(),
+      self.leaf_signature,
       leaf,
       &[self.context, self.base, place, length, left, right],
     );
@@ -57,11 +59,7 @@ impl Compiler<'_> {
   }
 
   pub(super) fn capture(&mut self, capture: CaptureId) -> Value {
-    let closure =
-      self
-        .builder
-        .ins()
-        .load(I64, MemFlagsData::trusted(), self.base, -8);
+    let closure = self.load_at(self.base, Self::CALLEE);
 
     let address = self.address_of(closure);
 
@@ -80,11 +78,12 @@ impl Compiler<'_> {
     let value = self.immediate(bits);
 
     if self.layout.is_integer(bits) {
-      self.shifted(value);
+      self.integers.insert(value);
     } else if self.layout.is_float(bits) {
-      self.unboxed(value);
+      let float = self.unboxed(value);
+      self.floats.insert(value, float);
     } else {
-      self.immediates.insert(value, bits);
+      self.immediates.insert(value);
     }
 
     value
@@ -95,12 +94,7 @@ impl Compiler<'_> {
   }
 
   pub(super) fn field(&mut self, offset: usize) -> Value {
-    self.builder.ins().load(
-      I64,
-      MemFlagsData::trusted(),
-      self.context,
-      i32::try_from(offset).unwrap(),
-    )
+    self.load_at(self.context, Self::offset(offset))
   }
 
   pub(super) fn flush(&mut self) {
@@ -170,16 +164,18 @@ impl Compiler<'_> {
   }
 
   pub(super) fn load(&mut self, pointer: Value, index: usize) -> Value {
-    self.builder.ins().load(
-      I64,
-      MemFlagsData::trusted(),
-      pointer,
-      Self::offset(index),
-    )
+    self.load_at(pointer, Self::word_offset(index))
   }
 
-  fn offset(index: usize) -> i32 {
-    i32::try_from(index * size_of::<u64>()).unwrap()
+  pub(super) fn load_at(&mut self, pointer: Value, offset: i32) -> Value {
+    self
+      .builder
+      .ins()
+      .load(I64, MemFlagsData::trusted(), pointer, offset)
+  }
+
+  pub(super) fn offset(bytes: usize) -> i32 {
+    i32::try_from(bytes).unwrap()
   }
 
   pub(super) fn operand(&mut self, operand: Operand) -> Value {
@@ -211,12 +207,7 @@ impl Compiler<'_> {
   }
 
   pub(super) fn set_field(&mut self, offset: usize, value: Value) {
-    self.builder.ins().store(
-      MemFlagsData::trusted(),
-      value,
-      self.context,
-      i32::try_from(offset).unwrap(),
-    );
+    self.store_at(value, self.context, Self::offset(offset));
   }
 
   pub(super) fn set_global(&mut self, index: usize, value: Value) {
@@ -245,16 +236,22 @@ impl Compiler<'_> {
   }
 
   pub(super) fn store(&mut self, value: Value, pointer: Value, index: usize) {
-    self.builder.ins().store(
-      MemFlagsData::trusted(),
-      value,
-      pointer,
-      Self::offset(index),
-    );
+    self.store_at(value, pointer, Self::word_offset(index));
+  }
+
+  pub(super) fn store_at(&mut self, value: Value, pointer: Value, offset: i32) {
+    self
+      .builder
+      .ins()
+      .store(MemFlagsData::trusted(), value, pointer, offset);
   }
 
   pub(super) fn word(&mut self, value: usize) -> Value {
     self.immediate(value as u64)
+  }
+
+  pub(super) fn word_offset(index: usize) -> i32 {
+    Self::offset(index * size_of::<u64>())
   }
 
   pub(super) fn write(&mut self, slot: Slot, value: Value) {
