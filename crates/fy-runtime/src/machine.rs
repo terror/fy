@@ -1344,6 +1344,7 @@ mod tests {
     );
     case("(macro (f a) (let (b a) {b:})) (f 1)", "{b: 1}");
     case("(macro (f a b) {(: a b)}) (f c 1)", "{c: 1}");
+    case("(macro (f a b) {(: a b)}) (f \"\" 1)", "{\"\": 1}");
     case("(macro (f a b) (. a b)) (f {c: 1} c)", "1");
     case("(macro (f a) \"{a}!\") (f 1)", "\"1!\"");
     case("(macro (f a) 'a) (f (b c))", "[b c]");

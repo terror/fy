@@ -179,6 +179,7 @@ impl Expander<'_> {
         let key = match &key.kind {
           DatumKind::Integer(key) => Some(Key::Integer(*key)),
           DatumKind::String(segments) => match segments.as_slice() {
+            [] => Some(Key::String(String::new())),
             [Segment::Text(text)] => Some(Key::String(text.clone())),
             _ => None,
           },
