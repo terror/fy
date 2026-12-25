@@ -103,15 +103,13 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   pub(super) fn is_builtin(&self, name: &Name) -> bool {
-    !self.scopes.iter().any(|scope| scope.contains_key(name))
+    self.scopes.get(name).is_none()
       && self.bound(name, &self.origin).is_none()
       && self.environment.is_builtin(&name.text)
   }
 
   pub(super) fn lookup(&self, name: &Name) -> Option<Reference> {
-    if let Some(variable) =
-      self.scopes.iter().rev().find_map(|scope| scope.get(name))
-    {
+    if let Some(variable) = self.scopes.get(name) {
       return Some(Reference::Variable(variable.clone()));
     }
 
@@ -291,8 +289,7 @@ impl<E: Environment> Analyzer<'_, E> {
   pub(super) fn undefined(&self, name: &Name) -> CompileErrorKind {
     let names = self
       .scopes
-      .iter()
-      .flat_map(BTreeMap::keys)
+      .names()
       .chain(self.namespace.bindings.keys())
       .filter(|name| name.marks.is_empty())
       .map(Name::to_string)

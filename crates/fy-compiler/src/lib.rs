@@ -21,6 +21,7 @@ use {
   position::Position,
   reference::Reference,
   rule::Rule,
+  scopes::Scopes,
   snafu::{OptionExt, Snafu, ensure},
   statement::Statement,
   std::{
@@ -139,6 +140,7 @@ mod prototype;
 mod reference;
 mod referent;
 mod rule;
+mod scopes;
 mod script;
 mod short;
 mod statement;

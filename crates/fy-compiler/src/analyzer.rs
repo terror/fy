@@ -31,7 +31,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   pending: BTreeSet<Name>,
   runaway: bool,
   scope: Span,
-  scopes: Vec<BTreeMap<Name, Rc<Variable>>>,
+  scopes: Scopes,
   tolerant: bool,
   transformers: Vec<Rc<Transformer>>,
 }
@@ -537,7 +537,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       pending: BTreeSet::new(),
       runaway: false,
       scope: Span::default(),
-      scopes: Vec::new(),
+      scopes: Scopes::default(),
       tolerant,
       transformers: Vec::new(),
     }

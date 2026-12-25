@@ -92,6 +92,8 @@
 - `,` works everywhere inside a `` ` `` template: in maps, labels, paths, strings and
   after `&`
 - A function of your own called `begin` is called inside a body too
+- `fy fmt` takes time in proportion to the size of the file
+- Long functions, and files with many unknown names, compile much faster
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

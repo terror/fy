@@ -6,7 +6,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
     Self::names(datum, &mut names)?;
 
-    let scope = self.scopes.last().unwrap();
+    let scope = self.scopes.last();
 
     for (name, _) in &names {
       scope[name].defined.set(false);
@@ -423,7 +423,7 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   pub(super) fn variable_pattern(&self, name: &Name) -> Pattern {
-    let variable = self.scopes.last().unwrap()[name].clone();
+    let variable = self.scopes.last()[name].clone();
 
     variable.defined.set(true);
 

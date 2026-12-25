@@ -465,7 +465,7 @@ impl<E: Environment> Analyzer<'_, E> {
           } => {
             let default = value.as_deref().map(|value| this.expression(value));
 
-            let variable = this.scopes.last().unwrap()[name].clone();
+            let variable = this.scopes.last()[name].clone();
 
             variable.defined.set(true);
 
