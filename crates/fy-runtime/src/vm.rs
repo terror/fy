@@ -561,7 +561,10 @@ mod tests {
       configure(&mut vm);
 
       vm.scope(|scope| {
-        assert_eq!(scope.run("foo", "[1]").unwrap_err().to_string(), expected);
+        assert_eq!(
+          scope.run("foo", "(string 1)").unwrap_err().to_string(),
+          expected
+        );
       });
     }
 
