@@ -3,6 +3,18 @@ use super::*;
 impl Vm {
   const MAX_CALLS: usize = 8;
 
+  pub(crate) fn adopt(&self, error: Error) -> Error {
+    match &error {
+      Error::Raised { value, .. } if self.unroot(value).is_err() => {
+        error::Host {
+          message: error.to_string(),
+        }
+        .build()
+      }
+      _ => error,
+    }
+  }
+
   fn callers(&self, frame: &Frame) -> impl Iterator<Item = Frame> {
     iter::once(*frame)
       .chain(self.frames.iter().rev().copied())
@@ -12,8 +24,10 @@ impl Vm {
   }
 
   pub(super) fn error_value(&mut self, error: &Error) -> Value {
-    if let Error::Raised { value, .. } = error {
-      return value.value.get();
+    if let Error::Raised { value, .. } = error
+      && let Ok(value) = self.unroot(value)
+    {
+      return value;
     }
 
     let message = error.to_string();
@@ -36,6 +50,8 @@ impl Vm {
   }
 
   pub(super) fn locate(&mut self, error: Error, frame: &Frame) -> Error {
+    let error = self.adopt(error);
+
     if error.is_fatal()
       || matches!(
         error,

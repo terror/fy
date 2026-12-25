@@ -268,9 +268,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn handle(&mut self, root: &Root) -> Handle<'scope> {
-    assert_eq!(root.vm, self.vm.id, "root belongs to a different VM");
+    let value = self
+      .vm
+      .unroot(root)
+      .expect("root belongs to a different VM");
 
-    self.push(root.value.get())
+    self.push(value)
   }
 
   pub(crate) fn handles(&self, start: usize) -> Vec<Handle<'scope>> {

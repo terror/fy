@@ -112,7 +112,11 @@ impl Vm {
         Restart::Retry(index) => Self::restartable(&calls, index)
           .and_then(|call| self.retry(call, depth)),
         Restart::Return(index, root) => Self::restartable(&calls, index)
-          .map(|call| self.finish(call, root.value.get(), depth)),
+          .and_then(|call| {
+            let value = self.unroot(&root)?;
+
+            Ok(self.finish(call, value, depth))
+          }),
       };
 
       match result {
@@ -512,6 +516,27 @@ mod tests {
       ),
       Ok("8".into())
     );
+  }
+
+  #[test]
+  fn returns_from_other_vms_are_refused() {
+    let mut errors = Vec::new();
+
+    run("(define (f) (+ 1 nil)) (f)", move |_, error, _| {
+      errors.push(error.to_string());
+
+      if let [_, error] = errors.as_slice() {
+        assert_eq!(error, "a value belongs to a different VM");
+        return Restart::Abort;
+      }
+
+      Vm::new().scope(|scope| {
+        let value = scope.value("foo").unwrap();
+
+        Restart::Return(0, scope.root(value))
+      })
+    })
+    .unwrap_err();
   }
 
   #[test]

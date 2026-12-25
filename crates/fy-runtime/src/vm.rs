@@ -393,6 +393,12 @@ impl Vm {
     self.persistent = cells.iter().map(Rc::downgrade).collect();
   }
 
+  pub(crate) fn unroot(&self, root: &Root) -> Result<Value> {
+    ensure!(root.vm == self.id, error::ForeignRoot);
+
+    Ok(root.value.get())
+  }
+
   pub fn with_config(config: Config) -> Self {
     static ID: AtomicU64 = AtomicU64::new(0);
 
@@ -451,6 +457,22 @@ impl Vm {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn errors_from_other_vms() {
+    let mut vm = Vm::stress();
+
+    vm.function("foo", || {
+      Vm::stress().scope(|scope| scope.run("bar", "(raise [1])").map(|_| ()))
+    })
+    .unwrap();
+
+    vm.scope(|scope| {
+      let value = scope.run("baz", "(try (foo) (catch e => e))").unwrap();
+
+      assert_eq!(scope.display(value), "(Error \"bar:1:1: uncaught [1]\")");
+    });
+  }
 
   #[test]
   fn functions() {

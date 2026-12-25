@@ -37,6 +37,8 @@
 - A tight limit on fuel or memory no longer stops the first script with a panic
 - Your own function named like a built-in one, such as `reverse`, no longer
   breaks other built-in functions
+- An error from another `Vm` can be caught, and arrives as an `Error` with its
+  message
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

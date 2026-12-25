@@ -52,6 +52,8 @@ pub enum Error {
   },
   #[snafu(display("list is empty"))]
   EmptyList { backtrace: Option<Backtrace> },
+  #[snafu(display("a value belongs to a different VM"))]
+  ForeignRoot { backtrace: Option<Backtrace> },
   #[snafu(display("{message}"))]
   Host {
     backtrace: Option<Backtrace>,
