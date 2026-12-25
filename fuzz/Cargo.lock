@@ -304,6 +304,7 @@ dependencies = [
  "arbitrary",
  "fy-runtime",
  "fy-syntax",
+ "stacker",
 ]
 
 [[package]]

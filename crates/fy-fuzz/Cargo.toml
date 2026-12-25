@@ -15,6 +15,7 @@ workspace = true
 arbitrary = "1.5.0"
 fy-runtime = { version = "0.1.0", path = "../fy-runtime", features = ["jit"] }
 fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
+stacker = "0.1.25"
 
 [dev-dependencies]
 proptest = "1.12.0"

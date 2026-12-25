@@ -659,6 +659,7 @@ dependencies = [
  "fy-runtime",
  "fy-syntax",
  "proptest",
+ "stacker",
 ]
 
 [[package]]

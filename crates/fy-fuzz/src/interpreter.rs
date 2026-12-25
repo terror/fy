@@ -4,6 +4,7 @@ mod builtins;
 mod patterns;
 
 pub(crate) struct Interpreter {
+  depth: usize,
   frames: Vec<Weak<Frame>>,
   output: String,
   steps: usize,
@@ -83,6 +84,9 @@ impl Interpreter {
     "zip",
   ];
   const LIMIT: usize = 100_000;
+  const MAX_DEPTH: usize = 200;
+  const RED_ZONE: usize = 1 << 18;
+  const STACK: usize = 1 << 21;
 
   fn apply(
     &mut self,
@@ -107,9 +111,19 @@ impl Interpreter {
   }
 
   fn body(&mut self, data: &[Datum], frame: &Rc<Frame>) -> Result<Value> {
-    let frame = Frame::child(frame);
+    if self.depth == Self::MAX_DEPTH {
+      self.charge(Self::LIMIT + 1)?;
+    }
 
-    self.sequence(data, &frame)
+    self.depth += 1;
+
+    let value = stacker::maybe_grow(Self::RED_ZONE, Self::STACK, || {
+      self.sequence(data, &Frame::child(frame))
+    });
+
+    self.depth -= 1;
+
+    value
   }
 
   fn call(&mut self, items: &[Datum], frame: &Rc<Frame>) -> Result<Value> {
@@ -598,6 +612,7 @@ impl Interpreter {
 
   pub(crate) fn run(data: &[Datum]) -> Option<(Result<Value, String>, String)> {
     let mut interpreter = Self {
+      depth: 0,
       frames: Vec::new(),
       output: String::new(),
       steps: 0,
@@ -723,5 +738,17 @@ impl Interpreter {
     }
 
     result
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn endless_recursion_is_given_up() {
+    let module = fy_syntax::parse("foo", "(define (f x) (f x)) (f 0)").unwrap();
+
+    assert!(Interpreter::run(&module.data).is_none());
   }
 }
