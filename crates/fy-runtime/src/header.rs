@@ -30,7 +30,7 @@ pub(crate) enum Header {
 impl Header {
   const CELL: u64 = 5;
   pub(crate) const CELL_SIZE: usize = 2;
-  const CLOSURE: u64 = 6;
+  pub(crate) const CLOSURE: u64 = 6;
   const COUNT_BITS: u32 = 24;
   const ENTRY: u64 = 9;
   const FORWARD: u64 = 0;
@@ -38,7 +38,7 @@ impl Header {
   const INTEGER: u64 = 1;
   const MAP: u64 = 8;
   const NODE: u64 = 10;
-  const PAIR: u64 = 2;
+  pub(crate) const PAIR: u64 = 2;
   const PLACE: u64 = 3;
   pub(crate) const STALE: u64 = 0;
   const STRING: u64 = 4;

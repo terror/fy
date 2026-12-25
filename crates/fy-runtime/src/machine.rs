@@ -4,6 +4,8 @@ mod arithmetic;
 mod calls;
 mod collections;
 mod failures;
+#[cfg(feature = "jit")]
+mod native;
 mod restarts;
 
 type Arguments = (Vec<Value>, Vec<(NameId, Value)>);
@@ -15,6 +17,34 @@ impl Vm {
   const MAX_ROOTS: usize = 1 << 22;
 
   const POLL: u64 = 1 << 10;
+
+  fn advance(
+    &mut self,
+    frame: &mut Frame,
+    depth: usize,
+    traced: bool,
+  ) -> Result {
+    loop {
+      #[cfg(feature = "jit")]
+      if !traced && self.is_ready(frame) {
+        if self.native(frame, depth)? {
+          return Ok(());
+        }
+
+        continue;
+      }
+
+      let finished = if traced {
+        self.dispatch_traced(frame, depth)?
+      } else {
+        self.dispatch::<false, false>(frame, depth)?
+      };
+
+      if finished {
+        return Ok(());
+      }
+    }
+  }
 
   fn assign(&mut self, to: Target, base: usize, value: Value) {
     match to {
@@ -28,10 +58,30 @@ impl Vm {
   }
 
   fn captured(&self, frame: &Frame, capture: CaptureId) -> Value {
-    match self.heap.get(self.roots[frame.base - 1].address()) {
+    self.captured_by(self.roots[frame.base - 1], capture)
+  }
+
+  fn captured_by(&self, closure: Value, capture: CaptureId) -> Value {
+    match self.heap.get(closure.address()) {
       Object::Closure { captures, .. } => captures[capture.index()],
       _ => unreachable!("functions that capture are closures"),
     }
+  }
+
+  fn captures(
+    &self,
+    prototype: &Prototype,
+    closure: Value,
+    locals: &[Value],
+  ) -> Vec<Value> {
+    prototype
+      .captures
+      .iter()
+      .map(|capture| match capture {
+        Capture::Capture(index) => self.captured_by(closure, *index),
+        Capture::Slot(slot) => locals[slot.index()],
+      })
+      .collect()
   }
 
   fn cell(&self, cell: Value) -> Value {
@@ -48,14 +98,9 @@ impl Vm {
 
     self.reserve(1 + count)?;
 
-    let captures = prototype
-      .captures
-      .iter()
-      .map(|capture| match capture {
-        Capture::Capture(index) => self.captured(frame, *index),
-        Capture::Slot(slot) => self.roots[frame.base + slot.index()],
-      })
-      .collect::<Vec<Value>>();
+    let (closure, locals) = self.roots[frame.base - 1..].split_first().unwrap();
+
+    let captures = self.captures(&prototype, *closure, locals);
 
     Ok(self.heap.allocate(Object::Closure {
       captures: &captures,
@@ -63,444 +108,466 @@ impl Vm {
     }))
   }
 
-  fn dispatch<const TRACED: bool>(
+  #[cfg(not(feature = "jit"))]
+  #[expect(clippy::unused_self)]
+  fn compiles(&self) -> bool {
+    false
+  }
+
+  fn dispatch<const STEP: bool, const TRACED: bool>(
     &mut self,
     frame: &mut Frame,
     depth: usize,
-  ) -> Result {
-    let mut prototype = self.prototypes[frame.prototype].clone();
+  ) -> Result<bool> {
+    let mut stepped = false;
 
-    let mut base = frame.base;
-
-    let mut position = frame.position;
-
-    loop {
-      let instruction = prototype.code[position];
-
-      position = position.next();
-
-      frame.position = position;
-
-      if TRACED {
-        self.step(frame, &prototype, depth)?;
+    'frame: loop {
+      if STEP {
+        if stepped {
+          return Ok(false);
+        }
+      } else if !TRACED && self.is_ready(frame) {
+        return Ok(false);
       }
 
-      match instruction {
-        Instruction::Access(name) => {
-          let object = self.pop();
-          let value = self.access(object, name)?;
-          self.roots.push(value);
-        }
-        Instruction::AssignField(name) => self.assign_field(name)?,
-        Instruction::AssignGlobal(index) => {
-          self.global_value(index)?;
-          self.globals[index] = self.pop();
-        }
-        Instruction::Binary {
-          left,
-          operator,
-          right,
-          to,
-        } => {
-          let right = self.operand(right, base);
-          let left = self.operand(left, base);
+      let prototype = self.prototypes[frame.prototype].clone();
 
-          let value = match Self::fast(operator, left, right) {
-            Some(value) => value,
-            None => self.binary_slow(operator, left, right)?,
-          };
+      let base = frame.base;
 
-          self.assign(to, base, value);
-        }
-        Instruction::Call(count) => {
-          let start = self.roots.len() - count;
+      let mut position = frame.position;
 
-          if let Some(callee) = self.prepare(start, None, None)? {
-            self.frames.push(mem::replace(frame, callee));
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
-          }
-        }
-        Instruction::CallWith(shape) => {
-          let shape = &prototype.calls[shape];
-
-          let start = self.roots.len() - shape.arguments.len();
-
-          if let Some(callee) = self.prepare(start, Some(shape), None)? {
-            self.frames.push(mem::replace(frame, callee));
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
-          }
-        }
-        Instruction::Capture(index) => {
-          let value = self.captured(frame, index);
-          self.roots.push(value);
-        }
-        Instruction::Cell(slot) => {
-          self.reserve(Header::CELL_SIZE)?;
-
-          let slot = base + slot.index();
-
-          self.roots[slot] = self.heap.allocate(Object::Cell(self.roots[slot]));
-        }
-        Instruction::Closure(prototype) => {
-          let closure = self.closure(frame, prototype)?;
-          self.roots.push(closure);
-        }
-        Instruction::Constant(index) => {
-          self.roots.push(self.constants[index]);
-        }
-        Instruction::Define(index) => self.globals[index] = self.pop(),
-        Instruction::Defined(index) => {
-          let defined = self.is_defined(index);
-          self.roots.push(Value::boolean(defined));
-        }
-        Instruction::Duplicate => {
-          self.roots.push(*self.roots.last().unwrap());
-        }
-        Instruction::EndHandler => {
-          self.handlers.pop();
-        }
-        Instruction::Field(index) => {
-          let instance = self.pop();
-
-          let Object::Instance { fields, .. } =
-            self.heap.get(instance.address())
-          else {
-            unreachable!("fields are only read from tested instances");
-          };
-
-          self.roots.push(fields[index.index()]);
-        }
-        Instruction::Find(target) => {
-          let key = self.pop();
-          let map = self.pop();
-
-          match self.map_get(map, key)? {
-            Some(value) => self.roots.push(value),
-            None => position = target,
-          }
-        }
-        Instruction::Global(index) => {
-          let value = self.global_value(index)?;
-          self.roots.push(value);
-        }
-        Instruction::Handler(target) => self.handlers.push(Handler {
-          frames: self.frames.len(),
-          height: self.roots.len(),
-          target,
-        }),
-        Instruction::Instance(structure) => {
-          let count = self.structures[structure].fields.len();
-
-          self.reserve(1 + count)?;
-
-          let start = self.roots.len() - count;
-
-          let instance = self.heap.allocate(Object::Instance {
-            fields: &self.roots[start..],
-            structure,
-          });
-
-          self.roots.truncate(start);
-          self.roots.push(instance);
-        }
-        Instruction::Interpolate(count) => {
-          let start = self.roots.len() - count;
-
-          let text = self.join(&self.roots[start..], "")?;
-
-          self.roots.truncate(start);
-
-          self.reserve(Header::String(text.len()).size())?;
-
-          let value = self.heap.allocate(Object::String(&text));
-
-          self.roots.push(value);
-        }
-        Instruction::Intrinsic {
-          intrinsic,
-          left,
-          right,
-          to,
-        } => {
-          if intrinsic == Intrinsic::Cons {
-            self.reserve(Header::Pair.size())?;
+      loop {
+        if STEP {
+          if stepped {
+            frame.position = position;
+            return Ok(false);
           }
 
-          let right = if intrinsic.arity() == 2 {
-            self.operand(right, base)
-          } else {
-            Value::NIL
-          };
-
-          let left = self.operand(left, base);
-
-          let value = self.intrinsic(intrinsic, left, right)?;
-
-          self.assign(to, base, value);
+          stepped = true;
         }
-        Instruction::Invoke(shape) => {
-          let shape = &prototype.calls[shape];
 
-          if let Some(callee) = self.invoke(shape, None)? {
-            self.frames.push(mem::replace(frame, callee));
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
+        let instruction = prototype.code[position];
+
+        position = position.next();
+
+        frame.position = position;
+
+        if TRACED {
+          self.step(frame, &prototype, depth)?;
+        }
+
+        match instruction {
+          Instruction::Access(name) => {
+            let object = self.pop();
+            let value = self.access(object, name)?;
+            self.roots.push(value);
           }
-        }
-        Instruction::IsList => {
-          let value = self.pop();
-          let list = self.kind(value) == Kind::List;
-          self.roots.push(Value::boolean(list));
-        }
-        Instruction::IsMap => {
-          let value = self.pop();
-          let map = self.kind(value) == Kind::Map;
-          self.roots.push(Value::boolean(map));
-        }
-        Instruction::Iterate(target) => {
-          let list = self.pop();
-
-          match self.split(list) {
-            Some((first, rest)) => self.roots.extend([rest, first]),
-            None if list == Value::EMPTY_LIST => position = target,
-            None => return Err(self.kind_error(Kind::List, list)),
+          Instruction::AssignField(name) => self.assign_field(name)?,
+          Instruction::AssignGlobal(index) => {
+            self.global_value(index)?;
+            self.globals[index] = self.pop();
           }
-        }
-        Instruction::Jump(target) => position = target,
-        Instruction::JumpIfFalse { operand, target } => {
-          if !self.operand(operand, base).is_truthy() {
+          Instruction::Binary {
+            left,
+            operator,
+            right,
+            to,
+          } => {
+            let right = self.operand(right, base);
+            let left = self.operand(left, base);
+
+            let value = match Self::fast(operator, left, right) {
+              Some(value) => value,
+              None => self.binary_slow(operator, left, right)?,
+            };
+
+            self.assign(to, base, value);
+          }
+          Instruction::Call(count) => {
+            let start = self.roots.len() - count;
+
+            if let Some(callee) = self.prepare(start, None, None)? {
+              self.frames.push(mem::replace(frame, callee));
+              continue 'frame;
+            }
+          }
+          Instruction::CallWith(shape) => {
+            let shape = &prototype.calls[shape];
+
+            let start = self.roots.len() - shape.arguments.len();
+
+            if let Some(callee) = self.prepare(start, Some(shape), None)? {
+              self.frames.push(mem::replace(frame, callee));
+              continue 'frame;
+            }
+          }
+          Instruction::Capture(index) => {
+            let value = self.captured(frame, index);
+            self.roots.push(value);
+          }
+          Instruction::Cell(slot) => {
+            self.reserve(Header::CELL_SIZE)?;
+
+            let slot = base + slot.index();
+
+            self.roots[slot] =
+              self.heap.allocate(Object::Cell(self.roots[slot]));
+          }
+          Instruction::Closure(prototype) => {
+            let closure = self.closure(frame, prototype)?;
+            self.roots.push(closure);
+          }
+          Instruction::Constant(index) => {
+            self.roots.push(self.constants[index]);
+          }
+          Instruction::Define(index) => self.globals[index] = self.pop(),
+          Instruction::Defined(index) => {
+            let defined = self.is_defined(index);
+            self.roots.push(Value::boolean(defined));
+          }
+          Instruction::Duplicate => {
+            self.roots.push(*self.roots.last().unwrap());
+          }
+          Instruction::EndHandler => {
+            self.handlers.pop();
+          }
+          Instruction::Field(index) => {
+            let instance = self.pop();
+
+            let Object::Instance { fields, .. } =
+              self.heap.get(instance.address())
+            else {
+              unreachable!("fields are only read from tested instances");
+            };
+
+            self.roots.push(fields[index.index()]);
+          }
+          Instruction::Find(target) => {
+            let key = self.pop();
+            let map = self.pop();
+
+            match self.map_get(map, key)? {
+              Some(value) => self.roots.push(value),
+              None => position = target,
+            }
+          }
+          Instruction::Global(index) => {
+            let value = self.global_value(index)?;
+            self.roots.push(value);
+          }
+          Instruction::Handler(target) => self.handlers.push(Handler {
+            frames: self.frames.len(),
+            height: self.roots.len(),
+            target,
+          }),
+          Instruction::Instance(structure) => {
+            let count = self.structures[structure].fields.len();
+
+            self.reserve(1 + count)?;
+
+            let start = self.roots.len() - count;
+
+            let instance = self.heap.allocate(Object::Instance {
+              fields: &self.roots[start..],
+              structure,
+            });
+
+            self.roots.truncate(start);
+            self.roots.push(instance);
+          }
+          Instruction::Interpolate(count) => {
+            let start = self.roots.len() - count;
+
+            let text = self.join(&self.roots[start..], "")?;
+
+            self.roots.truncate(start);
+
+            self.reserve(Header::String(text.len()).size())?;
+
+            let value = self.heap.allocate(Object::String(&text));
+
+            self.roots.push(value);
+          }
+          Instruction::Intrinsic {
+            intrinsic,
+            left,
+            right,
+            to,
+          } => {
+            if intrinsic == Intrinsic::Cons {
+              self.reserve(Header::Pair.size())?;
+            }
+
+            let right = if intrinsic.arity() == 2 {
+              self.operand(right, base)
+            } else {
+              Value::NIL
+            };
+
+            let left = self.operand(left, base);
+
+            let value = self.intrinsic(intrinsic, left, right)?;
+
+            self.assign(to, base, value);
+          }
+          Instruction::Invoke(shape) => {
+            let shape = &prototype.calls[shape];
+
+            if let Some(callee) = self.invoke(shape, None)? {
+              self.frames.push(mem::replace(frame, callee));
+              continue 'frame;
+            }
+          }
+          Instruction::IsList => {
+            let value = self.pop();
+            let list = self.kind(value) == Kind::List;
+            self.roots.push(Value::boolean(list));
+          }
+          Instruction::IsMap => {
+            let value = self.pop();
+            let map = self.kind(value) == Kind::Map;
+            self.roots.push(Value::boolean(map));
+          }
+          Instruction::Iterate(target) => {
+            let list = self.pop();
+
+            match self.split(list) {
+              Some((first, rest)) => self.roots.extend([rest, first]),
+              None if list == Value::EMPTY_LIST => position = target,
+              None => return Err(self.kind_error(Kind::List, list)),
+            }
+          }
+          Instruction::Jump(target) => position = target,
+          Instruction::JumpIfFalse { operand, target } => {
+            if !self.operand(operand, base).is_truthy() {
+              position = target;
+            }
+          }
+          Instruction::JumpUnless {
+            left,
+            operator,
+            right,
+            target,
+          } => {
+            let right = self.operand(right, base);
+            let left = self.operand(left, base);
+
+            let value = match Self::fast(operator, left, right) {
+              Some(value) => value,
+              None => self.binary_slow(operator, left, right)?,
+            };
+
+            if value == Value::FALSE {
+              position = target;
+            }
+          }
+          Instruction::List(count) => {
+            self.reserve(count * Header::Pair.size())?;
+
+            let start = self.roots.len() - count;
+
+            let items = self.roots.split_off(start);
+
+            let list = self.list(&items);
+
+            self.roots.push(list);
+          }
+          Instruction::ListWith(shape) => {
+            let shape = &prototype.calls[shape];
+
+            let start = self.roots.len() - shape.arguments.len();
+
+            ensure! {
+              !shape.arguments.iter().zip(&self.roots[start..]).any(
+                |(argument, value)| {
+                  matches!(argument, Argument::Spread)
+                    && self.kind(*value) == Kind::Map
+                }
+              ),
+              error::SpreadMap,
+            }
+
+            let count = self.count(start, Some(shape));
+
+            self.reserve(count * Header::Pair.size())?;
+
+            let (items, _) = self.gather(start, Some(shape))?;
+
+            self.roots.truncate(start);
+
+            let list = self.list(&items);
+
+            self.roots.push(list);
+          }
+          Instruction::Load(slot) => {
+            self.roots.push(self.roots[base + slot.index()]);
+          }
+          Instruction::Loop(target) => {
+            self.burn()?;
             position = target;
+
+            if !STEP && !TRACED && self.compiles() {
+              frame.position = position;
+              continue 'frame;
+            }
           }
-        }
-        Instruction::JumpUnless {
-          left,
-          operator,
-          right,
-          target,
-        } => {
-          let right = self.operand(right, base);
-          let left = self.operand(left, base);
+          Instruction::Map(entries) => {
+            let entries = &prototype.entries[entries];
 
-          let value = match Self::fast(operator, left, right) {
-            Some(value) => value,
-            None => self.binary_slow(operator, left, right)?,
-          };
+            let start = self.roots.len() - entries.len();
 
-          if value == Value::FALSE {
-            position = target;
+            self.reserve(Self::MAP_WORDS + self.entry_words(entries, start))?;
+
+            let map = self.heap.allocate(Object::Map(&[]));
+
+            let map = self.merge(map, entries, start)?;
+
+            self.roots.truncate(start);
+            self.roots.push(map);
           }
-        }
-        Instruction::List(count) => {
-          self.reserve(count * Header::Pair.size())?;
+          Instruction::Move { from, to } => {
+            let value = self.operand(from, base);
+            self.roots[base + to.widen().index()] = value;
+          }
+          Instruction::NoMatch(slot) => {
+            let value = self.roots[base + slot.index()];
 
-          let start = self.roots.len() - count;
-
-          let items = self.roots.split_off(start);
-
-          let list = self.list(&items);
-
-          self.roots.push(list);
-        }
-        Instruction::ListWith(shape) => {
-          let shape = &prototype.calls[shape];
-
-          let start = self.roots.len() - shape.arguments.len();
-
-          ensure! {
-            !shape.arguments.iter().zip(&self.roots[start..]).any(
-              |(argument, value)| {
-                matches!(argument, Argument::Spread)
-                  && self.kind(*value) == Kind::Map
+            return Err(
+              error::NoMatch {
+                value: self.display(value, true),
               }
-            ),
-            error::SpreadMap,
+              .build(),
+            );
           }
+          Instruction::Pop => {
+            self.pop();
+          }
+          Instruction::Raise => {
+            let value = self.pop();
 
-          let count = self.count(start, Some(shape));
+            return Err(match self.caught.take() {
+              Some((caught, error)) if caught.value.get() == value => error,
+              _ => self.raised(value),
+            });
+          }
+          Instruction::Return(operand) => {
+            let value = self.operand(operand, base);
 
-          self.reserve(count * Header::Pair.size())?;
+            self.roots.truncate(frame.base - 1);
+            self.roots.push(value);
 
-          let (items, _) = self.gather(start, Some(shape))?;
-
-          self.roots.truncate(start);
-
-          let list = self.list(&items);
-
-          self.roots.push(list);
-        }
-        Instruction::Load(slot) => {
-          self.roots.push(self.roots[base + slot.index()]);
-        }
-        Instruction::Loop(target) => {
-          self.burn()?;
-          position = target;
-        }
-        Instruction::Map(entries) => {
-          let entries = &prototype.entries[entries];
-
-          let start = self.roots.len() - entries.len();
-
-          self.reserve(Self::MAP_WORDS + self.entry_words(entries, start))?;
-
-          let map = self.heap.allocate(Object::Map(&[]));
-
-          let map = self.merge(map, entries, start)?;
-
-          self.roots.truncate(start);
-          self.roots.push(map);
-        }
-        Instruction::Move { from, to } => {
-          let value = self.operand(from, base);
-          self.roots[base + to.widen().index()] = value;
-        }
-        Instruction::NoMatch(slot) => {
-          let value = self.roots[base + slot.index()];
-
-          return Err(
-            error::NoMatch {
-              value: self.display(value, true),
+            if self.frames.len() == depth {
+              return Ok(true);
             }
-            .build(),
-          );
-        }
-        Instruction::Pop => {
-          self.pop();
-        }
-        Instruction::Raise => {
-          let value = self.pop();
 
-          return Err(match self.caught.take() {
-            Some((caught, error)) if caught.value.get() == value => error,
-            _ => self.raised(value),
-          });
-        }
-        Instruction::Return(operand) => {
-          let value = self.operand(operand, base);
-
-          self.roots.truncate(frame.base - 1);
-          self.roots.push(value);
-
-          if self.frames.len() == depth {
-            return Ok(());
+            *frame = self.frames.pop().unwrap();
+            continue 'frame;
           }
+          Instruction::Split {
+            first,
+            list,
+            target,
+          } => {
+            let list = base + list.index();
 
-          *frame = self.frames.pop().unwrap();
-
-          prototype = self.prototypes[frame.prototype].clone();
-          base = frame.base;
-          position = frame.position;
-        }
-        Instruction::Split {
-          first,
-          list,
-          target,
-        } => {
-          let list = base + list.index();
-
-          match self.split(self.roots[list]) {
-            Some((item, rest)) => {
-              self.roots[base + first.index()] = item;
-              self.roots[list] = rest;
+            match self.split(self.roots[list]) {
+              Some((item, rest)) => {
+                self.roots[base + first.index()] = item;
+                self.roots[list] = rest;
+              }
+              None => position = target,
             }
-            None => position = target,
           }
-        }
-        Instruction::Store(slot) => {
-          self.roots[base + slot.index()] = self.pop();
-        }
-        Instruction::StoreCapture(index) => {
-          let value = self.pop();
-          let cell = self.captured(frame, index);
-          self.heap.set_cell(cell.address(), value);
-        }
-        Instruction::StoreCell(slot) => {
-          let value = self.pop();
-          let cell = self.roots[base + slot.index()];
-          self.heap.set_cell(cell.address(), value);
-        }
-        Instruction::Supplied(slot) => {
-          let value = self.roots[base + slot.index()];
-          self.roots.push(Value::boolean(value != Value::UNDEFINED));
-        }
-        Instruction::TailCall(count) => {
-          let start = self.roots.len() - count;
-
-          if let Some(callee) = self.prepare(start, None, Some(base))? {
-            *frame = callee;
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
+          Instruction::Store(slot) => {
+            self.roots[base + slot.index()] = self.pop();
           }
-        }
-        Instruction::TailCallWith(shape) => {
-          let shape = &prototype.calls[shape];
-
-          let start = self.roots.len() - shape.arguments.len();
-
-          if let Some(callee) = self.prepare(start, Some(shape), Some(base))? {
-            *frame = callee;
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
+          Instruction::StoreCapture(index) => {
+            let value = self.pop();
+            let cell = self.captured(frame, index);
+            self.heap.set_cell(cell.address(), value);
           }
-        }
-        Instruction::TailInvoke(shape) => {
-          let shape = &prototype.calls[shape];
-
-          if let Some(callee) = self.invoke(shape, Some(base))? {
-            *frame = callee;
-            prototype = self.prototypes[frame.prototype].clone();
-            base = frame.base;
-            position = frame.position;
+          Instruction::StoreCell(slot) => {
+            let value = self.pop();
+            let cell = self.roots[base + slot.index()];
+            self.heap.set_cell(cell.address(), value);
           }
-        }
-        Instruction::Test(structure) => {
-          let value = self.pop();
-          let matches = self.is_instance(value, structure);
-          self.roots.push(Value::boolean(matches));
-        }
-        Instruction::Unbox(name) => {
-          let cell = self.pop();
-
-          let value = self.cell(cell);
-
-          ensure! {
-            value != Value::UNDEFINED,
-            error::UsedEarly { name: self.name(name) },
+          Instruction::Supplied(slot) => {
+            let value = self.roots[base + slot.index()];
+            self.roots.push(Value::boolean(value != Value::UNDEFINED));
           }
+          Instruction::TailCall(count) => {
+            let start = self.roots.len() - count;
 
-          self.roots.push(value);
-        }
-        Instruction::Undefine(slot) => {
-          self.roots[base + slot.index()] = Value::UNDEFINED;
-        }
-        Instruction::With(entries) => {
-          let value = self.with(&prototype.entries[entries])?;
-          self.roots.push(value);
-        }
-        Instruction::Without(entries) => {
-          let map = *self.roots.last().unwrap();
+            if let Some(callee) = self.prepare(start, None, Some(base))? {
+              *frame = callee;
+              continue 'frame;
+            }
+          }
+          Instruction::TailCallWith(shape) => {
+            let shape = &prototype.calls[shape];
 
-          self.map_kind(map)?;
+            let start = self.roots.len() - shape.arguments.len();
 
-          self.reserve(Self::MAP_WORDS)?;
+            if let Some(callee) =
+              self.prepare(start, Some(shape), Some(base))?
+            {
+              *frame = callee;
+              continue 'frame;
+            }
+          }
+          Instruction::TailInvoke(shape) => {
+            let shape = &prototype.calls[shape];
 
-          let map = self.pop();
+            if let Some(callee) = self.invoke(shape, Some(base))? {
+              *frame = callee;
+              continue 'frame;
+            }
+          }
+          Instruction::Test(structure) => {
+            let value = self.pop();
+            let matches = self.is_instance(value, structure);
+            self.roots.push(Value::boolean(matches));
+          }
+          Instruction::Unbox(name) => {
+            let cell = self.pop();
 
-          let map = prototype.entries[entries].iter().fold(
-            map,
-            |map, entry| match entry {
-              MapEntry::Key(key) => self.map_remove(map, self.constants[*key]),
-              MapEntry::Spread => map,
-            },
-          );
+            let value = self.cell(cell);
 
-          self.roots.push(map);
+            ensure! {
+              value != Value::UNDEFINED,
+              error::UsedEarly { name: self.name(name) },
+            }
+
+            self.roots.push(value);
+          }
+          Instruction::Undefine(slot) => {
+            self.roots[base + slot.index()] = Value::UNDEFINED;
+          }
+          Instruction::With(entries) => {
+            let value = self.with(&prototype.entries[entries])?;
+            self.roots.push(value);
+          }
+          Instruction::Without(entries) => {
+            let map = *self.roots.last().unwrap();
+
+            self.map_kind(map)?;
+
+            self.reserve(Self::MAP_WORDS)?;
+
+            let map = self.pop();
+
+            let map =
+              prototype.entries[entries].iter().fold(map, |map, entry| {
+                match entry {
+                  MapEntry::Key(key) => {
+                    self.map_remove(map, self.constants[*key])
+                  }
+                  MapEntry::Spread => map,
+                }
+              });
+
+            self.roots.push(map);
+          }
         }
       }
     }
@@ -508,8 +575,12 @@ impl Vm {
 
   #[cold]
   #[inline(never)]
-  fn dispatch_traced(&mut self, frame: &mut Frame, depth: usize) -> Result {
-    self.dispatch::<true>(frame, depth)
+  fn dispatch_traced(
+    &mut self,
+    frame: &mut Frame,
+    depth: usize,
+  ) -> Result<bool> {
+    self.dispatch::<false, true>(frame, depth)
   }
 
   fn global_value(&self, index: GlobalId) -> Result<Value> {
@@ -521,6 +592,12 @@ impl Vm {
     }
 
     Ok(value)
+  }
+
+  #[cfg(not(feature = "jit"))]
+  #[expect(clippy::unused_self)]
+  fn is_ready(&self, _frame: &Frame) -> bool {
+    false
   }
 
   fn operand(&mut self, operand: Operand, base: usize) -> Value {
@@ -552,11 +629,7 @@ impl Vm {
     let handlers = self.handlers.len();
 
     let result = loop {
-      let result = if traced {
-        self.dispatch_traced(&mut frame, depth)
-      } else {
-        self.dispatch::<false>(&mut frame, depth)
-      };
+      let result = self.advance(&mut frame, depth, traced);
 
       let Err(error) = result else {
         break Ok(());

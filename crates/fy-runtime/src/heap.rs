@@ -357,6 +357,11 @@ impl Heap {
   pub(crate) fn size(&self) -> usize {
     self.words.len()
   }
+
+  #[cfg(feature = "jit")]
+  pub(crate) fn words(&self) -> (u64, &[u64]) {
+    (self.base, &self.words)
+  }
 }
 
 #[cfg(test)]

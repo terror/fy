@@ -81,6 +81,10 @@ pub enum Instruction {
 }
 
 impl Instruction {
+  pub fn target(mut self) -> Option<Address> {
+    self.target_mut().copied()
+  }
+
   pub(crate) fn target_mut(&mut self) -> Option<&mut Address> {
     match self {
       Self::Find(target)

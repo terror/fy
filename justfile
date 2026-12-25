@@ -64,7 +64,8 @@ run *args:
 
 [group: 'test']
 test:
-  cargo test --all --features live
+  cargo test --all --features jit,live
+  cargo test --package fy-runtime
 
 [group: 'test']
 test-release-workflow:

@@ -12,7 +12,7 @@ codegen-units = 1
 lto = true
 
 [dependencies]
-fy-runtime = { path = "../crates/fy-runtime" }
+fy-runtime = { path = "../crates/fy-runtime", features = ["jit"] }
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 rhai = "1.27.0"
 steel-core = "0.8.3"

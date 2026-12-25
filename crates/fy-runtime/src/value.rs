@@ -11,6 +11,20 @@ impl Value {
   pub(crate) const FALSE: Self = Self::pack(Self::CONSTANT, 1);
   const FUNCTION: u64 = 0xfffb;
   const INTEGER: u64 = 0xfff9;
+  #[cfg(feature = "jit")]
+  pub(crate) const LAYOUT: Layout = Layout {
+    closure: Header::CLOSURE,
+    constant: Self::CONSTANT,
+    empty: Self::EMPTY_LIST.0,
+    integer: Self::INTEGER,
+    nan: Self::NAN,
+    nil: Self::NIL.0,
+    no: Self::FALSE.0,
+    object: Self::OBJECT,
+    pair: Header::PAIR,
+    undefined: Self::UNDEFINED.0,
+    yes: Self::TRUE.0,
+  };
   const NAN: u64 = 0x7ff8 << Self::PAYLOAD_BITS;
   pub(crate) const NIL: Self = Self::pack(Self::CONSTANT, 2);
   const OBJECT: u64 = 0xfffa;

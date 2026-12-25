@@ -38,7 +38,6 @@ use {
   variable::Variable,
   verifier::Verifier,
   verifier_state::VerifierState,
-  verify_error::VerifyError,
 };
 
 #[cfg(test)]
@@ -59,7 +58,8 @@ pub use {
   environment::Environment,
   expansion::Expansion,
   failure::Failure,
-  functions::{analyze, compile, forms, usage},
+  frame::Frame,
+  functions::{analyze, compile, forms, heights, usage},
   id::Id,
   ids::{
     Address, CallId, CaptureId, ConstantId, EntriesId, FieldId, GlobalId,
@@ -88,6 +88,7 @@ pub use {
   table::Table,
   target::Target,
   transformer::Transformer,
+  verify_error::VerifyError,
 };
 
 mod analysis;
@@ -109,6 +110,7 @@ mod expression;
 mod expression_kind;
 mod failure;
 mod fragment;
+mod frame;
 mod functions;
 mod generator;
 mod id;

@@ -45,4 +45,5 @@ fy-live = { version = "0.1.0", path = "crates/fy-live", optional = true }
 fy-runtime = { version = "0.1.0", path = "crates/fy-runtime" }
 
 [features]
+jit = ["fy-runtime/jit"]
 live = ["dep:fy-live"]

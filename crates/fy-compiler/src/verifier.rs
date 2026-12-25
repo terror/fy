@@ -83,6 +83,18 @@ impl<'a, E: Environment> Verifier<'a, E> {
     self.replace(entries.len() + extra)
   }
 
+  pub(crate) fn heights(
+    environment: &'a E,
+    prototype: &'a Prototype,
+  ) -> Result<BTreeMap<Address, usize>> {
+    Ok(
+      Self::states(environment, prototype)?
+        .into_iter()
+        .map(|(address, state)| (address, state.stack))
+        .collect(),
+    )
+  }
+
   fn jump(&mut self, target: Address) -> Result {
     self.enter(target, self.state.clone())
   }
@@ -133,6 +145,42 @@ impl<'a, E: Environment> Verifier<'a, E> {
     self.push(1);
 
     Ok(())
+  }
+
+  fn states(
+    environment: &'a E,
+    prototype: &'a Prototype,
+  ) -> Result<BTreeMap<Address, VerifierState>> {
+    let parameters = prototype.positional
+      + usize::from(prototype.rest)
+      + prototype.labels.len();
+
+    let state = VerifierState {
+      handlers: 0,
+      stack: 0,
+      written: (0..prototype.locals)
+        .map(|slot| slot < parameters)
+        .collect(),
+    };
+
+    let mut verifier = Self {
+      address: Address::FIRST,
+      environment,
+      pending: Vec::new(),
+      prototype,
+      state: state.clone(),
+      states: BTreeMap::new(),
+    };
+
+    verifier.enter(Address::FIRST, state)?;
+
+    while let Some(address) = verifier.pending.pop() {
+      verifier.address = address;
+      verifier.state = verifier.states[&address].clone();
+      verifier.step(prototype.code[address])?;
+    }
+
+    Ok(verifier.states)
   }
 
   fn step(&mut self, instruction: Instruction) -> Result {
@@ -305,36 +353,7 @@ impl<'a, E: Environment> Verifier<'a, E> {
   }
 
   pub(crate) fn verify(environment: &'a E, prototype: &'a Prototype) -> Result {
-    let parameters = prototype.positional
-      + usize::from(prototype.rest)
-      + prototype.labels.len();
-
-    let state = VerifierState {
-      handlers: 0,
-      stack: 0,
-      written: (0..prototype.locals)
-        .map(|slot| slot < parameters)
-        .collect(),
-    };
-
-    let mut verifier = Self {
-      address: Address::FIRST,
-      environment,
-      pending: Vec::new(),
-      prototype,
-      state: state.clone(),
-      states: BTreeMap::new(),
-    };
-
-    verifier.enter(Address::FIRST, state)?;
-
-    while let Some(address) = verifier.pending.pop() {
-      verifier.address = address;
-      verifier.state = verifier.states[&address].clone();
-      verifier.step(prototype.code[address])?;
-    }
-
-    Ok(())
+    Self::states(environment, prototype).map(|_| ())
   }
 
   fn write(&mut self, slot: Slot) -> Result {

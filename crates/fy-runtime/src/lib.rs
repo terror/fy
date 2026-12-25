@@ -3,14 +3,13 @@ use {
   class_id::ClassId,
   collection::Collection,
   count::Count,
-  frame::Frame,
   function_id::FunctionId,
   fy_compiler::{
     Address, Argument, Binding, CallShape, Capture, CaptureId, ConstantId,
-    Definition, Environment, Failure, GlobalId, Id, Instruction, Intrinsic,
-    Literal, Local, MapEntry, NameId, Namespace, Operand, Operator, Origin,
-    Program, Prototype, PrototypeId, Script, Structure, StructureId, Table,
-    Target, Transformer, id,
+    Definition, Environment, Failure, Frame, GlobalId, Id, Instruction,
+    Intrinsic, Literal, Local, MapEntry, NameId, Namespace, Operand, Operator,
+    Origin, Program, Prototype, PrototypeId, Script, Structure, StructureId,
+    Table, Target, Transformer, id,
   },
   fy_syntax::{DatumKind, Key, Mark, Module},
   handler::Handler,
@@ -57,6 +56,12 @@ use {
   value::Value,
 };
 
+#[cfg(feature = "jit")]
+use {
+  fy_jit::{Exit, Host, Jit, Layout, Registers},
+  tier::Tier,
+};
+
 #[cfg(test)]
 use std::panic::{self, AssertUnwindSafe};
 
@@ -87,7 +92,6 @@ mod definitions;
 mod entry;
 mod environment;
 mod error;
-mod frame;
 mod from_value;
 mod function;
 mod function_id;
@@ -125,6 +129,8 @@ mod scope;
 mod shape;
 mod survivors;
 mod tape;
+#[cfg(feature = "jit")]
+mod tier;
 mod tracer;
 mod unpacked;
 mod value;

@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Debug, PartialEq, Snafu)]
 #[snafu(context(suffix(false)), visibility(pub(crate)))]
-pub(crate) enum VerifyError {
+pub enum VerifyError {
   #[snafu(display("execution continues past the last instruction"))]
   End,
   #[snafu(display("a handler is closed that was never opened"))]

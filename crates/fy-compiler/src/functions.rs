@@ -50,6 +50,13 @@ pub fn forms() -> impl Iterator<Item = &'static str> {
   CoreForm::ALL.iter().map(|form| form.name())
 }
 
+pub fn heights<E: Environment>(
+  environment: &E,
+  prototype: &Prototype,
+) -> Result<BTreeMap<Address, usize>, VerifyError> {
+  Verifier::heights(environment, prototype)
+}
+
 pub fn usage(name: &str) -> Option<&'static str> {
   CoreForm::from_name(name).map(CoreForm::usage)
 }

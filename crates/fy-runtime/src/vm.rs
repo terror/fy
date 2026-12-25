@@ -38,6 +38,8 @@ pub struct Vm {
   pub(crate) structures: Table<StructureId, Structure>,
   pub(crate) tape: Tape,
   pub(crate) ticks: u64,
+  #[cfg(feature = "jit")]
+  pub(crate) tier: Tier,
   pub(crate) tracer: Option<Tracer>,
 }
 
@@ -346,7 +348,10 @@ impl Vm {
 
   #[cfg(test)]
   pub(crate) fn stress() -> Self {
-    Self::with_config(Config { stress: true })
+    Self::with_config(Config {
+      stress: true,
+      ..Config::default()
+    })
   }
 
   fn sweep(&mut self, collection: Collection, words: usize) {
@@ -380,7 +385,8 @@ impl Vm {
   pub fn with_config(config: Config) -> Self {
     static ID: AtomicU64 = AtomicU64::new(0);
 
-    let Config { stress } = config;
+    #[cfg_attr(not(feature = "jit"), expect(unused_variables))]
+    let Config { stress, threshold } = config;
 
     let mut vm = Self {
       aborted: false,
@@ -420,6 +426,8 @@ impl Vm {
       structures: Table::default(),
       tape: Tape::Off,
       ticks: 0,
+      #[cfg(feature = "jit")]
+      tier: Tier::new(threshold),
       tracer: None,
     };
 

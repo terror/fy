@@ -25,7 +25,9 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Clippy
-      run: cargo clippy --all --all-targets
+      run: |
+        cargo clippy --all --all-targets
+        cargo clippy --package fy-runtime --all-targets
 
     - name: Format
       run: cargo fmt --all -- --check
@@ -86,4 +88,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Test
-      run: cargo test --all --features live
+      run: cargo test --all --features jit,live
+
+    - name: Test Interpreter
+      run: cargo test --package fy-runtime
