@@ -34,6 +34,9 @@
 - Variables shared by two functions stay shared after a full garbage collection
 - Deeply nested code no longer overflows the stack of a small thread
 - A Rust function that panics leaves the `Vm` usable, if you catch the panic
+- A tight limit on fuel or memory no longer stops the first script with a panic
+- Your own function named like a built-in one, such as `reverse`, no longer
+  breaks other built-in functions
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

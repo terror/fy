@@ -172,11 +172,22 @@ impl Vm {
       return;
     }
 
+    let state = (None, BTreeMap::new(), usize::MAX, false);
+
+    let guard = Guard::new(self, state, |vm, (fuel, host, memory, metered)| {
+      mem::swap(&mut vm.fuel, fuel);
+      mem::swap(&mut vm.host, host);
+      mem::swap(&mut vm.memory, memory);
+      mem::swap(&mut vm.metered, metered);
+    });
+
+    let vm = &mut *guard.target;
+
     let Program {
       namespace,
       prototype,
       ..
-    } = self
+    } = vm
       .compile(
         "prelude.fy",
         include_str!("prelude.fy"),
@@ -186,11 +197,11 @@ impl Vm {
       )
       .unwrap();
 
-    self.execute(prototype, &[]).unwrap();
+    vm.execute(prototype, &[]).unwrap();
 
-    self.roots.pop();
+    vm.roots.pop();
 
-    self.builtins.extend(namespace.bindings.into_iter().map(
+    vm.builtins.extend(namespace.bindings.into_iter().map(
       |(name, binding)| {
         let binding = match binding {
           Binding::Global { index, .. } => Binding::Global {
@@ -204,7 +215,7 @@ impl Vm {
       },
     ));
 
-    self.builtins.remove("sort-items");
+    vm.builtins.remove("sort-items");
   }
 
   pub fn loader(&mut self, loader: impl Fn(&str) -> Result<String> + 'static) {
@@ -490,6 +501,36 @@ mod tests {
         "expected function, found string"
       );
     });
+  }
+
+  #[test]
+  fn hosts_do_not_change_the_prelude() {
+    let mut vm = Vm::stress();
+
+    vm.function("reverse", || 1).unwrap();
+
+    vm.scope(|scope| {
+      let value = scope.run("foo", "[(map [1 2] -) (reverse)]").unwrap();
+
+      assert_eq!(scope.display(value), "[[-1 -2] 1]");
+    });
+  }
+
+  #[test]
+  fn limits_do_not_apply_to_the_prelude() {
+    #[track_caller]
+    fn case(configure: impl FnOnce(&mut Vm), expected: &str) {
+      let mut vm = Vm::new();
+
+      configure(&mut vm);
+
+      vm.scope(|scope| {
+        assert_eq!(scope.run("foo", "[1]").unwrap_err().to_string(), expected);
+      });
+    }
+
+    case(|vm| vm.fuel(Some(0)), "out of fuel");
+    case(|vm| vm.memory(Some(0)), "out of memory");
   }
 
   #[test]
