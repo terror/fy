@@ -1,5 +1,7 @@
 use super::*;
 
+const FUEL: u64 = 1_000_000;
+
 #[wasm_bindgen]
 pub struct Loan {
   vm: Vm,
@@ -41,14 +43,9 @@ impl Loan {
       },
     }
   }
-}
 
-impl Loan {
-  const FUEL: u64 = 1_000_000;
-
-  #[must_use]
-  pub fn press(&mut self, lent: bool) -> View {
-    self.vm.fuel(Some(Self::FUEL));
+  fn press(&mut self, lent: bool) -> View {
+    self.vm.fuel(Some(FUEL));
 
     let window = &mut self.window;
 
@@ -65,9 +62,8 @@ impl Loan {
     self.view(result)
   }
 
-  #[must_use]
-  pub fn start(&mut self, source: &str) -> View {
-    self.vm.fuel(Some(Self::FUEL));
+  fn start(&mut self, source: &str) -> View {
+    self.vm.fuel(Some(FUEL));
 
     let result = self
       .vm
