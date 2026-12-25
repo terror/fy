@@ -115,6 +115,8 @@ impl Session {
 
     let evaluating = self.0.evaluating.replace(true);
 
+    self.0.aborted.set(false);
+
     let result = scope.interruptible(&interrupt, |scope| {
       scope.redirect(Output::new(peer), |scope| {
         scope.evaluate(context, name, source)

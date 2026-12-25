@@ -177,6 +177,34 @@ mod tests {
   }
 
   #[test]
+  fn aborted_errors_hide_no_others() {
+    let client = spawn(|| {
+      let mut vm = Vm::new();
+
+      vm.raw_function("g", |scope, arguments| {
+        scope.call(arguments[0], &[]).ok();
+
+        scope.value(())
+      })
+      .unwrap();
+
+      vm
+    });
+
+    request(&client, evaluate("(define (f) (+ 1 nil)) (g f)"));
+
+    assert_eq!(request(&client, Request::Abort), []);
+
+    let events = request(&client, evaluate("(+ 1 nil)"));
+
+    let [Event::Report(report)] = events.as_slice() else {
+      panic!("unexpected events: {events:?}");
+    };
+
+    assert_eq!(report.message, "foo:1:1: expected number, found nil");
+  }
+
+  #[test]
   fn addresses() {
     let tempdir = TempDir::new().unwrap();
 
