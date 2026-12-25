@@ -6,6 +6,7 @@ pub struct Jit {
   builder: FunctionBuilderContext,
   enter: Enter,
   entries: Vec<Entry>,
+  full: bool,
   layout: Layout,
   leaf: *const u8,
   module: Option<JITModule>,
@@ -13,6 +14,7 @@ pub struct Jit {
 }
 
 impl Jit {
+  pub const CAPACITY: usize = 1 << 26;
   pub(crate) const FAILED: u64 = u64::MAX;
   pub(crate) const FINISHED: u64 = 1;
   pub(crate) const STEP: u64 = 0;
@@ -24,15 +26,35 @@ impl Jit {
     heights: &BTreeMap<Address, usize>,
     constants: &[T],
   ) {
+    match self.define(id, prototype, heights, bytemuck::cast_slice(constants)) {
+      Err(ModuleError::Compilation(_)) => {}
+      Err(_) => self.full = true,
+      Ok((entry, resumes)) => {
+        if self.entries.len() <= id.index() {
+          self.entries.resize(id.index() + 1, Entry::EMPTY);
+        }
+
+        self.entries[id.index()] = entry;
+        self.resumes.insert(id, resumes);
+      }
+    }
+  }
+
+  fn define(
+    &mut self,
+    id: PrototypeId,
+    prototype: &Prototype,
+    heights: &BTreeMap<Address, usize>,
+    constants: &[u64],
+  ) -> ModuleResult<(Entry, BTreeSet<Address>)> {
     let module = self.module.as_mut().unwrap();
 
     let mut context = module.make_context();
 
     context.func.signature = Self::signature(module);
 
-    let function = module
-      .declare_anonymous_function(&context.func.signature)
-      .unwrap();
+    let function =
+      module.declare_anonymous_function(&context.func.signature)?;
 
     context.func.name = UserFuncName::user(0, function.as_u32());
 
@@ -47,7 +69,7 @@ impl Jit {
       id,
       prototype,
       heights,
-      bytemuck::cast_slice(constants),
+      constants,
       self.layout,
       self.leaf,
     )
@@ -55,17 +77,13 @@ impl Jit {
 
     let (resumes, size) = compiler.compile(module.target_config());
 
-    module.define_function(function, &mut context).unwrap();
+    module.define_function(function, &mut context)?;
 
-    module.finalize_definitions().unwrap();
-
-    if self.entries.len() <= id.index() {
-      self.entries.resize(id.index() + 1, Entry::EMPTY);
-    }
+    module.finalize_definitions()?;
 
     let simple = !prototype.rest && prototype.labels.is_empty();
 
-    self.entries[id.index()] = Entry {
+    let entry = Entry {
       code: module.get_finalized_function(function),
       parameters: if simple {
         prototype.positional
@@ -75,7 +93,7 @@ impl Jit {
       size,
     };
 
-    self.resumes.insert(id, resumes);
+    Ok((entry, resumes))
   }
 
   pub(crate) fn heap<T>(registers: &Registers<T>) -> usize {
@@ -97,6 +115,10 @@ impl Jit {
       && self.resumes[&frame.prototype].contains(&frame.position)
   }
 
+  pub fn is_full(&self) -> bool {
+    self.full
+  }
+
   fn leaf_signature(module: &JITModule) -> Signature {
     let mut signature = module.make_signature();
 
@@ -107,7 +129,7 @@ impl Jit {
   }
 
   #[expect(unsafe_code)]
-  pub fn new<H: Host>(layout: Layout) -> Option<Self> {
+  pub fn new<H: Host>(layout: Layout, capacity: usize) -> Option<Self> {
     assert_eq!(size_of::<H::Value>(), size_of::<u64>());
 
     let mut flags = settings::builder();
@@ -122,8 +144,11 @@ impl Jit {
       .finish(Flags::new(flags))
       .ok()?;
 
-    let mut module =
-      JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+    let mut jit = JITBuilder::with_isa(isa, default_libcall_names());
+
+    jit.memory_provider(Box::new(LimitedMemory::new(capacity)));
+
+    let mut module = JITModule::new(jit);
 
     let mut builder = FunctionBuilderContext::new();
 
@@ -177,6 +202,7 @@ impl Jit {
       builder,
       enter,
       entries: Vec::new(),
+      full: false,
       layout,
       leaf: leaf::<H> as *const u8,
       module: Some(module),

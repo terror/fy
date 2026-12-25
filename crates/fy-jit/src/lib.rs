@@ -15,8 +15,13 @@ use {
   cranelift_frontend::{
     FunctionBuilder, FunctionBuilderContext, Switch, Variable,
   },
-  cranelift_jit::{JITBuilder, JITModule},
-  cranelift_module::{Module, default_libcall_names},
+  cranelift_jit::{
+    BranchProtection, JITBuilder, JITMemoryKind, JITMemoryProvider, JITModule,
+    SystemMemoryProvider,
+  },
+  cranelift_module::{
+    Module, ModuleError, ModuleResult, default_libcall_names,
+  },
   departure::Departure,
   entry::Entry,
   flow::Flow,
@@ -25,10 +30,12 @@ use {
     Operator, Prototype, PrototypeId, Slot, Target,
   },
   leaf::leaf,
+  limited_memory::LimitedMemory,
   std::{
     any::Any,
     collections::{BTreeMap, BTreeSet, HashMap},
     ffi::c_void,
+    io,
     mem::{self, offset_of},
     panic::{self, AssertUnwindSafe},
     ptr, slice,
@@ -49,4 +56,5 @@ mod host;
 mod jit;
 mod layout;
 mod leaf;
+mod limited_memory;
 mod registers;
