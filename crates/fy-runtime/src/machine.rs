@@ -1449,10 +1449,7 @@ mod tests {
     case("(import lib/foo) (define a 5) (foo.f a)", "[1 5]");
     case("(import lib/foo only: [f]) (f 2)", "[1 2]");
     case("(import lib/foo) (define (g) 9) (foo.f 3)", "[1 3]");
-    case(
-      "(import lib/foo) (foo.bump)",
-      "foo:1:18: ~a~ can't be assigned",
-    );
+    case("(import lib/foo) (foo.bump) (foo.f 1)", "[2 1]");
     case(
       "(import lib/foo) (foo.h)",
       "foo:1:19: ~lib/foo~ does not export ~h~",

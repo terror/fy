@@ -55,8 +55,7 @@ impl<E: Environment> Analyzer<'_, E> {
         Origin::Module(module) => self
           .environment
           .namespace(module)
-          .and_then(|namespace| namespace.bindings.get(name))
-          .map(Self::imported),
+          .and_then(|namespace| namespace.bindings.get(name).cloned()),
       }
     };
 

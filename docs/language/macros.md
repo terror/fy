@@ -111,7 +111,7 @@ To define something the caller can use, take its name as an argument.
 
 ## Where they go
 
-Macros are defined at the top of a file, and can be used anywhere in it. `export` and `import` work on them like on anything else, and an exported macro may use names its file keeps private.
+Macros are defined at the top of a file, and can be used anywhere in it. `export` and `import` work on them like on anything else, and an exported macro may use and change names its file keeps private.
 
 A macro isn't a value, so it can't be passed to a function.
 
