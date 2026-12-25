@@ -7,7 +7,10 @@ use {
   expression::Expression,
   expression_kind::ExpressionKind,
   fragment::{Fragment, Fragments},
-  functions::{grow, is_capitalized, is_function, pattern_names, target_names},
+  functions::{
+    distinct_keys, grow, is_capitalized, is_function, pattern_names,
+    target_names,
+  },
   fy_syntax::{
     Datum, DatumKind, Key, Mark, Module, Name, Note, Prefix, Segment, Span,
   },
@@ -18,7 +21,9 @@ use {
   level::Level,
   named_loop::NamedLoop,
   pattern::Pattern,
+  pattern_analyzer::PatternAnalyzer,
   position::Position,
+  quoter::Quoter,
   reference::Reference,
   resolver::Resolver,
   rule::Rule,
@@ -140,9 +145,11 @@ mod operand;
 mod operator;
 mod origin;
 mod pattern;
+mod pattern_analyzer;
 mod position;
 mod program;
 mod prototype;
+mod quoter;
 mod reference;
 mod referent;
 mod resolver;

@@ -11,7 +11,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   expansion: Option<Rc<Expansion>>,
   failures: Vec<(Span, E::Error)>,
   pending: BTreeSet<Name>,
-  resolver: Resolver<'a, E>,
+  pub(crate) resolver: Resolver<'a, E>,
   runaway: bool,
   scope: Span,
   tolerant: bool,
@@ -44,20 +44,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         span,
       }
     })
-  }
-
-  fn alternative(&mut self, datum: &Datum) -> Result<Pattern> {
-    let mut names = Names::new();
-
-    pattern_names(datum, &mut names)?;
-
-    let scope = self.resolver.scopes.last();
-
-    for (name, _) in &names {
-      scope[name].defined.set(false);
-    }
-
-    self.pattern(datum)
   }
 
   pub(crate) fn analyze(
@@ -167,7 +153,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             this.variables(iter::once(pattern.as_ref()), false)?;
 
           this.scoped(variables, |this| {
-            Ok((this.pattern(pattern)?, this.expression(result)))
+            Ok((
+              PatternAnalyzer::new(this).pattern(pattern)?,
+              this.expression(result),
+            ))
           })
         })
       })
@@ -558,7 +547,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           return Self::malformed(form, span);
         };
 
-        Ok(ExpressionKind::Constant(self.quote(datum)?))
+        Ok(ExpressionKind::Constant(Quoter::new(self).quote(datum)?))
       }
       CoreForm::Set => {
         let [target, value] = items else {
@@ -757,8 +746,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         .set(self.resolver.globals.get(name).copied());
     }
 
-    let pattern =
-      self.scoped(variables.clone(), |this| this.pattern(target))?;
+    let pattern = self.scoped(variables.clone(), |this| {
+      PatternAnalyzer::new(this).pattern(target)
+    })?;
 
     let expressions = names
       .iter()
@@ -832,26 +822,12 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Ok((target, value))
   }
 
-  fn distinct_keys(data: &[Datum]) -> Result {
-    let mut keys = BTreeSet::new();
-
-    for datum in data {
-      if let DatumKind::Pair { key, label, .. } = &datum.kind
-        && !keys.insert(key.normalize())
-      {
-        return Self::fail(CompileErrorKind::DuplicateKey, *label);
-      }
-    }
-
-    Ok(())
-  }
-
   fn entries(
     &mut self,
     data: &[Datum],
     misplaced: CompileErrorKind,
   ) -> Result<Vec<(Option<Literal>, Expression)>> {
-    Self::distinct_keys(data)?;
+    distinct_keys(data)?;
 
     if let Some(datum) = data.iter().find(|datum| {
       !matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
@@ -870,7 +846,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             _ => self.expression(value.as_deref().unwrap()),
           };
 
-          Ok((Some(Self::key(key)), value))
+          Ok((Some(Literal::from(key)), value))
         }
         DatumKind::Spread(datum) => Ok((None, self.expression(datum))),
         _ => unreachable!("entries are pairs or spreads"),
@@ -1000,7 +976,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Ok(ExpressionKind::Constant(Literal::Nil))
   }
 
-  fn exported(
+  pub(crate) fn exported(
     &mut self,
     module: &str,
     name: &str,
@@ -1016,7 +992,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn expression(&mut self, datum: &Datum) -> Expression {
+  pub(crate) fn expression(&mut self, datum: &Datum) -> Expression {
     self.depth += 1;
 
     let kind = self
@@ -1091,8 +1067,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         self.accesses(object, fields, span).kind
       }
       DatumKind::Prefixed { datum, prefix } => match prefix {
-        Prefix::Quasiquote => self.quasiquote(datum)?,
-        Prefix::Quote => ExpressionKind::Constant(self.quote(datum)?),
+        Prefix::Quasiquote => Quoter::new(self).quasiquote(datum)?,
+        Prefix::Quote => {
+          ExpressionKind::Constant(Quoter::new(self).quote(datum)?)
+        }
         Prefix::Splice | Prefix::Unquote => {
           return Self::fail(
             CompileErrorKind::Unexpected {
@@ -1268,7 +1246,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let variables = self.variables(iter::once(name), false)?;
 
     let (pattern, body) = self.scoped(variables, |this| {
-      let pattern = this.pattern(name)?;
+      let pattern = PatternAnalyzer::new(this).pattern(name)?;
 
       let body = if bindings.is_empty() {
         this.body(body, span)?
@@ -1430,70 +1408,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       .collect()
   }
 
-  fn instance_pattern(
-    &mut self,
-    index: StructureId,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<Pattern> {
-    let structure = self.resolver.environment.structure(index).clone();
-
-    let mut fields = Vec::new();
-
-    let mut positional = 0;
-
-    for item in items {
-      if let DatumKind::Pair { key, label, value } = &item.kind {
-        let Key::Symbol(name) = key else {
-          return Self::fail(CompileErrorKind::Pattern, item.span);
-        };
-
-        let field = self.resolver.environment.intern(&name.text);
-
-        let Some(field) =
-          structure.fields.position(|candidate| *candidate == field)
-        else {
-          return Self::fail(
-            CompileErrorKind::UndefinedField {
-              field: name.to_string(),
-              name: structure.name,
-              suggestion: Suggestion::closest(
-                &name.text,
-                structure
-                  .fields
-                  .iter()
-                  .map(|field| self.resolver.environment.name(*field).into()),
-              ),
-            },
-            *label,
-          );
-        };
-
-        fields.push((field, self.pair_pattern(key, *label, value.as_deref())?));
-      } else {
-        fields.push((FieldId::new(positional), self.pattern(item)?));
-
-        positional += 1;
-      }
-    }
-
-    if positional > 0 && positional != structure.positional {
-      return Self::fail(
-        CompileErrorKind::StructArity {
-          actual: positional,
-          expected: structure.positional,
-          name: structure.name,
-        },
-        span,
-      );
-    }
-
-    Ok(Pattern::Instance {
-      fields,
-      structure: index,
-    })
-  }
-
   fn is_shadowed(datum: &Datum, defined: &BTreeSet<Name>) -> bool {
     matches!(
       &datum.kind,
@@ -1523,14 +1437,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     self.scope = outer;
 
     result
-  }
-
-  fn key(key: &Key) -> Literal {
-    match key {
-      Key::Integer(key) => Literal::Integer(*key),
-      Key::String(key) => Literal::String(key.clone()),
-      Key::Symbol(key) => Literal::String(key.text.clone()),
-    }
   }
 
   fn label_value(
@@ -1608,10 +1514,10 @@ impl<'a, E: Environment> Analyzer<'a, E> {
             });
           }
           DatumKind::Spread(datum) if rest.is_none() && labels.is_empty() => {
-            rest = Some(this.pattern(datum)?);
+            rest = Some(PatternAnalyzer::new(this).pattern(datum)?);
           }
           _ if rest.is_none() && labels.is_empty() => {
-            positional.push(this.pattern(datum)?);
+            positional.push(PatternAnalyzer::new(this).pattern(datum)?);
           }
           _ => {
             return Self::fail(CompileErrorKind::ParameterOrder, datum.span);
@@ -1653,7 +1559,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
           this.resolver.scopes.push(variables);
 
-          Ok((this.pattern(name)?, value))
+          Ok((PatternAnalyzer::new(this).pattern(name)?, value))
         })
         .collect::<Result<Vec<(Pattern, Expression)>>>()?;
 
@@ -1666,35 +1572,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     })
   }
 
-  fn list(items: Vec<(Argument, Expression)>) -> ExpressionKind {
-    let constant = items.iter().all(|(argument, expression)| {
-      *argument == Argument::Positional
-        && matches!(expression.kind, ExpressionKind::Constant(_))
-    });
-
-    if !constant {
-      return ExpressionKind::List(items);
-    }
-
-    ExpressionKind::Constant(Literal::List(
-      items
-        .into_iter()
-        .filter_map(|(_, expression)| match expression.kind {
-          ExpressionKind::Constant(literal) => Some(literal),
-          _ => None,
-        })
-        .collect(),
-    ))
-  }
-
   fn local(&mut self, items: &[Datum], span: Span) -> Result<Expression> {
     let (target, value) =
       self.isolate(span, |this| this.definition(items, span))?;
 
     let pattern = if is_function(target) {
-      self.variable_pattern(&target_names(target)?[0].0)
+      PatternAnalyzer::new(self).variable(&target_names(target)?[0].0)
     } else {
-      self.pattern(target)?
+      PatternAnalyzer::new(self).pattern(target)?
     };
 
     Ok(Expression {
@@ -1827,31 +1712,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     )
   }
 
-  fn map(entries: Vec<(Literal, Expression)>) -> ExpressionKind {
-    let constant = entries
-      .iter()
-      .all(|(_, value)| matches!(value.kind, ExpressionKind::Constant(_)));
-
-    if !constant {
-      return ExpressionKind::Map(
-        entries
-          .into_iter()
-          .map(|(key, value)| (Some(key), value))
-          .collect(),
-      );
-    }
-
-    ExpressionKind::Constant(Literal::Map(
-      entries
-        .into_iter()
-        .filter_map(|(key, value)| match value.kind {
-          ExpressionKind::Constant(literal) => Some((key, literal)),
-          _ => None,
-        })
-        .collect(),
-    ))
-  }
-
   fn match_form(
     &mut self,
     items: &[Datum],
@@ -1954,23 +1814,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn pair_pattern(
-    &mut self,
-    key: &Key,
-    label: Span,
-    value: Option<&Datum>,
-  ) -> Result<Pattern> {
-    match (key, value) {
-      (_, Some(value)) => self.pattern(value),
-      (Key::Symbol(name), None) => {
-        self.resolver.occurrence(name, label, true);
-
-        Ok(self.variable_pattern(name))
-      }
-      _ => unreachable!("only names can stand for their own values"),
-    }
-  }
-
   fn path<'d>(
     &mut self,
     object: &Datum,
@@ -2008,162 +1851,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       }
       DatumKind::Symbol(name) => name.to_string(),
       _ => "(...)".into(),
-    }
-  }
-
-  fn pattern(&mut self, datum: &Datum) -> Result<Pattern> {
-    grow(|| self.pattern_kind(datum))
-  }
-
-  fn pattern_kind(&mut self, datum: &Datum) -> Result<Pattern> {
-    let span = datum.span;
-
-    Ok(match &datum.kind {
-      DatumKind::Boolean(value) => Pattern::Constant(Literal::Boolean(*value)),
-      DatumKind::Float(value) => Pattern::Constant(Literal::Float(*value)),
-      DatumKind::Form(items) => {
-        let Some((head, items)) = items.split_first() else {
-          return Self::fail(CompileErrorKind::Pattern, span);
-        };
-
-        if head.is_keyword("or") && !items.is_empty() {
-          Pattern::Or(
-            items
-              .iter()
-              .map(|item| self.alternative(item))
-              .collect::<Result<Vec<Pattern>>>()?,
-          )
-        } else if head.is_keyword("when") {
-          let [pattern, test] = items else {
-            return Self::fail(CompileErrorKind::Pattern, span);
-          };
-
-          Pattern::Guard {
-            pattern: self.pattern(pattern)?.into(),
-            test: self.expression(test).into(),
-          }
-        } else {
-          let structure = self.pattern_structure(head)?;
-
-          self.instance_pattern(structure, items, span)?
-        }
-      }
-      DatumKind::Integer(value) => Pattern::Constant(Literal::Integer(*value)),
-      DatumKind::List(items) => {
-        let (items, rest) = Self::split_rest(items)?;
-
-        Pattern::List {
-          items: items
-            .iter()
-            .map(|item| self.pattern(item))
-            .collect::<Result<Vec<Pattern>>>()?,
-          rest: rest
-            .map(|rest| self.pattern(rest).map(Box::new))
-            .transpose()?,
-        }
-      }
-      DatumKind::Map(items) => {
-        let (items, rest) = Self::split_rest(items)?;
-
-        let entries = items
-          .iter()
-          .map(|item| {
-            let DatumKind::Pair { key, label, value } = &item.kind else {
-              return Self::fail(CompileErrorKind::Pattern, item.span);
-            };
-
-            Ok((
-              Self::key(key),
-              self.pair_pattern(key, *label, value.as_deref())?,
-            ))
-          })
-          .collect::<Result<Vec<(Literal, Pattern)>>>()?;
-
-        Pattern::Map {
-          entries,
-          rest: rest
-            .map(|rest| self.pattern(rest).map(Box::new))
-            .transpose()?,
-        }
-      }
-      DatumKind::Nil => Pattern::Constant(Literal::Nil),
-      DatumKind::Prefixed {
-        datum,
-        prefix: Prefix::Quote,
-      } => Pattern::Constant(self.quote(datum)?),
-      DatumKind::String(segments) => match segments.as_slice() {
-        [] => Pattern::Constant(Literal::String(String::new())),
-        [Segment::Text(text)] => {
-          Pattern::Constant(Literal::String(text.clone()))
-        }
-        _ => return Self::fail(CompileErrorKind::Pattern, span),
-      },
-      DatumKind::Symbol(_) if datum.is_keyword("_") => Pattern::Any,
-      DatumKind::Symbol(name) if !is_capitalized(&name.text) => {
-        self.resolver.occurrence(name, span, false);
-        self.variable_pattern(name)
-      }
-      DatumKind::Path { .. } | DatumKind::Symbol(_) => {
-        let index = self.pattern_structure(datum)?;
-
-        let structure = self.resolver.environment.structure(index);
-
-        if !structure.fields.is_empty() {
-          return Self::fail(
-            CompileErrorKind::StructPattern {
-              name: structure.name.clone(),
-            },
-            span,
-          );
-        }
-
-        Pattern::Constant(Literal::Structure(index))
-      }
-      DatumKind::Accessor(_)
-      | DatumKind::Arm { .. }
-      | DatumKind::Ellipsis
-      | DatumKind::Pair { .. }
-      | DatumKind::Prefixed { .. }
-      | DatumKind::Spread(_) => {
-        return Self::fail(CompileErrorKind::Pattern, span);
-      }
-    })
-  }
-
-  fn pattern_structure(&mut self, datum: &Datum) -> Result<StructureId> {
-    let binding = match &datum.kind {
-      DatumKind::Path { fields, object } => match &object.kind {
-        DatumKind::Symbol(name)
-          if fields.len() == 1
-            && let Some(Reference::Binding(Binding::Module(module))) =
-              self.resolver.lookup(name) =>
-        {
-          self.resolver.occurrence(name, object.span, false);
-          self
-            .resolver
-            .member(&module, &fields[0], object, datum.span);
-          self.exported(&module, &fields[0], datum.span)?
-        }
-        _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
-      },
-      DatumKind::Symbol(name) => {
-        self.resolver.occurrence(name, datum.span, false);
-        match self.resolver.lookup(name) {
-          Some(Reference::Binding(binding)) => binding,
-          Some(Reference::Variable(_)) => {
-            return Self::fail(CompileErrorKind::Pattern, datum.span);
-          }
-          None => {
-            return Self::fail(self.resolver.undefined(name), datum.span);
-          }
-        }
-      }
-      _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
-    };
-
-    match binding {
-      Binding::Structure(index) => Ok(index),
-      _ => Self::fail(CompileErrorKind::Pattern, datum.span),
     }
   }
 
@@ -2265,193 +1952,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Ok(())
   }
 
-  fn quasiquote(&mut self, datum: &Datum) -> Result<ExpressionKind> {
-    Ok(self.quoted(datum, Some(0))?.kind)
-  }
-
-  fn quote(&mut self, datum: &Datum) -> Result<Literal> {
-    match self.quoted(datum, None)?.kind {
-      ExpressionKind::Constant(literal) => Ok(literal),
-      kind => unreachable!("{kind:?} is not a constant"),
-    }
-  }
-
-  fn quoted(
-    &mut self,
-    datum: &Datum,
-    level: Option<usize>,
-  ) -> Result<Expression> {
-    Ok(Expression {
-      kind: grow(|| self.quoted_kind(datum, level))?,
-      span: datum.span,
-    })
-  }
-
-  fn quoted_entry(
-    &mut self,
-    datum: &Datum,
-    level: Option<usize>,
-  ) -> Result<(Literal, Expression)> {
-    match &datum.kind {
-      DatumKind::Pair {
-        key,
-        value: Some(value),
-        ..
-      } => Ok((Self::key(key), self.quoted(value, level)?)),
-      _ => Self::fail(CompileErrorKind::MapEntry, datum.span),
-    }
-  }
-
-  fn quoted_item(
-    &mut self,
-    datum: &Datum,
-    level: Option<usize>,
-  ) -> Result<(Argument, Expression)> {
-    match &datum.kind {
-      DatumKind::Prefixed {
-        datum,
-        prefix: Prefix::Splice,
-      } if level == Some(0) => Ok((Argument::Spread, self.expression(datum))),
-      _ => Ok((Argument::Positional, self.quoted(datum, level)?)),
-    }
-  }
-
-  fn quoted_kind(
-    &mut self,
-    datum: &Datum,
-    level: Option<usize>,
-  ) -> Result<ExpressionKind> {
-    let span = datum.span;
-
-    let constant = ExpressionKind::Constant;
-
-    Ok(match &datum.kind {
-      DatumKind::Accessor(name) => {
-        let name = self.quoted_symbol(name, span);
-        self.tagged(".", span, vec![name])
-      }
-      DatumKind::Arm { pattern, result } => {
-        let items =
-          vec![self.quoted(pattern, level)?, self.quoted(result, level)?];
-
-        self.tagged("=>", span, items)
-      }
-      DatumKind::Boolean(value) => constant(Literal::Boolean(*value)),
-      DatumKind::Ellipsis => self.quoted_symbol("...", span).kind,
-      DatumKind::Float(value) => constant(Literal::Float(*value)),
-      DatumKind::Form(items) | DatumKind::List(items) => Self::list(
-        items
-          .iter()
-          .map(|item| self.quoted_item(item, level))
-          .collect::<Result<Vec<(Argument, Expression)>>>()?,
-      ),
-      DatumKind::Integer(value) => constant(Literal::Integer(*value)),
-      DatumKind::Map(items) => {
-        Self::distinct_keys(items)?;
-
-        Self::map(
-          items
-            .iter()
-            .map(|item| self.quoted_entry(item, level))
-            .collect::<Result<Vec<(Literal, Expression)>>>()?,
-        )
-      }
-      DatumKind::Nil => constant(Literal::Nil),
-      DatumKind::Pair { key, value, .. } => {
-        let key = match key {
-          Key::Integer(_) | Key::String(_) => Expression {
-            kind: constant(Self::key(key)),
-            span,
-          },
-          Key::Symbol(name) => self.quoted_symbol(&name.text, span),
-        };
-
-        let value = value
-          .as_deref()
-          .map(|value| self.quoted(value, level))
-          .transpose()?;
-
-        self.tagged(":", span, iter::once(key).chain(value).collect())
-      }
-      DatumKind::Path { fields, object } => {
-        let object = self.quoted(object, level)?;
-
-        let items = iter::once(object)
-          .chain(fields.iter().map(|field| self.quoted_symbol(field, span)))
-          .collect();
-
-        self.tagged(".", span, items)
-      }
-      DatumKind::Prefixed { datum, prefix } => {
-        self.quoted_prefix(datum, *prefix, level, span)?
-      }
-      DatumKind::Spread(datum) => {
-        let datum = self.quoted(datum, level)?;
-        self.tagged("&", span, vec![datum])
-      }
-      DatumKind::String(segments) => match segments.as_slice() {
-        [] => constant(Literal::String(String::new())),
-        [Segment::Text(text)] => constant(Literal::String(text.clone())),
-        segments => {
-          let segments = segments
-            .iter()
-            .map(|segment| match segment {
-              Segment::Hole(datum) => self.quoted(datum, level),
-              Segment::Text(text) => Ok(Expression {
-                kind: constant(Literal::String(text.clone())),
-                span,
-              }),
-            })
-            .collect::<Result<Vec<Expression>>>()?;
-
-          self.tagged("interpolate", span, segments)
-        }
-      },
-      DatumKind::Symbol(name) => self.quoted_symbol(&name.text, span).kind,
-    })
-  }
-
-  fn quoted_prefix(
-    &mut self,
-    datum: &Datum,
-    prefix: Prefix,
-    level: Option<usize>,
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let (name, level) = match (prefix, level) {
-      (Prefix::Quasiquote, level) => {
-        ("quasiquote", level.map(|level| level + 1))
-      }
-      (Prefix::Quote, level) => ("quote", level),
-      (Prefix::Splice, Some(0)) => {
-        return Self::fail(
-          CompileErrorKind::Unexpected {
-            text: prefix.text(),
-          },
-          span,
-        );
-      }
-      (Prefix::Splice, level) => {
-        ("unquote-splice", level.map(|level| level - 1))
-      }
-      (Prefix::Unquote, Some(0)) => return Ok(self.expression(datum).kind),
-      (Prefix::Unquote, level) => ("unquote", level.map(|level| level - 1)),
-    };
-
-    let datum = self.quoted(datum, level)?;
-
-    Ok(self.tagged(name, span, vec![datum]))
-  }
-
-  fn quoted_symbol(&mut self, name: &str, span: Span) -> Expression {
-    Expression {
-      kind: ExpressionKind::Constant(Literal::Symbol(
-        self.resolver.environment.intern(name),
-      )),
-      span,
-    }
-  }
-
   fn record(&mut self, datum: &Datum, expression: &Expression) {
     let ExpressionKind::Define {
       index,
@@ -2512,27 +2012,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       this.resolver.scopes.push(variables);
       f(this)
     })
-  }
-
-  fn split_rest(items: &[Datum]) -> Result<(&[Datum], Option<&Datum>)> {
-    let (items, rest) = match items.split_last() {
-      Some((
-        Datum {
-          kind: DatumKind::Spread(rest),
-          ..
-        },
-        items,
-      )) => (items, Some(rest.as_ref())),
-      _ => (items, None),
-    };
-
-    match items
-      .iter()
-      .find(|item| matches!(item.kind, DatumKind::Spread(_)))
-    {
-      Some(item) => Self::fail(CompileErrorKind::SpreadPosition, item.span),
-      None => Ok((items, rest)),
-    }
   }
 
   fn statement(&mut self, datum: &Datum) -> Result<Expression> {
@@ -2772,22 +2251,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn tagged(
-    &mut self,
-    name: &str,
-    span: Span,
-    items: Vec<Expression>,
-  ) -> ExpressionKind {
-    let head = self.quoted_symbol(name, span);
-
-    Self::list(
-      iter::once(head)
-        .chain(items)
-        .map(|item| (Argument::Positional, item))
-        .collect(),
-    )
-  }
-
   fn tested(
     &mut self,
     form: CoreForm,
@@ -2994,14 +2457,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let value = self.expression(&value);
 
     self.assignment(target, value, CoreForm::Update)
-  }
-
-  fn variable_pattern(&self, name: &Name) -> Pattern {
-    let variable = self.resolver.scopes.last()[name].clone();
-
-    variable.defined.set(true);
-
-    Pattern::Variable(variable)
   }
 
   fn variables<'d>(

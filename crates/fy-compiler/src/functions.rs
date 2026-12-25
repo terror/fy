@@ -81,6 +81,20 @@ pub fn compile<E: Environment>(
   })
 }
 
+pub(crate) fn distinct_keys(data: &[Datum]) -> Result {
+  let mut keys = BTreeSet::new();
+
+  for datum in data {
+    if let DatumKind::Pair { key, label, .. } = &datum.kind
+      && !keys.insert(key.normalize())
+    {
+      return Err(CompileError::new(CompileErrorKind::DuplicateKey, *label));
+    }
+  }
+
+  Ok(())
+}
+
 pub fn forms() -> impl Iterator<Item = &'static str> {
   CoreForm::ALL.iter().map(|form| form.name())
 }
