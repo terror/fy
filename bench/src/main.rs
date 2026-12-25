@@ -11,7 +11,7 @@ use {
 
 const BUDGET: Duration = Duration::from_millis(500);
 
-const PROGRAMS: [&str; 8] = [
+const PROGRAMS: [&str; 9] = [
   "fib",
   "loop",
   "mandelbrot",
@@ -20,6 +20,7 @@ const PROGRAMS: [&str; 8] = [
   "lists",
   "sort",
   "maps",
+  "trees",
 ];
 
 fn measure<T>(mut run: impl FnMut() -> T) -> Duration {
