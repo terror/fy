@@ -221,7 +221,7 @@ impl Library<'_> {
 
       let value = scope.resolve(value);
 
-      Err(scope.vm.raised(value))
+      Err(scope.vm.store.raised(value))
     });
 
     library.raw_function("read-line", |scope, arguments| {

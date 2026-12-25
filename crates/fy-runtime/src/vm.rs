@@ -1,7 +1,5 @@
 use super::*;
 
-type Arguments = (Vec<Value>, Vec<(NameId, Value)>);
-
 pub struct Vm {
   pub(crate) aborted: bool,
   pub(crate) builtins: BTreeMap<String, Binding>,
@@ -35,19 +33,13 @@ impl Default for Vm {
 }
 
 impl Vm {
-  pub(crate) const ERROR: StructureId = StructureId::FIRST;
-
   const MARGIN: usize = 1 << 12;
-
-  const MAX_CALLS: usize = 8;
 
   const MAX_DEPTH: usize = 64;
 
   pub(crate) const MAX_FRAMES: usize = 1 << 18;
 
   pub(crate) const MAX_ROOTS: usize = 1 << 22;
-
-  const MAX_SHOWN: usize = 64;
 
   const POLL: u64 = 1 << 10;
 
@@ -69,18 +61,6 @@ impl Vm {
 
       Ok(scope.resolve(value))
     })
-  }
-
-  pub(crate) fn adopt(&self, error: Error) -> Error {
-    match &error {
-      Error::Raised { value, .. } if self.store.unroot(value).is_err() => {
-        error::Host {
-          message: error.to_string(),
-        }
-        .build()
-      }
-      _ => error,
-    }
   }
 
   fn advance(
@@ -170,111 +150,6 @@ impl Vm {
     self.meter();
   }
 
-  fn bind(
-    &mut self,
-    prototype: &Prototype,
-    start: usize,
-    shape: Option<&CallShape>,
-  ) -> Result {
-    if prototype.rest {
-      let count = self.count(start, shape);
-
-      self.store.reserve(count * Header::Pair.size())?;
-    }
-
-    let (positional, labels) = self.gather(start, shape)?;
-
-    let count = positional.len();
-
-    let expected = prototype.positional;
-
-    if count > expected && !prototype.rest {
-      return Err(
-        error::Arguments {
-          actual: count,
-          expected,
-        }
-        .build(),
-      );
-    }
-
-    let mut slots = positional
-      .iter()
-      .copied()
-      .take(expected)
-      .chain(iter::repeat(Value::UNDEFINED))
-      .take(expected)
-      .collect::<Vec<Value>>();
-
-    if prototype.rest {
-      let rest = self
-        .store
-        .list(positional.get(expected..).unwrap_or_default());
-
-      slots.push(rest);
-    }
-
-    let first = slots.len();
-
-    slots.resize(first + prototype.labels.len(), Value::UNDEFINED);
-
-    for (name, value) in labels {
-      let slot = prototype
-        .labels
-        .iter()
-        .position(|(label, _)| *label == name)
-        .map(|index| first + index)
-        .or_else(|| prototype.names.iter().position(|label| *label == name))
-        .with_context(|| error::UnknownLabel {
-          function: &prototype.name,
-          name: self.store.name(name),
-        })?;
-
-      ensure! {
-        slots[slot] == Value::UNDEFINED,
-        error::DuplicateLabel { name: self.store.name(name) },
-      }
-
-      slots[slot] = value;
-    }
-
-    if let Some(index) = slots[..expected]
-      .iter()
-      .position(|value| *value == Value::UNDEFINED)
-    {
-      return Err(match prototype.names.get(index) {
-        Some(name) if count == 0 => error::MissingLabel {
-          name: self.store.name(*name),
-        }
-        .build(),
-        _ if prototype.rest => error::ArgumentsMinimum {
-          actual: count,
-          expected,
-        }
-        .build(),
-        _ => error::Arguments {
-          actual: count,
-          expected,
-        }
-        .build(),
-      });
-    }
-
-    for ((name, required), value) in
-      prototype.labels.iter().zip(&slots[first..])
-    {
-      ensure! {
-        !required || *value != Value::UNDEFINED,
-        error::MissingLabel { name: self.store.name(*name) },
-      }
-    }
-
-    self.store.roots.truncate(start);
-    self.store.roots.extend(slots);
-
-    Ok(())
-  }
-
   fn burn(&mut self) -> Result {
     if self.metered { self.tick() } else { Ok(()) }
   }
@@ -310,53 +185,6 @@ impl Vm {
       module,
       name,
     }))
-  }
-
-  fn callers(&self, frame: &Frame) -> impl Iterator<Item = Frame> {
-    iter::once(*frame)
-      .chain(self.frames.iter().rev().copied())
-      .filter(|frame| {
-        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
-      })
-  }
-
-  fn calls(&self, frame: &Frame, depth: usize) -> Vec<Call> {
-    let innermost = self.frames.len();
-
-    iter::once((innermost, frame))
-      .chain(self.frames.iter().enumerate().rev())
-      .filter(|(_, frame)| {
-        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
-      })
-      .take(Self::MAX_SHOWN)
-      .map(|(index, frame)| {
-        let prototype = &self.store.prototypes[frame.prototype];
-
-        let script = &prototype.script;
-
-        let function = self.store.roots[frame.base - 1];
-
-        let position =
-          prototype.spans[frame.position.previous()].position(&script.text);
-
-        Call {
-          frame: *frame,
-          function: prototype.name.clone(),
-          global: self.store.globals.position(|value| *value == function),
-          index,
-          name: script.name.clone(),
-          position,
-          restartable: index >= depth && !prototype.toplevel,
-          text: script
-            .text
-            .lines()
-            .nth(position.0 - 1)
-            .unwrap_or_default()
-            .into(),
-          variables: self.variables(frame),
-        }
-      })
-      .collect()
   }
 
   pub(crate) fn checkpoint(&mut self) -> Result {
@@ -442,23 +270,6 @@ impl Vm {
   #[cfg(feature = "jit")]
   fn compiles(&self) -> bool {
     self.tier.is_enabled() && !self.metered
-  }
-
-  fn count(&self, start: usize, shape: Option<&CallShape>) -> usize {
-    let values = &self.store.roots[start..];
-
-    let Some(shape) = shape else {
-      return values.len();
-    };
-
-    values
-      .iter()
-      .zip(&shape.arguments)
-      .map(|(value, argument)| match argument {
-        Argument::Spread => self.store.length(*value).unwrap_or_default(),
-        Argument::Label(_) | Argument::Positional => 1,
-      })
-      .sum()
   }
 
   pub(crate) fn define(&mut self, name: &str, value: Value) -> Result {
@@ -759,11 +570,13 @@ impl Vm {
               error::SpreadMap,
             }
 
-            let count = self.count(start, Some(shape));
+            let count =
+              Binder::new(&mut self.store, start, Some(shape)).count();
 
             self.store.reserve(count * Header::Pair.size())?;
 
-            let (items, _) = self.gather(start, Some(shape))?;
+            let (items, _) =
+              Binder::new(&mut self.store, start, Some(shape)).gather()?;
 
             self.store.roots.truncate(start);
 
@@ -821,7 +634,7 @@ impl Vm {
 
             return Err(match self.caught.take() {
               Some((caught, error)) if caught.value.get() == value => error,
-              _ => self.raised(value),
+              _ => self.store.raised(value),
             });
           }
           Instruction::Return(operand) => {
@@ -988,7 +801,7 @@ impl Vm {
     {
       let prototype = prototype.clone();
 
-      self.bind(&prototype, start, shape)?;
+      Binder::new(&mut self.store, start, shape).bind(&prototype)?;
     }
 
     let base = if let Some(base) = base {
@@ -1015,32 +828,6 @@ impl Vm {
     }))
   }
 
-  fn error_value(&mut self, error: &Error) -> Value {
-    if let Error::Raised { value, .. } = error
-      && let Ok(value) = self.store.unroot(value)
-    {
-      return value;
-    }
-
-    let message = error.to_string();
-
-    let message_header = Header::String(message.len());
-
-    let instance = Header::Instance {
-      fields: 1,
-      structure: Self::ERROR,
-    };
-
-    self.store.collect(message_header.size() + instance.size());
-
-    let message = self.store.heap.allocate(Object::String(&message));
-
-    self.store.heap.allocate(Object::Instance {
-      fields: &[message],
-      structure: Self::ERROR,
-    })
-  }
-
   pub(crate) fn execute(
     &mut self,
     prototype: PrototypeId,
@@ -1058,7 +845,7 @@ impl Vm {
     let start = self.store.roots.len();
 
     for place in places {
-      self.store.roots.push(self.read(*place));
+      self.store.roots.push(self.store.read(*place));
     }
 
     self.apply(start)
@@ -1138,49 +925,6 @@ impl Vm {
     })
   }
 
-  fn gather(
-    &mut self,
-    start: usize,
-    shape: Option<&CallShape>,
-  ) -> Result<Arguments> {
-    let values = self.store.roots[start..].to_vec();
-
-    let Some(shape) = shape else {
-      return Ok((values, Vec::new()));
-    };
-
-    let mut positional = Vec::new();
-
-    let mut labels = Vec::<(NameId, Value)>::new();
-
-    for (value, argument) in values.into_iter().zip(&shape.arguments) {
-      match argument {
-        Argument::Label(name) => labels.push((*name, value)),
-        Argument::Positional => positional.push(value),
-        Argument::Spread => match self.store.kind(value) {
-          Kind::List => positional.extend(self.store.items(value)?),
-          Kind::Map => {
-            for entry in self.store.map_entries(value)?.into_owned().chunks(2) {
-              let name = self
-                .store
-                .string_value(entry[0])
-                .map(str::to_string)
-                .with_context(|| error::UnexpectedKind {
-                  actual: self.store.kind(entry[0]),
-                  expected: Kind::String,
-                })?;
-
-              labels.push((self.store.intern(&name), entry[1]));
-            }
-          }
-          kind => return Err(error::Spread { kind }.build()),
-        },
-      }
-    }
-
-    Ok((positional, labels))
-  }
-
   fn global_value(&self, index: GlobalId) -> Result<Value> {
     let value = self.store.globals[index];
 
@@ -1254,7 +998,7 @@ impl Vm {
     let receiver = self.store.roots[start - 1];
 
     if self.store.kind(receiver) == Kind::Host {
-      self.positional(start, Some(shape))?;
+      Binder::new(&mut self.store, start, Some(shape)).positional()?;
       self.invoke_host(start, name, false)?;
       return Ok(None);
     }
@@ -1433,7 +1177,7 @@ impl Vm {
   }
 
   fn locate(&mut self, error: Error, frame: &Frame) -> Error {
-    let error = self.adopt(error);
+    let error = self.store.adopt(error);
 
     if error.is_fatal()
       || matches!(
@@ -1449,14 +1193,17 @@ impl Vm {
 
     self.aborted = false;
 
-    let value = self.error_value(&error);
+    let value = self.store.error_value(&error);
 
     let message = match error {
       Error::Raised { message, .. } => message,
       error => error.to_string(),
     };
 
-    let origin = self.callers(frame).next().unwrap_or(*frame);
+    let origin = Inspector::new(&self.frames, &self.store)
+      .callers(frame)
+      .next()
+      .unwrap_or(*frame);
 
     let prototype = &self.store.prototypes[origin.prototype];
 
@@ -1466,7 +1213,7 @@ impl Vm {
       prototype.spans[origin.position.previous()],
       &message,
     )
-    .notes(self.trace(frame));
+    .notes(Inspector::new(&self.frames, &self.store).trace(frame));
 
     let value = self.store.root(value);
 
@@ -1552,7 +1299,7 @@ impl Vm {
       return Resumption::Abort;
     }
 
-    let calls = self.calls(frame, depth);
+    let calls = Inspector::new(&self.frames, &self.store).calls(frame, depth);
 
     if !calls.iter().any(|call| call.restartable) {
       return Resumption::Abort;
@@ -1595,28 +1342,6 @@ impl Vm {
     }
   }
 
-  fn positional(&mut self, start: usize, shape: Option<&CallShape>) -> Result {
-    if shape.is_none_or(CallShape::is_simple) {
-      return Ok(());
-    }
-
-    let (positional, labels) = self.gather(start, shape)?;
-
-    if let Some((name, _)) = labels.first() {
-      return Err(
-        error::UnexpectedLabel {
-          name: self.store.name(*name),
-        }
-        .build(),
-      );
-    }
-
-    self.store.roots.truncate(start);
-    self.store.roots.extend(positional);
-
-    Ok(())
-  }
-
   #[expect(clippy::inline_always)]
   #[inline(always)]
   fn prepare(
@@ -1629,7 +1354,7 @@ impl Vm {
 
     match function.unpack() {
       Unpacked::Accessor(name) => {
-        self.positional(start, shape)?;
+        Binder::new(&mut self.store, start, shape).positional()?;
 
         let count = self.store.roots.len() - start;
 
@@ -1656,7 +1381,7 @@ impl Vm {
         }
       }
       Unpacked::Function(index) => {
-        self.positional(start, shape)?;
+        Binder::new(&mut self.store, start, shape).positional()?;
 
         let native = self.store.functions[index].1.clone();
 
@@ -1693,29 +1418,6 @@ impl Vm {
     }
   }
 
-  pub(crate) fn raised(&mut self, value: Value) -> Error {
-    let message = match value.unpack() {
-      Unpacked::Object(address)
-        if let Object::Instance {
-          fields,
-          structure: Self::ERROR,
-        } = self.store.heap.get(address) =>
-      {
-        match self.store.string_value(fields[0]) {
-          None => self.store.excerpt(fields[0], false),
-          Some(message) => message.into(),
-        }
-      }
-      _ => format!("uncaught {}", self.store.excerpt(value, true)),
-    };
-
-    Error::Raised {
-      diagnostic: None,
-      message,
-      value: self.store.root(value),
-    }
-  }
-
   pub fn raw_function(
     &mut self,
     name: &str,
@@ -1735,27 +1437,6 @@ impl Vm {
     ));
 
     self.tape.record(|| Entry::Function(name.into()))
-  }
-
-  pub(crate) fn read(&self, place: Place) -> Value {
-    let value = match place {
-      Place::Capture { capture, closure } => {
-        match self.store.heap.get(self.store.roots[closure].address()) {
-          Object::Closure { captures, .. } => captures[capture.index()],
-          _ => unreachable!("functions that capture are closures"),
-        }
-      }
-      Place::Root(index) => self.store.roots[index],
-    };
-
-    match value.unpack() {
-      Unpacked::Object(address)
-        if let Object::Cell(value) = self.store.heap.get(address) =>
-      {
-        value
-      }
-      _ => value,
-    }
   }
 
   pub(crate) fn read_line(&mut self) -> Result<Option<String>> {
@@ -2001,7 +1682,7 @@ impl Vm {
 
       self.store.roots.truncate(height);
 
-      let value = self.error_value(&error);
+      let value = self.store.error_value(&error);
 
       self.store.roots.push(value);
 
@@ -2133,7 +1814,7 @@ impl Vm {
       return Ok(());
     }
 
-    let calls = self.calls(frame, depth);
+    let calls = Inspector::new(&self.frames, &self.store).calls(frame, depth);
 
     self.monitored(|monitor, scope| monitor.stop(scope, &calls));
 
@@ -2163,181 +1844,6 @@ impl Vm {
     }
 
     self.checkpoint()
-  }
-
-  fn trace(&self, frame: &Frame) -> Vec<Note> {
-    let mut calls = self.callers(frame).zip(self.callers(frame).skip(1)).map(
-      |(callee, caller)| {
-        (
-          callee.prototype,
-          caller.prototype,
-          caller.position.previous(),
-        )
-      },
-    );
-
-    let mut traced = calls.by_ref().take(Self::MAX_CALLS).collect::<Vec<(
-      PrototypeId,
-      PrototypeId,
-      Address,
-    )>>();
-
-    traced.dedup();
-
-    let more = calls.next().map(|_| Note::More);
-
-    traced
-      .into_iter()
-      .map(|(callee, caller, position)| {
-        let Prototype { script, spans, .. } =
-          self.store.prototypes[caller].as_ref();
-
-        Note::Call {
-          function: self.store.prototypes[callee].name.clone(),
-          name: script.name.clone(),
-          source: script.text.clone(),
-          span: spans[position],
-        }
-      })
-      .chain(more)
-      .collect()
-  }
-
-  #[cfg(feature = "jit")]
-  pub(crate) fn try_leaf(
-    &mut self,
-    instruction: Instruction,
-    window: &[Value],
-    left: Value,
-    right: Value,
-  ) -> Option<Value> {
-    match instruction {
-      Instruction::Access(name) => {
-        if self.store.kind(left) == Kind::Host {
-          None
-        } else {
-          self.store.access(left, name).ok()
-        }
-      }
-      Instruction::Binary { operator, .. }
-      | Instruction::JumpUnless { operator, .. } => {
-        if self.store.heap.is_full(Header::Integer.size()) {
-          match operator {
-            Operator::Equal
-            | Operator::Greater
-            | Operator::GreaterOrEqual
-            | Operator::Less
-            | Operator::LessOrEqual => {}
-            Operator::Add
-            | Operator::Divide
-            | Operator::Multiply
-            | Operator::Quotient
-            | Operator::Remainder
-            | Operator::Subtract => return None,
-          }
-        }
-
-        self.store.binary(operator, left, right).ok()
-      }
-      Instruction::Cell(_) => self.store.try_allocate(Object::Cell(left)),
-      Instruction::Closure(id) => {
-        let (closure, locals) = window.split_first().unwrap();
-
-        let prototype = self.store.prototypes[id].clone();
-
-        let captures = self.store.captures(&prototype, *closure, locals);
-
-        self.store.try_allocate(Object::Closure {
-          captures: &captures,
-          prototype: id,
-        })
-      }
-      Instruction::Instance(structure) => {
-        let count = self.store.structures[structure].fields.len();
-
-        self.store.try_allocate(Object::Instance {
-          fields: &window[window.len() - count..],
-          structure,
-        })
-      }
-      Instruction::Intrinsic { intrinsic, .. } => {
-        if self.store.heap.is_full(Header::Pair.size()) {
-          return None;
-        }
-
-        self.store.intrinsic(intrinsic, left, right).ok()
-      }
-      Instruction::IsList => {
-        Some(Value::boolean(self.store.kind(left) == Kind::List))
-      }
-      Instruction::IsMap => {
-        Some(Value::boolean(self.store.kind(left) == Kind::Map))
-      }
-      Instruction::List(count) => {
-        if self.store.heap.is_full(count * Header::Pair.size()) {
-          return None;
-        }
-
-        Some(self.store.list(&window[window.len() - count..]))
-      }
-      Instruction::StoreCapture(_) | Instruction::StoreCell(_) => {
-        self.store.heap.set_cell(left.address(), right);
-
-        Some(Value::NIL)
-      }
-      Instruction::Test(structure) => {
-        Some(Value::boolean(self.store.is_instance(left, structure)))
-      }
-      _ => unreachable!("{instruction:?} is not a leaf"),
-    }
-  }
-
-  fn variables(&self, frame: &Frame) -> Vec<Variable> {
-    let prototype = &self.store.prototypes[frame.prototype];
-
-    let position = frame.position.previous().index();
-
-    let mut locals = prototype
-      .variables
-      .iter()
-      .filter(|local| {
-        (local.start.index()..local.end.index()).contains(&position)
-      })
-      .collect::<Vec<&Local>>();
-
-    locals.sort_by_key(|local| cmp::Reverse(local.slot.index()));
-
-    let captured = prototype.free.iter().enumerate().map(|(index, name)| {
-      (
-        *name,
-        Place::Capture {
-          capture: CaptureId::new(index),
-          closure: frame.base - 1,
-        },
-      )
-    });
-
-    let mut names = BTreeSet::new();
-
-    let mut variables = locals
-      .into_iter()
-      .map(|local| (local.name, Place::Root(frame.base + local.slot.index())))
-      .chain(captured)
-      .filter(|(name, _)| names.insert(name.index()))
-      .filter_map(|(name, place)| {
-        let value = self.read(place);
-
-        (value != Value::UNDEFINED).then(|| Variable {
-          name: self.store.name(name).into(),
-          place,
-          value: self.store.excerpt(value, true),
-        })
-      })
-      .collect::<Vec<Variable>>();
-
-    variables.sort_by(|a, b| a.name.cmp(&b.name));
-
-    variables
   }
 
   pub fn with_config(config: Config) -> Self {

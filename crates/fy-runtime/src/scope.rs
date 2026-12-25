@@ -547,7 +547,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       Entry::Raise(value) => {
         let value = value.value(self.vm)?;
 
-        Err(self.vm.raised(value))
+        Err(self.vm.store.raised(value))
       }
       Entry::Return(value) => {
         let value = value.value(self.vm)?;
@@ -598,13 +598,13 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     drop(guard);
 
-    let result = result.map_err(|error| self.vm.adopt(error));
+    let result = result.map_err(|error| self.vm.store.adopt(error));
 
     let entry = match &result {
       Err(error) if error.is_fatal() => return result,
       Err(Error::Raised { value, .. })
         if let value = self.vm.store.unroot(value)?
-          && !self.vm.store.is_instance(value, Vm::ERROR) =>
+          && !self.vm.store.is_instance(value, Store::ERROR) =>
       {
         Entry::Raise(Plain::new(self.vm, value)?)
       }

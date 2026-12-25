@@ -19,6 +19,8 @@ pub(crate) struct Store {
 }
 
 impl Store {
+  pub(crate) const ERROR: StructureId = StructureId::FIRST;
+
   const FLAT_WORDS: usize = 32;
 
   const LEVEL_BITS: u32 = 5;
@@ -66,6 +68,18 @@ impl Store {
       }
       .build(),
     )
+  }
+
+  pub(crate) fn adopt(&self, error: Error) -> Error {
+    match &error {
+      Error::Raised { value, .. } if self.unroot(value).is_err() => {
+        error::Host {
+          message: error.to_string(),
+        }
+        .build()
+      }
+      _ => error,
+    }
   }
 
   pub(crate) fn allocate_map(&mut self, entries: &[Value]) -> Result<Value> {
@@ -389,6 +403,32 @@ impl Store {
       (Some(left), Some(right)) => left.compare(right) == Some(Ordering::Equal),
       _ => left == right,
     }
+  }
+
+  pub(crate) fn error_value(&mut self, error: &Error) -> Value {
+    if let Error::Raised { value, .. } = error
+      && let Ok(value) = self.unroot(value)
+    {
+      return value;
+    }
+
+    let message = error.to_string();
+
+    let message_header = Header::String(message.len());
+
+    let instance = Header::Instance {
+      fields: 1,
+      structure: Self::ERROR,
+    };
+
+    self.collect(message_header.size() + instance.size());
+
+    let message = self.heap.allocate(Object::String(&message));
+
+    self.heap.allocate(Object::Instance {
+      fields: &[message],
+      structure: Self::ERROR,
+    })
   }
 
   pub(crate) fn excerpt(&self, value: Value, quoted: bool) -> String {
@@ -1162,6 +1202,50 @@ impl Store {
     self.roots[target] = self.map_put(self.roots[target], key, value)?;
 
     Ok(())
+  }
+
+  pub(crate) fn raised(&mut self, value: Value) -> Error {
+    let message = match value.unpack() {
+      Unpacked::Object(address)
+        if let Object::Instance {
+          fields,
+          structure: Self::ERROR,
+        } = self.heap.get(address) =>
+      {
+        match self.string_value(fields[0]) {
+          None => self.excerpt(fields[0], false),
+          Some(message) => message.into(),
+        }
+      }
+      _ => format!("uncaught {}", self.excerpt(value, true)),
+    };
+
+    Error::Raised {
+      diagnostic: None,
+      message,
+      value: self.root(value),
+    }
+  }
+
+  pub(crate) fn read(&self, place: Place) -> Value {
+    let value = match place {
+      Place::Capture { capture, closure } => {
+        match self.heap.get(self.roots[closure].address()) {
+          Object::Closure { captures, .. } => captures[capture.index()],
+          _ => unreachable!("functions that capture are closures"),
+        }
+      }
+      Place::Root(index) => self.roots[index],
+    };
+
+    match value.unpack() {
+      Unpacked::Object(address)
+        if let Object::Cell(value) = self.heap.get(address) =>
+      {
+        value
+      }
+      _ => value,
+    }
   }
 
   fn remove_node(

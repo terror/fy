@@ -1,4 +1,5 @@
 use {
+  binder::Binder,
   class::Class,
   class_id::ClassId,
   collection::Collection,
@@ -19,6 +20,7 @@ use {
   heap::Heap,
   indexmap::IndexSet,
   inputs::Inputs,
+  inspector::Inspector,
   library::Library,
   loan::Loan,
   location::Location,
@@ -90,6 +92,7 @@ type Loader = Rc<dyn Fn(&str) -> Result<String>>;
 
 pub type Result<T = (), E = Error> = std::result::Result<T, E>;
 
+mod binder;
 #[cfg(feature = "jit")]
 mod bridge;
 mod call;
@@ -114,6 +117,7 @@ mod header;
 mod heap;
 mod host_type;
 mod inputs;
+mod inspector;
 mod interrupt;
 mod into_value;
 mod kind;
