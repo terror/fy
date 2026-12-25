@@ -22,6 +22,41 @@ impl Document {
     lsp::SemanticTokenType::VARIABLE,
   ];
 
+  fn active_parameter(
+    arguments: &[SyntaxElement],
+    parameters: &[SyntaxElement],
+    offset: usize,
+  ) -> usize {
+    let last = parameters.len().saturating_sub(1);
+
+    let current = arguments.last().filter(|argument| {
+      offset <= usize::from(argument.text_range().end())
+        || Self::label(argument).is_some_and(|(_, value)| !value)
+    });
+
+    if let Some((label, _)) = current.and_then(Self::label) {
+      return parameters
+        .iter()
+        .position(|parameter| {
+          Self::label(parameter).is_some_and(|(other, _)| other == label)
+        })
+        .unwrap_or(last);
+    }
+
+    let before = arguments
+      .iter()
+      .filter(|argument| Self::label(argument).is_none())
+      .count()
+      - usize::from(current.is_some());
+
+    parameters
+      .iter()
+      .enumerate()
+      .filter(|(_, parameter)| Self::label(parameter).is_none())
+      .nth(before)
+      .map_or(last, |(i, _)| i)
+  }
+
   pub(crate) fn analyze(
     &self,
     path: Option<&Path>,
@@ -197,6 +232,16 @@ impl Document {
     })
   }
 
+  fn label(element: &SyntaxElement) -> Option<(String, bool)> {
+    let pair = element.as_node()?;
+
+    let label = pair
+      .first_child()
+      .filter(|label| label.kind() == SyntaxKind::Label)?;
+
+    Some((label.to_string(), Self::elements(pair).nth(1).is_some()))
+  }
+
   pub(crate) fn legend() -> lsp::SemanticTokensLegend {
     lsp::SemanticTokensLegend {
       token_modifiers: Vec::new(),
@@ -369,21 +414,26 @@ impl Document {
       return None;
     }
 
+    let arguments = elements
+      .take_while(|element| usize::from(element.text_range().start()) <= offset)
+      .collect::<Vec<SyntaxElement>>();
+
     let (label, description) = self.current()?.signature_at(head.end)?;
 
     let parameters = Self::elements(&Parse::new(&label).root().first_child()?)
       .filter(|element| element.kind() != SyntaxKind::Closer)
       .skip(1)
+      .collect::<Vec<SyntaxElement>>();
+
+    let active = Self::active_parameter(&arguments, &parameters, offset);
+
+    let parameters = parameters
+      .iter()
       .map(|element| lsp::ParameterInformation {
         documentation: None,
         label: lsp::ParameterLabel::Simple(element.to_string()),
       })
       .collect::<Vec<lsp::ParameterInformation>>();
-
-    let active = elements
-      .filter(|element| usize::from(element.text_range().end()) < offset)
-      .count()
-      .min(parameters.len().saturating_sub(1));
 
     Some(lsp::SignatureHelp {
       active_parameter: Some(u32::try_from(active).unwrap()),

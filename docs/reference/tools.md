@@ -60,7 +60,7 @@ Your own program can record too. [Recording](../embedding/recording.md) shows ho
 - errors as you type, with names it doesn't know shown as warnings, since your program may add them
 - completion, for your names, exported names after `module.`, and everything built in
 - the parameters of a function as you call it, and its comment when you hover
-- go to definition, and every use of a name, across files
+- go to definition across files, and every use of a name in the files you have open
 - renaming inside a file, which refuses when the new name would clash
 - formatting
 - colors that know a function from a variable

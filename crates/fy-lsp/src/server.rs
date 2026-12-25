@@ -86,7 +86,7 @@ impl Server {
         })
       }
       request::DocumentHighlightRequest::METHOD => {
-        self.locate(params, |uri, locations| {
+        self.locate(params, true, |uri, locations| {
           locations
             .into_iter()
             .filter(|location| location.uri.as_str() == uri)
@@ -123,7 +123,9 @@ impl Server {
         },
       ),
       request::References::METHOD => {
-        self.locate(params, |_, locations| locations)
+        let declaration = params["context"]["includeDeclaration"] != false;
+
+        self.locate(params, declaration, |_, locations| locations)
       }
       request::Rename::METHOD => self.rename(params),
       request::SelectionRangeRequest::METHOD => {
@@ -198,6 +200,7 @@ impl Server {
   fn locate<T: Serialize>(
     &self,
     params: serde_json::Value,
+    declaration: bool,
     f: impl FnOnce(&str, Vec<lsp::Location>) -> T,
   ) -> Result<serde_json::Value> {
     let (uri, _) = self.document(&params)?;
@@ -213,7 +216,15 @@ impl Server {
         continue;
       };
 
-      for span in program.uses(&Self::document_path(uri), (&path, span)) {
+      let document_path = Self::document_path(uri);
+
+      for span in program
+        .uses(&document_path, (&path, span))
+        .into_iter()
+        .filter(|other| {
+          declaration || (&document_path, *other) != (&path, span)
+        })
+      {
         locations.push(lsp::Location {
           range: document.range(span),
           uri: uri.parse::<lsp::Uri>()?,
@@ -767,21 +778,24 @@ mod tests {
       })
     );
 
-    assert_eq!(
+    let mut references = |declaration: bool| {
       client.result(
         "textDocument/references",
         &json!({
-          "context": { "includeDeclaration": true },
+          "context": { "includeDeclaration": declaration },
           "position": { "character": 6, "line": 2 },
           "textDocument": { "uri": "file:///foo.fy" },
-        })
-      ),
-      json!([
-        { "range": range((2, 5), (2, 8)), "uri": "file:///foo.fy" },
-        { "range": range((0, 8), (0, 11)), "uri": "file:///lib/bar.fy" },
-        definition,
-      ])
-    );
+        }),
+      )
+    };
+
+    let uses = [
+      json!({ "range": range((2, 5), (2, 8)), "uri": "file:///foo.fy" }),
+      json!({ "range": range((0, 8), (0, 11)), "uri": "file:///lib/bar.fy" }),
+    ];
+
+    assert_eq!(references(false), json!(uses));
+    assert_eq!(references(true), json!([uses[0], uses[1], definition]));
 
     assert_eq!(
       client.result(
@@ -800,6 +814,36 @@ mod tests {
     );
 
     client.finish();
+  }
+
+  #[test]
+  fn active_parameters() {
+    #[track_caller]
+    fn case(call: &str, expected: usize) {
+      let mut client = Client::new();
+
+      client.open(&format!("(define (foo a b: c:) nil)\n{call}"));
+
+      assert_eq!(
+        client.result(
+          "textDocument/signatureHelp",
+          &json!({
+            "position": { "character": call.len() - 1, "line": 1 },
+            "textDocument": { "uri": "file:///foo.fy" },
+          }),
+        )["activeParameter"],
+        expected
+      );
+
+      client.finish();
+    }
+
+    case("(foo )", 0);
+    case("(foo 1)", 0);
+    case("(foo 1 )", 2);
+    case("(foo 1 c: 3)", 2);
+    case("(foo 1 b: )", 1);
+    case("(foo c: 3 1)", 0);
   }
 
   #[test]
