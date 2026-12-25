@@ -23,7 +23,10 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let span = datum.span;
 
-    if self.expansions.len() >= Self::MAX_EXPANSIONS {
+    self.runaway = !self.expansions.is_empty()
+      && (self.runaway || self.expansions.len() >= Self::MAX_EXPANSIONS);
+
+    if self.runaway {
       return Self::fail(CompileErrorKind::MacroDepth, span);
     }
 
@@ -252,7 +255,15 @@ impl<E: Environment> Analyzer<'_, E> {
   pub(super) fn report(&mut self, error: CompileError) {
     let error = self.locate(error);
 
-    self.errors.push(error);
+    let repeated = !error.expansions.is_empty()
+      && self
+        .errors
+        .iter()
+        .any(|known| known.kind == error.kind && known.span == error.span);
+
+    if !repeated {
+      self.errors.push(error);
+    }
   }
 
   pub(super) fn statements<'d>(

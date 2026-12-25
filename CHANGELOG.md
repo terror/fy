@@ -26,6 +26,11 @@
 - Arithmetic with three or more arguments, such as `(* 2 x y)`, is as fast as
   writing it out in pairs
 
+### Fixed
+
+- A macro that uses itself twice no longer takes seconds to be turned down, and
+  each mistake inside a macro is reported once
+
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
 ### Added

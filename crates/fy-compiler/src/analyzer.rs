@@ -28,6 +28,7 @@ pub(crate) struct Analyzer<'a, E: Environment> {
   namespace: Namespace,
   origin: Origin,
   pending: BTreeSet<Name>,
+  runaway: bool,
   scope: Span,
   scopes: Vec<BTreeMap<Name, Rc<Variable>>>,
   tolerant: bool,
@@ -540,6 +541,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       namespace,
       origin,
       pending: BTreeSet::new(),
+      runaway: false,
       scope: Span::default(),
       scopes: Vec::new(),
       tolerant,
@@ -744,6 +746,7 @@ mod tests {
       "expected ~(f)~ or ~(f [a])~",
     );
     case("(macro (f) (f)) (f)", "(f)", "macros expand too deeply");
+    case("(macro (f) (f) (f)) (f)", "(f)", "macros expand too deeply");
     case(
       "(macro (f a) (f [a])) (f 1)",
       "(f 1)",
