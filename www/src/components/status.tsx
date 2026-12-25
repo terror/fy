@@ -40,6 +40,11 @@ const GROUPS = [
         text: 'A REPL, a formatter with no options and a language server.',
       },
       {
+        name: 'Machine code',
+        page: 'embedding/speed',
+        text: 'Busy functions are compiled while the script runs.',
+      },
+      {
         name: 'Benchmarks',
         page: 'reference/benchmarks',
         text: 'Measured against Steel, Rhai and Lua.',
@@ -50,8 +55,12 @@ const GROUPS = [
   {
     items: [
       {
-        name: 'Machine code',
-        text: 'Compile scripts to native code.',
+        name: 'Editors',
+        text: 'An extension for VS Code.',
+      },
+      {
+        name: 'Executables',
+        text: 'Turn a program into a single file you can share.',
       },
     ],
     name: 'Planned',

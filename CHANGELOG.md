@@ -16,6 +16,8 @@
   including the structs you lend it
 - `Vm::attach` and `Monitor`, to build your own debugger
 - `Scope::interruptible`, to stop a script from another thread
+- Busy functions are compiled to machine code, in the `fy` command and with the
+  new `jit` feature of the library
 
 ### Changed
 

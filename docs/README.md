@@ -21,6 +21,7 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 - [Your first script](embedding/first-script.md): Run fy from Rust and get a value back.
 - [Lending](embedding/lending.md): Let a script work on your own structs.
 - [Limits](embedding/limits.md): Decide what a script may do, and for how long.
+- [Speed](embedding/speed.md): Compile busy functions to machine code.
 - [Live repair](embedding/live.md): Change a program while it runs, and carry on after an error.
 - [Recording](embedding/recording.md): Step backwards through a run of your own program.
 
