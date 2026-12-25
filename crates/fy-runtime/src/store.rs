@@ -21,8 +21,6 @@ pub(crate) struct Store {
 impl Store {
   const FLAT_WORDS: usize = 32;
 
-  const HASH_BUDGET: usize = 128;
-
   const LEVEL_BITS: u32 = 5;
 
   pub(crate) const MAP_WORDS: usize = 128;
@@ -256,17 +254,15 @@ impl Store {
   }
 
   pub(crate) fn display(&self, value: Value, quoted: bool) -> String {
-    let mut output = String::new();
+    let mut printer = Printer::new(self, self.text_limit());
 
-    let result = self
-      .meter
-      .unmetered(|| self.write(value, quoted, self.text_limit(), &mut output));
+    let result = self.meter.unmetered(|| printer.print(value, quoted));
 
     if result.is_err() {
-      output.push_str("...");
+      printer.text("...");
     }
 
-    output
+    printer.finish()
   }
 
   fn entry(&self, entry: Value) -> (Value, Value) {
@@ -396,18 +392,18 @@ impl Store {
   }
 
   pub(crate) fn excerpt(&self, value: Value, quoted: bool) -> String {
-    let mut output = String::new();
+    let mut printer = Printer::new(self, Self::MAX_TEXT);
 
-    let result = self
-      .meter
-      .unmetered(|| self.write(value, quoted, Self::MAX_TEXT, &mut output));
+    let result = self.meter.unmetered(|| printer.print(value, quoted));
 
     if result.is_err() {
+      let mut output = printer.finish();
       output.truncate(output.floor_char_boundary(Self::MAX_TEXT));
       output.push_str("...");
+      return output;
     }
 
-    output
+    printer.finish()
   }
 
   fn extend(
@@ -471,141 +467,6 @@ impl Store {
     }
   }
 
-  fn hash(&self, value: Value) -> Result<u64> {
-    if let Some(text) = self.string_value(value) {
-      return Ok(self.hash_text(text));
-    }
-
-    let mut hasher = self.hasher.build_hasher();
-
-    let mut budget = Self::HASH_BUDGET;
-
-    self.hash_value(value, &mut budget, &mut hasher)?;
-
-    Ok(hasher.finish())
-  }
-
-  fn hash_entry(&self, entry: &[Value], mut budget: usize) -> Result<u64> {
-    let mut hasher = self.hasher.build_hasher();
-
-    for value in entry {
-      self.hash_value(*value, &mut budget, &mut hasher)?;
-    }
-
-    Ok(hasher.finish())
-  }
-
-  fn hash_object(
-    &self,
-    value: Value,
-    budget: &mut usize,
-    hasher: &mut impl Hasher,
-  ) -> Result {
-    self.meter.work(1)?;
-
-    match self.heap.get(value.address()) {
-      Object::Closure {
-        captures,
-        prototype,
-      } => {
-        hasher.write_usize(prototype.index());
-
-        for capture in captures {
-          self.hash_value(*capture, budget, hasher)?;
-        }
-      }
-      Object::Instance { fields, structure } => {
-        hasher.write_usize(structure.index());
-
-        for field in fields {
-          self.hash_value(*field, budget, hasher)?;
-        }
-      }
-      Object::Map(_) | Object::Trie { .. } => {
-        let entries = self.map_entries(value)?;
-
-        let count = entries.len() / 2;
-
-        self.meter.work(count)?;
-
-        let share = *budget / count.max(1);
-
-        let total = entries
-          .chunks(2)
-          .map(|entry| self.hash_entry(entry, share))
-          .try_fold(0u64, |total, hash| {
-            Ok::<u64, Error>(total.wrapping_add(hash?))
-          })?;
-
-        hasher.write_u64(total);
-
-        *budget = budget.saturating_sub(count);
-      }
-      Object::Pair { .. } => {
-        let mut list = value;
-
-        let mut count = 0usize;
-
-        while let Some((first, rest)) = self.split(list)
-          && let Some(left) = budget.checked_sub(1)
-        {
-          *budget = left;
-
-          self.hash_value(first, budget, hasher)?;
-
-          count += 1;
-
-          list = rest;
-        }
-
-        hasher.write_usize(count);
-      }
-      Object::Place { name, .. } => hasher.write_usize(name.index()),
-      Object::String(text) => {
-        self.meter.work(text.len() / Self::TEXT_STEP)?;
-
-        hasher.write(text.as_bytes());
-      }
-      Object::Cell(_) => {}
-      Object::Entry { .. } | Object::Integer(_) | Object::Node { .. } => {
-        unreachable!("internal objects aren't hashed, numbers come first")
-      }
-    }
-
-    Ok(())
-  }
-
-  fn hash_text(&self, text: &str) -> u64 {
-    let mut hasher = self.hasher.build_hasher();
-    hasher.write(text.as_bytes());
-    hasher.finish()
-  }
-
-  fn hash_value(
-    &self,
-    value: Value,
-    budget: &mut usize,
-    hasher: &mut impl Hasher,
-  ) -> Result {
-    match self.number(value) {
-      None if value.as_object().is_none() => hasher.write_u64(value.bits()),
-      None => {
-        if let Some(left) = budget.checked_sub(1) {
-          *budget = left;
-
-          self.hash_object(value, budget, hasher)?;
-        }
-      }
-      Some(Number::Float(value)) => match Number::truncate(value) {
-        Some(integer) if value.fract() == 0.0 => hasher.write_i64(integer),
-        _ => hasher.write_u64(value.to_bits()),
-      },
-      Some(Number::Integer(value)) => hasher.write_i64(value),
-    }
-
-    Ok(())
-  }
-
   pub(crate) fn insert(
     &self,
     entries: &mut Vec<Value>,
@@ -646,7 +507,7 @@ impl Store {
       return Ok((entry, false));
     }
 
-    let other = self.hash(key)?;
+    let other = Digest::of(self, key)?;
 
     let empty = self.heap.allocate(Object::Node {
       bitmap: 0,
@@ -810,19 +671,6 @@ impl Store {
     }
   }
 
-  fn is_label(text: &str) -> bool {
-    fy_syntax::parse("", &format!("(f {text}: 1)")).is_ok_and(|module| {
-      matches!(
-        &module.data[0].kind,
-        DatumKind::Form(items) if items.len() == 2
-          && matches!(
-            &items[1].kind,
-            DatumKind::Pair { key: Key::Symbol(name), .. } if name == text
-          )
-      )
-    })
-  }
-
   pub(crate) fn items(&self, list: Value) -> Result<Vec<Value>> {
     let mut items = Vec::new();
 
@@ -845,17 +693,17 @@ impl Store {
     values: &[Value],
     separator: &str,
   ) -> Result<String> {
-    let mut output = String::new();
+    let mut printer = Printer::new(self, self.text_limit());
 
     for (i, value) in values.iter().enumerate() {
       if i > 0 {
-        output.push_str(separator);
+        printer.text(separator);
       }
 
-      self.write(*value, false, self.text_limit(), &mut output)?;
+      printer.print(*value, false)?;
     }
 
-    Ok(output)
+    Ok(printer.finish())
   }
 
   pub(crate) fn kind(&self, value: Value) -> Kind {
@@ -1052,7 +900,7 @@ impl Store {
   ) -> Result<Option<Value>> {
     self.search(
       map,
-      || self.hash(key),
+      || Digest::of(self, key),
       |other| self.equal_nested(other, key, depth),
     )
   }
@@ -1074,7 +922,7 @@ impl Store {
   ) -> Result<Option<Value>> {
     self.search(
       map,
-      || Ok(self.hash_text(text)),
+      || Ok(Digest::of_text(self, text)),
       |other| Ok(self.string_value(other) == Some(text)),
     )
   }
@@ -1095,7 +943,7 @@ impl Store {
   ) -> Result<Value> {
     match self.heap.get(map.address()) {
       Object::Trie { length, next, root } => {
-        let hash = self.hash(key)?;
+        let hash = Digest::of(self, key)?;
 
         let entry = self.heap.allocate(Object::Entry {
           key,
@@ -1125,7 +973,7 @@ impl Store {
   pub(crate) fn map_remove(&mut self, map: Value, key: Value) -> Result<Value> {
     match self.heap.get(map.address()) {
       Object::Trie { length, next, root } => {
-        let hash = self.hash(key)?;
+        let hash = Digest::of(self, key)?;
 
         let Some(root) = self.remove_node(root, 0, hash, key)? else {
           return Ok(map);
@@ -1278,128 +1126,6 @@ impl Store {
     }
   }
 
-  fn pieces(&self, value: Value, quoted: bool, pieces: &mut Vec<Piece>) {
-    if let Some(number) = self.number(value) {
-      pieces.push(Piece::Word(number.to_string()));
-      return;
-    }
-
-    match value.unpack() {
-      Unpacked::Accessor(name) => {
-        pieces.push(Piece::Word(format!(".{}", self.name(name))));
-      }
-      Unpacked::Boolean(value) => pieces.push(Piece::Word(value.to_string())),
-      Unpacked::EmptyList => pieces.push(Piece::Text("[]")),
-      Unpacked::Float(_) | Unpacked::Integer(_) => {
-        unreachable!("numbers are displayed first")
-      }
-      Unpacked::Function(index) => {
-        pieces.push(Piece::Word(format!("<{}>", self.functions[index].0)));
-      }
-      Unpacked::Nil => pieces.push(Piece::Text("nil")),
-      Unpacked::Object(address) => match self.heap.get(address) {
-        Object::Cell(_)
-        | Object::Entry { .. }
-        | Object::Integer(_)
-        | Object::Node { .. } => {
-          unreachable!("internal objects aren't displayed, numbers come first")
-        }
-        Object::Closure { prototype, .. } => {
-          let name = &self.prototypes[prototype].name;
-
-          pieces.push(Piece::Word(format!(
-            "<{}>",
-            if name.is_empty() { "fn" } else { name }
-          )));
-        }
-        Object::Instance { fields, structure } => {
-          let structure = &self.structures[structure];
-
-          pieces.push(Piece::Word(format!("({}", structure.name)));
-
-          for (index, (value, field)) in
-            fields.iter().zip(structure.fields.iter()).enumerate()
-          {
-            pieces.push(Piece::Text(" "));
-
-            if index >= structure.positional {
-              pieces.push(Piece::Word(format!("{}: ", self.name(*field))));
-            }
-
-            pieces.push(Piece::Value {
-              quoted: true,
-              value: *value,
-            });
-          }
-
-          pieces.push(Piece::Text(")"));
-        }
-        Object::Map(_) | Object::Trie { .. } => {
-          let entries = self.map_entries(value).unwrap();
-
-          pieces.push(Piece::Text("{"));
-
-          for (index, entry) in entries.chunks(2).enumerate() {
-            if index > 0 {
-              pieces.push(Piece::Text(" "));
-            }
-
-            match self.string_value(entry[0]) {
-              Some(key) if Self::is_label(key) => {
-                pieces.push(Piece::Word(key.into()));
-              }
-              _ => pieces.push(Piece::Value {
-                quoted: true,
-                value: entry[0],
-              }),
-            }
-
-            pieces.push(Piece::Text(": "));
-
-            pieces.push(Piece::Value {
-              quoted: true,
-              value: entry[1],
-            });
-          }
-
-          pieces.push(Piece::Text("}"));
-        }
-        Object::Pair { .. } => {
-          let (first, rest) = self.split(value).unwrap();
-
-          pieces.extend([
-            Piece::Text("["),
-            Piece::Value {
-              quoted: true,
-              value: first,
-            },
-            Piece::Rest(rest),
-          ]);
-        }
-        Object::Place { name, parent } => {
-          pieces.push(Piece::Value {
-            quoted: true,
-            value: parent,
-          });
-
-          pieces.push(Piece::Word(format!(".{}", self.name(name))));
-        }
-        Object::String(text) => pieces.push(Piece::Word(if quoted {
-          Self::quote(text)
-        } else {
-          text.into()
-        })),
-      },
-      Unpacked::Slot(name) | Unpacked::Symbol(name) => {
-        pieces.push(Piece::Word(self.name(name).into()));
-      }
-      Unpacked::Structure(index) => {
-        pieces.push(Piece::Word(self.structures[index].name.clone()));
-      }
-      Unpacked::Undefined => unreachable!("undefined is never a value"),
-    }
-  }
-
   fn place(bitmap: u32, shift: u32, hash: u64) -> (u32, usize) {
     let bit = 1 << (hash >> shift & ((1 << Self::LEVEL_BITS) - 1));
 
@@ -1436,24 +1162,6 @@ impl Store {
     self.roots[target] = self.map_put(self.roots[target], key, value)?;
 
     Ok(())
-  }
-
-  fn quote(text: &str) -> String {
-    let mut quoted = String::from("\"");
-
-    for c in text.chars() {
-      match c {
-        '\n' => quoted.push_str("\\n"),
-        '\r' => quoted.push_str("\\r"),
-        '\t' => quoted.push_str("\\t"),
-        '"' | '\\' | '{' => quoted.extend(['\\', c]),
-        _ => quoted.push(c),
-      }
-    }
-
-    quoted.push('"');
-
-    quoted
   }
 
   fn remove_node(
@@ -1784,46 +1492,5 @@ impl Store {
     self.roots.truncate(start - 1);
 
     Ok(value)
-  }
-
-  fn write(
-    &self,
-    value: Value,
-    quoted: bool,
-    limit: usize,
-    output: &mut String,
-  ) -> Result {
-    let mut pieces = vec![Piece::Value { quoted, value }];
-
-    while let Some(piece) = pieces.pop() {
-      self.meter.work(1)?;
-
-      match piece {
-        Piece::Rest(list) => match self.split(list) {
-          None => output.push(']'),
-          Some((value, rest)) => pieces.extend([
-            Piece::Rest(rest),
-            Piece::Value {
-              quoted: true,
-              value,
-            },
-            Piece::Text(" "),
-          ]),
-        },
-        Piece::Text(text) => output.push_str(text),
-        Piece::Value { quoted, value } => {
-          let start = pieces.len();
-
-          self.pieces(value, quoted, &mut pieces);
-
-          pieces[start..].reverse();
-        }
-        Piece::Word(word) => output.push_str(&word),
-      }
-
-      ensure!(output.len() <= limit, error::OutOfMemory);
-    }
-
-    Ok(())
   }
 }

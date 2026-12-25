@@ -3,6 +3,7 @@ use {
   class_id::ClassId,
   collection::Collection,
   count::Count,
+  digest::Digest,
   function_id::FunctionId,
   fy_compiler::{
     Address, Argument, Binding, CallShape, Capture, CaptureId, ConstantId,
@@ -28,6 +29,7 @@ use {
   object::Object,
   piece::Piece,
   place::Place,
+  printer::Printer,
   projection::Projection,
   recorder::Recorder,
   resumption::Resumption,
@@ -39,7 +41,7 @@ use {
     cmp::{self, Ordering},
     collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Display, Formatter},
-    hash::{BuildHasher, Hasher, RandomState},
+    hash::{BuildHasher, DefaultHasher, Hasher, RandomState},
     io::{self, BufRead, Write},
     iter,
     marker::PhantomData,
@@ -94,6 +96,7 @@ mod config;
 mod context;
 mod count;
 mod definitions;
+mod digest;
 mod entry;
 mod environment;
 mod error;
@@ -126,6 +129,7 @@ mod piece;
 mod place;
 mod plain;
 mod present;
+mod printer;
 mod projection;
 mod recorder;
 mod recordings;
