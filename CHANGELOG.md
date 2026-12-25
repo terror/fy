@@ -69,6 +69,8 @@
 - The language server points at the right parameter when a call uses labels, and
   leaves the definition out of references when asked to
 - The REPL reports a string without a closing quote instead of waiting for more
+- Files that start with a byte order mark work, and `fy fmt` keeps Windows line
+  endings
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

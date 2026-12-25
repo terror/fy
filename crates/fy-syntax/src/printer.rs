@@ -350,6 +350,15 @@ mod tests {
   }
 
   #[test]
+  fn encodings() {
+    case("\u{feff}foo", "foo\n");
+    case(";a\r\n(b\r\nc)", ";a\r\n(b\r\n  c)\r\n");
+    case(";a\r\n(b\nc)", ";a\n(b\n  c)\n");
+
+    assert!(format("foo", "foo \u{feff}").is_err());
+  }
+
+  #[test]
   fn line_breaks_are_kept() {
     case(
       "(define  (foo)\n\n\n(bar\nbaz\n)\n)",

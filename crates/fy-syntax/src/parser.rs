@@ -852,8 +852,13 @@ impl<'a> Parser<'a> {
       let rest = self.rest();
 
       let whitespace = rest
-        .find(|c| !matches!(c, ' ' | '\t' | '\n' | '\r'))
-        .unwrap_or(rest.len());
+        .char_indices()
+        .find(|(i, c)| match c {
+          ' ' | '\t' | '\n' | '\r' => false,
+          '\u{feff}' => self.position + i > 0,
+          _ => true,
+        })
+        .map_or(rest.len(), |(i, _)| i);
 
       if whitespace > 0 {
         children.push(self.token(

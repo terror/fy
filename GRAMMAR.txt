@@ -1,4 +1,4 @@
-program ::= { datum }
+program ::= [ "\u{feff}" ] { datum }
 
 datum ::= prefix datum | path | accessor | marker | literal | list | map
 prefix ::= "'" | "`" | "," | ",@"

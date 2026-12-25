@@ -1,7 +1,19 @@
 use super::*;
 
 pub fn format(name: &str, source: &str) -> Result<String, Vec<Diagnostic>> {
-  Ok(Printer::new(source).print(parse(name, source)?))
+  let formatted = Printer::new(source).print(parse(name, source)?);
+
+  Ok(if is_crlf(source) {
+    formatted.replace("\r\n", "\n").replace('\n', "\r\n")
+  } else {
+    formatted
+  })
+}
+
+fn is_crlf(source: &str) -> bool {
+  let newlines = source.matches("\r\n").count();
+
+  newlines > 0 && newlines == source.matches('\n').count()
 }
 
 pub fn parse(name: &str, source: &str) -> Result<Module, Vec<Diagnostic>> {
