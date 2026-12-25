@@ -15,7 +15,7 @@ impl<'a> Printer<'a> {
       return None;
     };
 
-    if first.kind != DatumKind::Symbol("let".into()) {
+    if !first.is_keyword("let") {
       return None;
     }
 

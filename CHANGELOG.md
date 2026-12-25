@@ -84,6 +84,7 @@
 - `(error)` without a message is an error of its own instead of an empty one
 - A default or a `when` pattern that uses a name before it has a value is now an
   error, where it used to crash the program
+- `cond` with `else`, and `try` with `catch` or `finally`, work inside a macro
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

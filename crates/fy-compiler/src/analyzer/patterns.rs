@@ -15,6 +15,41 @@ impl<E: Environment> Analyzer<'_, E> {
     self.pattern(datum)
   }
 
+  fn alternative_names(
+    items: &[Datum],
+    span: Span,
+    names: &mut Names,
+  ) -> Result {
+    let alternatives = items
+      .iter()
+      .map(|item| {
+        let mut names = Names::new();
+        Self::names(item, &mut names)?;
+        names.sort_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(names)
+      })
+      .collect::<Result<Vec<Names>>>()?;
+
+    let Some((first, rest)) = alternatives.split_first() else {
+      return Ok(());
+    };
+
+    let same = |other: &Names| {
+      first
+        .iter()
+        .map(|(name, _)| name)
+        .eq(other.iter().map(|(name, _)| name))
+    };
+
+    if !rest.iter().all(same) {
+      return Self::fail(CompileErrorKind::OrNames, span);
+    }
+
+    names.extend(first.iter().cloned());
+
+    Ok(())
+  }
+
   pub(super) fn arms(
     &mut self,
     data: &[Datum],
@@ -153,39 +188,14 @@ impl<E: Environment> Analyzer<'_, E> {
           return Ok(());
         };
 
-        match &head.kind {
-          DatumKind::Symbol(name) if name == "or" => {
-            let alternatives = items
-              .iter()
-              .map(|item| {
-                let mut names = Names::new();
-                Self::names(item, &mut names)?;
-                names.sort_by(|(a, _), (b, _)| a.cmp(b));
-                Ok(names)
-              })
-              .collect::<Result<Vec<Names>>>()?;
-
-            if let Some((first, rest)) = alternatives.split_first() {
-              let same = |other: &Names| {
-                first
-                  .iter()
-                  .map(|(name, _)| name)
-                  .eq(other.iter().map(|(name, _)| name))
-              };
-
-              if !rest.iter().all(same) {
-                return Self::fail(CompileErrorKind::OrNames, datum.span);
-              }
-
-              names.extend(first.iter().cloned());
-            }
-
-            Ok(())
-          }
-          DatumKind::Symbol(name) if name == "when" => items
+        if head.is_keyword("or") {
+          Self::alternative_names(items, datum.span, names)
+        } else if head.is_keyword("when") {
+          items
             .first()
-            .map_or(Ok(()), |pattern| Self::names(pattern, names)),
-          _ => items.iter().try_for_each(|item| Self::names(item, names)),
+            .map_or(Ok(()), |pattern| Self::names(pattern, names))
+        } else {
+          items.iter().try_for_each(|item| Self::names(item, names))
         }
       }
       DatumKind::List(items) | DatumKind::Map(items) => {
@@ -254,30 +264,26 @@ impl<E: Environment> Analyzer<'_, E> {
           return Self::fail(CompileErrorKind::Pattern, span);
         };
 
-        match &head.kind {
-          DatumKind::Symbol(name) if name == "or" && !items.is_empty() => {
-            Pattern::Or(
-              items
-                .iter()
-                .map(|item| self.alternative(item))
-                .collect::<Result<Vec<Pattern>>>()?,
-            )
-          }
-          DatumKind::Symbol(name) if name == "when" => {
-            let [pattern, test] = items else {
-              return Self::fail(CompileErrorKind::Pattern, span);
-            };
+        if head.is_keyword("or") && !items.is_empty() {
+          Pattern::Or(
+            items
+              .iter()
+              .map(|item| self.alternative(item))
+              .collect::<Result<Vec<Pattern>>>()?,
+          )
+        } else if head.is_keyword("when") {
+          let [pattern, test] = items else {
+            return Self::fail(CompileErrorKind::Pattern, span);
+          };
 
-            Pattern::Guard {
-              pattern: self.pattern(pattern)?.into(),
-              test: self.expression(test).into(),
-            }
+          Pattern::Guard {
+            pattern: self.pattern(pattern)?.into(),
+            test: self.expression(test).into(),
           }
-          _ => {
-            let structure = self.pattern_structure(head)?;
+        } else {
+          let structure = self.pattern_structure(head)?;
 
-            self.instance_pattern(structure, items, span)?
-          }
+          self.instance_pattern(structure, items, span)?
         }
       }
       DatumKind::Integer(value) => Pattern::Constant(Literal::Integer(*value)),
@@ -330,7 +336,7 @@ impl<E: Environment> Analyzer<'_, E> {
         }
         _ => return Self::fail(CompileErrorKind::Pattern, span),
       },
-      DatumKind::Symbol(name) if name == "_" => Pattern::Any,
+      DatumKind::Symbol(_) if datum.is_keyword("_") => Pattern::Any,
       DatumKind::Symbol(name) if !Self::is_capitalized(&name.text) => {
         self.occurrence(name, span, false);
         self.variable_pattern(name)

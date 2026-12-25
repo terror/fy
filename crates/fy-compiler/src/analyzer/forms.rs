@@ -145,9 +145,7 @@ impl<E: Environment> Analyzer<'_, E> {
     };
 
     let otherwise = match &last.kind {
-      DatumKind::Arm { pattern, result }
-        if pattern.kind == DatumKind::Symbol("else".into()) =>
-      {
+      DatumKind::Arm { pattern, result } if pattern.is_keyword("else") => {
         result
       }
       _ => return Self::malformed(CoreForm::Cond, last.span),
@@ -600,9 +598,7 @@ impl<E: Environment> Analyzer<'_, E> {
   ) -> Result<ExpressionKind> {
     let clause = |datum: &Datum, name: &str| match &datum.kind {
       DatumKind::Form(items) => match items.split_first() {
-        Some((head, items)) if head.kind == DatumKind::Symbol(name.into()) => {
-          Some(items.to_vec())
-        }
+        Some((head, items)) if head.is_keyword(name) => Some(items.to_vec()),
         _ => None,
       },
       _ => None,

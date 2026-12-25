@@ -205,9 +205,9 @@ impl Rule {
     fragments: &mut Fragments,
   ) -> bool {
     match (&pattern.kind, &datum.kind) {
-      (DatumKind::Symbol(name), _) if *name == *"_" => true,
-      (DatumKind::Symbol(name), kind) if *name == *"else" => {
-        matches!(kind, DatumKind::Symbol(other) if *other == *"else")
+      (DatumKind::Symbol(_), _) if pattern.is_keyword("_") => true,
+      (DatumKind::Symbol(_), _) if pattern.is_keyword("else") => {
+        datum.is_keyword("else")
       }
       (DatumKind::Symbol(name), _) => {
         fragments.insert(name.clone(), Fragment::One(datum.clone()));

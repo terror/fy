@@ -13,6 +13,10 @@ impl Display for Datum {
 }
 
 impl Datum {
+  pub fn is_keyword(&self, text: &str) -> bool {
+    matches!(&self.kind, DatumKind::Symbol(name) if name == text)
+  }
+
   #[must_use]
   pub fn measure(&self) -> Measure {
     let children = match &self.kind {
@@ -63,6 +67,21 @@ impl Datum {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn is_keyword() {
+    #[track_caller]
+    fn case(kind: DatumKind, expected: bool) {
+      let span = Span::default();
+
+      assert_eq!(Datum { kind, span }.is_keyword("foo"), expected);
+    }
+
+    case(DatumKind::Symbol("foo".into()), true);
+    case(DatumKind::Symbol(Name::from("foo").mark(Mark(0))), true);
+    case(DatumKind::Symbol("bar".into()), false);
+    case(DatumKind::Nil, false);
+  }
 
   #[test]
   fn measure() {
