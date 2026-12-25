@@ -8,11 +8,14 @@ impl Suggestion {
     name: &str,
     candidates: impl IntoIterator<Item = String>,
   ) -> Self {
-    let limit = name.chars().count().saturating_sub(1) / 3;
+    let length = name.chars().count();
+
+    let limit = length.saturating_sub(1) / 3;
 
     Self(
       candidates
         .into_iter()
+        .filter(|candidate| candidate.chars().count().abs_diff(length) <= limit)
         .map(|candidate| (Self::distance(name, &candidate), candidate))
         .filter(|(distance, _)| (1..=limit).contains(distance))
         .min()
