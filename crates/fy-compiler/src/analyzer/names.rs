@@ -12,9 +12,10 @@ impl<E: Environment> Analyzer<'_, E> {
     &mut self,
     object: Expression,
     fields: &[String],
+    path: Span,
   ) -> Expression {
     fields.iter().fold(object, |object, name| {
-      let span = object.span;
+      let span = Self::field_span(object.span, name, path);
 
       Expression {
         kind: self.access(name, object),
@@ -100,6 +101,16 @@ impl<E: Environment> Analyzer<'_, E> {
     }
 
     Ok(())
+  }
+
+  fn field_span(object: Span, name: &str, path: Span) -> Span {
+    let end = object.end + 1 + name.len();
+
+    if object.start == path.start && end <= path.end {
+      Span::new(object.start, end)
+    } else {
+      path
+    }
   }
 
   pub(super) fn is_builtin(&self, name: &Name) -> bool {
@@ -194,10 +205,12 @@ impl<E: Environment> Analyzer<'_, E> {
 
       let binding = self.exported(&module, &fields[0], span)?;
 
+      let member = Self::field_span(object.span, &fields[0], span);
+
       return Ok((
         Expression {
           kind: Self::binding(&fields[0], binding, span)?,
-          span,
+          span: member,
         },
         &fields[1..],
       ));

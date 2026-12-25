@@ -229,7 +229,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         });
       };
 
-      let object = self.accesses(object, fields);
+      let object = self.accesses(object, fields, function.span);
 
       return Ok(ExpressionKind::Invoke {
         arguments: self.arguments(arguments)?,
@@ -386,7 +386,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       DatumKind::Path { fields, object } => {
         let (object, fields) = self.path(object, fields, span)?;
 
-        self.accesses(object, fields).kind
+        self.accesses(object, fields, span).kind
       }
       DatumKind::Prefixed { datum, prefix } => match prefix {
         Prefix::Quasiquote => self.quasiquote(datum)?,

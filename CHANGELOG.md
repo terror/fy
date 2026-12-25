@@ -98,6 +98,8 @@
   is defined, not where it is used
 - A number too large for a float, such as `1e999`, is an error, where it used to
   be read as infinity
+- Errors give the right line in files whose lines end in `\r`
+- An error in a path such as `a.b.c` marks the field that failed
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

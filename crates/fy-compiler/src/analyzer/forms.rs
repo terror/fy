@@ -20,7 +20,7 @@ impl<E: Environment> Analyzer<'_, E> {
           );
         };
 
-        let object = self.accesses(object, fields);
+        let object = self.accesses(object, fields, target.span);
 
         Ok(ExpressionKind::AssignField {
           name: self.environment.intern(name),

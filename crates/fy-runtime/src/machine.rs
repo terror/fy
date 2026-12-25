@@ -804,6 +804,28 @@ mod tests {
   }
 
   #[test]
+  fn field_spans() {
+    #[track_caller]
+    fn case(source: &str, expected: &str) {
+      let error = Vm::new()
+        .scope(|scope| scope.run("foo", source).map(|_| ()))
+        .unwrap_err();
+
+      assert_eq!(error.diagnostics()[0].span.text(source), expected);
+    }
+
+    case("{b: {}}.foo", ".");
+    case("(define a {b: {}}) a.foo.bar.baz", "a.foo");
+    case("(define a {b: {}}) a.b.foo.bar", "a.b.foo");
+    case("(define a {b: {}}) (a.b.foo.bar)", "a.b.foo");
+    case("(define a {b: {}}) (set! a.b.foo.bar 1)", "a.b.foo");
+    case(
+      "(macro (f a) a.b.foo.bar) (define a {b: {}}) (f a)",
+      "(f a)",
+    );
+  }
+
+  #[test]
   fn arithmetic() {
     case("(+ 1 2)", "3");
     case("(+)", "0");
