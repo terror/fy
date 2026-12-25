@@ -35,7 +35,7 @@ impl Vm {
     for program in programs {
       self.remember(&program);
       self.execute(program.prototype, &[])?;
-      self.roots.pop();
+      self.store.roots.pop();
     }
 
     self.remember(program);
@@ -59,11 +59,11 @@ impl Vm {
 
     is_bound
       && matches!(
-        self.globals[index].unpack(),
+        self.store.globals[index].unpack(),
         Unpacked::Object(address) if matches!(
-          self.heap.get(address),
+          self.store.heap.get(address),
           Object::Closure { prototype, .. }
-            if Rc::ptr_eq(&self.prototypes[prototype].script, script)
+            if Rc::ptr_eq(&self.store.prototypes[prototype].script, script)
         )
       )
   }
@@ -107,7 +107,7 @@ impl Vm {
   }
 
   pub(crate) fn remember(&mut self, program: &Program) {
-    let script = self.prototypes[program.prototype].script.clone();
+    let script = self.store.prototypes[program.prototype].script.clone();
 
     self
       .definitions

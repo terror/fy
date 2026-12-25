@@ -13,11 +13,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     header: Header,
     object: impl FnOnce(&Self) -> Object<'a>,
   ) -> Result<Handle<'scope>> {
-    self.vm.reserve(header.size())?;
+    self.vm.store.reserve(header.size())?;
 
     let object = object(self);
 
-    let value = self.vm.heap.allocate(object);
+    let value = self.vm.store.heap.allocate(object);
 
     Ok(self.push(value))
   }
@@ -33,7 +33,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     ensure! {
       self.vm.loans[loan].value.is_some(),
-      error::Borrowed { name: self.vm.name(self.vm.loans[loan].name) },
+      error::Borrowed { name: self.vm.store.name(self.vm.loans[loan].name) },
     }
 
     let mut guard = Guard::new(self, (loan, None), |scope, (loan, value)| {
@@ -64,15 +64,15 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .vm
       .record_host(|vm| vm.call_entry(function, &arguments))?;
 
-    self.vm.roots.push(function);
+    self.vm.store.roots.push(function);
 
-    let start = self.vm.roots.len();
+    let start = self.vm.store.roots.len();
 
-    self.vm.roots.extend(arguments);
+    self.vm.store.roots.extend(arguments);
 
     self.vm.apply(start)?;
 
-    let value = self.vm.roots.pop().unwrap();
+    let value = self.vm.store.roots.pop().unwrap();
 
     Ok(self.push(value))
   }
@@ -82,18 +82,19 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     map: Handle,
     index: usize,
   ) -> Result<Handle<'scope>> {
-    let count = self.vm.map_entries(self.resolve(map))?.len() / 2;
+    let count = self.vm.store.map_entries(self.resolve(map))?.len() / 2;
 
-    self.vm.reserve(count * Header::Pair.size())?;
+    self.vm.store.reserve(count * Header::Pair.size())?;
 
     let column = self
       .vm
+      .store
       .map_entries(self.resolve(map))?
       .chunks(2)
       .map(|entry| entry[index])
       .collect::<Vec<Value>>();
 
-    let list = self.vm.list(&column);
+    let list = self.vm.store.list(&column);
 
     Ok(self.push(list))
   }
@@ -114,7 +115,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn display(&self, handle: Handle) -> String {
-    self.vm.display(self.resolve(handle), true)
+    self.vm.store.display(self.resolve(handle), true)
   }
 
   pub(crate) fn enter(
@@ -161,7 +162,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       Context::Call(Call {
         frame, variables, ..
       }) => (
-        self.vm.prototypes[frame.prototype].script.origin.clone(),
+        self.vm.store.prototypes[frame.prototype]
+          .script
+          .origin
+          .clone(),
         variables.as_slice(),
       ),
       Context::Main => (Origin::Main, [].as_slice()),
@@ -195,7 +199,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     self.vm.execute(program.prototype, &places)?;
 
-    let value = self.vm.roots.pop().unwrap();
+    let value = self.vm.store.roots.pop().unwrap();
 
     Ok(self.push(value))
   }
@@ -225,7 +229,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
         .build(),
       ),
       Member::Object { .. } => {
-        let name = self.vm.intern(name);
+        let name = self.vm.store.intern(name);
 
         self.allocate(Header::Place, |scope| Object::Place {
           name,
@@ -252,7 +256,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .context(error::UndefinedName { name })?;
 
     let value = match binding {
-      Binding::Global { index, .. } => self.vm.globals[index],
+      Binding::Global { index, .. } => self.vm.store.globals[index],
       Binding::Structure(index) => Value::structure(index),
       Binding::Host | Binding::Macro(_) | Binding::Module(_) => {
         Value::UNDEFINED
@@ -270,6 +274,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   pub fn handle(&mut self, root: &Root) -> Handle<'scope> {
     let value = self
       .vm
+      .store
       .unroot(root)
       .expect("root belongs to a different VM");
 
@@ -277,11 +282,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub(crate) fn handles(&self, start: usize) -> Vec<Handle<'scope>> {
-    (start..self.vm.roots.len())
+    (start..self.vm.store.roots.len())
       .map(|index| Handle {
         index,
         marker: PhantomData,
-        vm: self.vm.id,
+        vm: self.vm.store.id,
       })
       .collect()
   }
@@ -312,7 +317,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   ) -> T {
     let guard =
       Guard::new(self, Some(interrupt.clone()), |scope, interrupt| {
-        mem::swap(&mut scope.vm.meter.interrupt, interrupt);
+        mem::swap(&mut scope.vm.store.meter.interrupt, interrupt);
         scope.vm.meter();
       });
 
@@ -358,11 +363,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|handle| self.resolve(*handle))
       .collect::<Vec<Value>>();
 
-    self.vm.join(&values, separator)
+    self.vm.store.join(&values, separator)
   }
 
   pub fn kind(&self, handle: Handle) -> Kind {
-    self.vm.kind(self.resolve(handle))
+    self.vm.store.kind(self.resolve(handle))
   }
 
   pub fn lend<T: 'static>(
@@ -381,7 +386,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let slot = self.vm.slot(name)?;
 
     #[expect(unsafe_code)]
-    let loan = unsafe { Loan::new(class, self.vm.intern(name), value) };
+    let loan = unsafe { Loan::new(class, self.vm.store.intern(name), value) };
 
     self.vm.loans.push(loan);
 
@@ -389,12 +394,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn list(&mut self, items: &[Handle]) -> Result<Handle<'scope>> {
-    self.vm.reserve(Header::Pair.size() * items.len())?;
+    self.vm.store.reserve(Header::Pair.size() * items.len())?;
 
     let list = items.iter().rev().fold(Value::EMPTY_LIST, |rest, item| {
       let first = self.resolve(*item);
 
-      self.vm.heap.allocate(Object::Pair { first, rest })
+      self.vm.store.heap.allocate(Object::Pair { first, rest })
     });
 
     Ok(self.push(list))
@@ -408,7 +413,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let slot = loop {
       match value.unpack() {
         Unpacked::Object(address)
-          if let Object::Place { name, parent } = self.vm.heap.get(address) =>
+          if let Object::Place { name, parent } =
+            self.vm.store.heap.get(address) =>
         {
           path.push(name);
           value = parent;
@@ -424,7 +430,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .iter()
       .position(|loan| loan.name == slot)
       .with_context(|| error::NotLent {
-        name: self.vm.name(slot),
+        name: self.vm.store.name(slot),
       })?;
 
     let mut class = &self.vm.classes[self.vm.loans[loan].class];
@@ -432,7 +438,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let mut projections = Vec::new();
 
     for name in path.into_iter().rev() {
-      let name = self.vm.name(name);
+      let name = self.vm.store.name(name);
 
       let Member::Object {
         class: inner,
@@ -464,7 +470,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     match self.resolve(list).unpack() {
       Unpacked::EmptyList => Ok(None),
       Unpacked::Object(address)
-        if let Object::Pair { first, rest } = self.vm.heap.get(address) =>
+        if let Object::Pair { first, rest } =
+          self.vm.store.heap.get(address) =>
       {
         Ok(Some((first, rest)))
       }
@@ -562,12 +569,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub(crate) fn push(&mut self, value: Value) -> Handle<'scope> {
-    self.vm.roots.push(value);
+    self.vm.store.roots.push(value);
 
     Handle {
-      index: self.vm.roots.len() - 1,
+      index: self.vm.store.roots.len() - 1,
       marker: PhantomData,
-      vm: self.vm.id,
+      vm: self.vm.store.id,
     }
   }
 
@@ -578,8 +585,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let state = (Cell::new(None), true, Cell::new(0));
 
     let guard = Guard::new(self, state, |scope, (fuel, inside, work)| {
-      mem::swap(&mut scope.vm.meter.fuel, fuel);
-      mem::swap(&mut scope.vm.meter.work, work);
+      mem::swap(&mut scope.vm.store.meter.fuel, fuel);
+      mem::swap(&mut scope.vm.store.meter.work, work);
 
       if let Tape::Record(recorder) = &mut scope.vm.tape {
         mem::swap(&mut recorder.inside, inside);
@@ -595,8 +602,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let entry = match &result {
       Err(error) if error.is_fatal() => return result,
       Err(Error::Raised { value, .. })
-        if let value = self.vm.unroot(value)?
-          && !self.vm.is_instance(value, Vm::ERROR) =>
+        if let value = self.vm.store.unroot(value)?
+          && !self.vm.store.is_instance(value, Vm::ERROR) =>
       {
         Entry::Raise(Plain::new(self.vm, value)?)
       }
@@ -623,7 +630,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub(crate) fn replace(&mut self, handle: Handle, value: Value) {
-    self.vm.roots[handle.index] = value;
+    self.vm.store.roots[handle.index] = value;
   }
 
   pub fn replay(
@@ -656,9 +663,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub(crate) fn resolve(&self, handle: Handle) -> Value {
-    assert_eq!(handle.vm, self.vm.id, "handle belongs to a different VM");
+    assert_eq!(
+      handle.vm, self.vm.store.id,
+      "handle belongs to a different VM"
+    );
 
-    self.vm.roots[handle.index]
+    self.vm.store.roots[handle.index]
   }
 
   pub fn rest(&mut self, list: Handle) -> Result<Handle<'scope>> {
@@ -668,7 +678,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   }
 
   pub fn root(&mut self, handle: Handle) -> Root {
-    self.vm.root(self.resolve(handle))
+    self.vm.store.root(self.resolve(handle))
   }
 
   pub fn run(&mut self, name: &str, source: &str) -> Result<Handle<'scope>> {
@@ -711,13 +721,13 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|item| Header::Pair.size() + Header::String(item.len()).size())
       .sum();
 
-    self.vm.reserve(words)?;
+    self.vm.store.reserve(words)?;
 
     let items = items
-      .map(|item| self.vm.heap.allocate(Object::String(item)))
+      .map(|item| self.vm.store.heap.allocate(Object::String(item)))
       .collect::<Vec<Value>>();
 
-    let list = self.vm.list(&items);
+    let list = self.vm.store.list(&items);
 
     Ok(self.push(list))
   }
@@ -742,7 +752,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 impl Drop for Scope<'_, '_> {
   fn drop(&mut self) {
     self.vm.loans.truncate(self.loans);
-    self.vm.roots.truncate(self.roots);
+    self.vm.store.roots.truncate(self.roots);
   }
 }
 
@@ -873,12 +883,12 @@ mod tests {
         })
         .unwrap();
 
-      assert_eq!(scope.vm.roots.len(), 2);
+      assert_eq!(scope.vm.store.roots.len(), 2);
       assert_eq!(scope.extract::<String>(foo).unwrap(), "foo");
       assert_eq!(scope.extract::<String>(bar).unwrap(), "bar");
     });
 
-    assert_eq!(vm.roots, Vec::<Value>::new());
+    assert_eq!(vm.store.roots, Vec::<Value>::new());
   }
 
   #[test]
@@ -901,9 +911,9 @@ mod tests {
 
     drop(root);
 
-    vm.reserve(0).unwrap();
+    vm.store.reserve(0).unwrap();
 
-    assert!(vm.persistent.is_empty());
+    assert!(vm.store.persistent.is_empty());
   }
 
   #[test]

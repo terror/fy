@@ -26,13 +26,14 @@ impl Plain {
     loop {
       match current.unpack() {
         Unpacked::Object(address)
-          if let Object::Place { name, parent } = vm.heap.get(address) =>
+          if let Object::Place { name, parent } =
+            vm.store.heap.get(address) =>
         {
-          path.push(vm.name(name).into());
+          path.push(vm.store.name(name).into());
           current = parent;
         }
         Unpacked::Slot(name) => {
-          path.push(vm.name(name).into());
+          path.push(vm.store.name(name).into());
           path.reverse();
           return Ok(Self::Host(path));
         }
@@ -47,7 +48,7 @@ impl Plain {
       error::Unrecordable { what: "deeply nested data" },
     }
 
-    vm.meter.work(1)?;
+    vm.store.meter.work(1)?;
 
     let nested = |value| Self::nested(vm, value, depth + 1);
 
@@ -57,10 +58,11 @@ impl Plain {
       Unpacked::Float(value) => Self::Float(value.to_bits()),
       Unpacked::Integer(value) => Self::Integer(value),
       Unpacked::Nil => Self::Nil,
-      Unpacked::Object(address) => match vm.heap.get(address) {
+      Unpacked::Object(address) => match vm.store.heap.get(address) {
         Object::Integer(value) => Self::Integer(value),
         Object::Map(_) | Object::Trie { .. } => Self::Map(
-          vm.map_entries(value)?
+          vm.store
+            .map_entries(value)?
             .as_chunks::<2>()
             .0
             .iter()
@@ -72,7 +74,7 @@ impl Plain {
 
           let mut list = address;
 
-          while let Object::Pair { first, rest } = vm.heap.get(list) {
+          while let Object::Pair { first, rest } = vm.store.heap.get(list) {
             items.push(nested(first)?);
 
             let Some(address) = rest.as_object() else {
@@ -93,7 +95,7 @@ impl Plain {
         Object::Place { .. } => Self::host(vm, value)?,
       },
       Unpacked::Slot(_) => Self::host(vm, value)?,
-      Unpacked::Symbol(name) => Self::Symbol(vm.name(name).into()),
+      Unpacked::Symbol(name) => Self::Symbol(vm.store.name(name).into()),
       Unpacked::Accessor(_)
       | Unpacked::Function(_)
       | Unpacked::Structure(_)
@@ -102,12 +104,12 @@ impl Plain {
   }
 
   pub(crate) fn new(vm: &Vm, value: Value) -> Result<Self> {
-    vm.meter.unmetered(|| Self::nested(vm, value, 0))
+    vm.store.meter.unmetered(|| Self::nested(vm, value, 0))
   }
 
   fn unrecordable(vm: &Vm, value: Value) -> Error {
     error::Unrecordable {
-      what: format!("a {}", vm.kind(value)),
+      what: format!("a {}", vm.store.kind(value)),
     }
     .build()
   }
@@ -119,24 +121,24 @@ impl Plain {
       Self::Host(path) => {
         let (slot, path) = path.split_first().unwrap();
 
-        let slot = Value::slot(vm.intern(slot));
+        let slot = Value::slot(vm.store.intern(slot));
 
         path.iter().fold(slot, |parent, name| {
-          let name = vm.intern(name);
+          let name = vm.store.intern(name);
 
-          vm.roots.push(parent);
-          vm.collect(Header::Place.size());
+          vm.store.roots.push(parent);
+          vm.store.collect(Header::Place.size());
 
-          let parent = vm.roots.pop().unwrap();
+          let parent = vm.store.roots.pop().unwrap();
 
-          vm.heap.allocate(Object::Place { name, parent })
+          vm.store.heap.allocate(Object::Place { name, parent })
         })
       }
-      Self::Integer(value) => vm.integer(*value),
+      Self::Integer(value) => vm.store.integer(*value),
       Self::List(items) => {
         let values = Self::values(items, Header::Pair.size(), vm)?;
 
-        vm.list(&values)
+        vm.store.list(&values)
       }
       Self::Map(entries) => {
         let items = entries
@@ -146,11 +148,11 @@ impl Plain {
 
         let values = Self::values(items, 2, vm)?;
 
-        vm.allocate_map(&values)?
+        vm.store.allocate_map(&values)?
       }
       Self::Nil => Value::NIL,
-      Self::String(text) => vm.string(text),
-      Self::Symbol(name) => Value::symbol(vm.intern(name)),
+      Self::String(text) => vm.store.string(text),
+      Self::Symbol(name) => Value::symbol(vm.store.intern(name)),
     })
   }
 
@@ -159,16 +161,16 @@ impl Plain {
     words: usize,
     vm: &mut Vm,
   ) -> Result<Vec<Value>> {
-    let start = vm.roots.len();
+    let start = vm.store.roots.len();
 
     for item in items {
       let value = item.value(vm)?;
 
-      vm.roots.push(value);
+      vm.store.roots.push(value);
     }
 
-    vm.collect(1 + words * (vm.roots.len() - start));
+    vm.store.collect(1 + words * (vm.store.roots.len() - start));
 
-    Ok(vm.roots.split_off(start))
+    Ok(vm.store.roots.split_off(start))
   }
 }

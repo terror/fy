@@ -3,7 +3,7 @@ use super::*;
 impl Vm {
   pub(crate) fn apply(&mut self, start: usize) -> Result {
     if self.depth == 0 {
-      self.meter.work.set(0);
+      self.store.meter.work.set(0);
     }
 
     let result = match self.prepare(start, None, None) {
@@ -13,7 +13,7 @@ impl Vm {
     };
 
     if result.is_err() {
-      self.roots.truncate(start - 1);
+      self.store.roots.truncate(start - 1);
     }
 
     result
@@ -28,7 +28,7 @@ impl Vm {
     if prototype.rest {
       let count = self.count(start, shape);
 
-      self.reserve(count * Header::Pair.size())?;
+      self.store.reserve(count * Header::Pair.size())?;
     }
 
     let (positional, labels) = self.gather(start, shape)?;
@@ -56,7 +56,9 @@ impl Vm {
       .collect::<Vec<Value>>();
 
     if prototype.rest {
-      let rest = self.list(positional.get(expected..).unwrap_or_default());
+      let rest = self
+        .store
+        .list(positional.get(expected..).unwrap_or_default());
 
       slots.push(rest);
     }
@@ -74,12 +76,12 @@ impl Vm {
         .or_else(|| prototype.names.iter().position(|label| *label == name))
         .with_context(|| error::UnknownLabel {
           function: &prototype.name,
-          name: self.name(name),
+          name: self.store.name(name),
         })?;
 
       ensure! {
         slots[slot] == Value::UNDEFINED,
-        error::DuplicateLabel { name: self.name(name) },
+        error::DuplicateLabel { name: self.store.name(name) },
       }
 
       slots[slot] = value;
@@ -91,7 +93,7 @@ impl Vm {
     {
       return Err(match prototype.names.get(index) {
         Some(name) if count == 0 => error::MissingLabel {
-          name: self.name(*name),
+          name: self.store.name(*name),
         }
         .build(),
         _ if prototype.rest => error::ArgumentsMinimum {
@@ -112,18 +114,18 @@ impl Vm {
     {
       ensure! {
         !required || *value != Value::UNDEFINED,
-        error::MissingLabel { name: self.name(*name) },
+        error::MissingLabel { name: self.store.name(*name) },
       }
     }
 
-    self.roots.truncate(start);
-    self.roots.extend(slots);
+    self.store.roots.truncate(start);
+    self.store.roots.extend(slots);
 
     Ok(())
   }
 
   pub(super) fn count(&self, start: usize, shape: Option<&CallShape>) -> usize {
-    let values = &self.roots[start..];
+    let values = &self.store.roots[start..];
 
     let Some(shape) = shape else {
       return values.len();
@@ -133,7 +135,7 @@ impl Vm {
       .iter()
       .zip(&shape.arguments)
       .map(|(value, argument)| match argument {
-        Argument::Spread => self.length(*value).unwrap_or_default(),
+        Argument::Spread => self.store.length(*value).unwrap_or_default(),
         Argument::Label(_) | Argument::Positional => 1,
       })
       .sum()
@@ -150,15 +152,15 @@ impl Vm {
 
     ensure! {
       self.frames.len() < Self::MAX_FRAMES
-        && self.roots.len() < Self::MAX_ROOTS,
+        && self.store.roots.len() < Self::MAX_ROOTS,
       error::Recursion,
     }
 
-    let prototype = &self.prototypes[index];
+    let prototype = &self.store.prototypes[index];
 
     let locals = prototype.locals;
 
-    let count = self.roots.len() - start;
+    let count = self.store.roots.len() - start;
 
     if shape.is_some_and(|shape| !shape.is_simple())
       || prototype.rest
@@ -171,10 +173,10 @@ impl Vm {
     }
 
     let base = if let Some(base) = base {
-      let end = self.roots.len();
+      let end = self.store.roots.len();
 
-      self.roots.copy_within(start - 1..end, base - 1);
-      self.roots.truncate(base + end - start);
+      self.store.roots.copy_within(start - 1..end, base - 1);
+      self.store.roots.truncate(base + end - start);
 
       base
     } else {
@@ -182,10 +184,10 @@ impl Vm {
     };
 
     if self.monitor.is_some() {
-      self.inputs.save(base, &self.roots[base..]);
+      self.store.inputs.save(base, &self.store.roots[base..]);
     }
 
-    self.roots.resize(base + locals, Value::NIL);
+    self.store.roots.resize(base + locals, Value::NIL);
 
     Ok(Some(Frame {
       base,
@@ -199,19 +201,19 @@ impl Vm {
     prototype: PrototypeId,
     places: &[Place],
   ) -> Result {
-    self.collect(1);
+    self.store.collect(1);
 
-    let closure = self.heap.allocate(Object::Closure {
+    let closure = self.store.heap.allocate(Object::Closure {
       captures: &[],
       prototype,
     });
 
-    self.roots.push(closure);
+    self.store.roots.push(closure);
 
-    let start = self.roots.len();
+    let start = self.store.roots.len();
 
     for place in places {
-      self.roots.push(self.read(*place));
+      self.store.roots.push(self.read(*place));
     }
 
     self.apply(start)
@@ -222,7 +224,7 @@ impl Vm {
     start: usize,
     shape: Option<&CallShape>,
   ) -> Result<Arguments> {
-    let values = self.roots[start..].to_vec();
+    let values = self.store.roots[start..].to_vec();
 
     let Some(shape) = shape else {
       return Ok((values, Vec::new()));
@@ -236,19 +238,20 @@ impl Vm {
       match argument {
         Argument::Label(name) => labels.push((*name, value)),
         Argument::Positional => positional.push(value),
-        Argument::Spread => match self.kind(value) {
-          Kind::List => positional.extend(self.items(value)?),
+        Argument::Spread => match self.store.kind(value) {
+          Kind::List => positional.extend(self.store.items(value)?),
           Kind::Map => {
-            for entry in self.map_entries(value)?.into_owned().chunks(2) {
+            for entry in self.store.map_entries(value)?.into_owned().chunks(2) {
               let name = self
+                .store
                 .string_value(entry[0])
                 .map(str::to_string)
                 .with_context(|| error::UnexpectedKind {
-                  actual: self.kind(entry[0]),
+                  actual: self.store.kind(entry[0]),
                   expected: Kind::String,
                 })?;
 
-              labels.push((self.intern(&name), entry[1]));
+              labels.push((self.store.intern(&name), entry[1]));
             }
           }
           kind => return Err(error::Spread { kind }.build()),
@@ -264,19 +267,19 @@ impl Vm {
     shape: &CallShape,
     base: Option<usize>,
   ) -> Result<Option<Frame>> {
-    let start = self.roots.len() - shape.arguments.len();
+    let start = self.store.roots.len() - shape.arguments.len();
 
     let name = shape.name.unwrap();
 
-    let receiver = self.roots[start - 1];
+    let receiver = self.store.roots[start - 1];
 
-    if self.kind(receiver) == Kind::Host {
+    if self.store.kind(receiver) == Kind::Host {
       self.positional(start, Some(shape))?;
       self.invoke_host(start, name, false)?;
       return Ok(None);
     }
 
-    self.roots[start - 1] = self.access(receiver, name)?;
+    self.store.roots[start - 1] = self.access(receiver, name)?;
 
     self.prepare(start, Some(shape), base)
   }
@@ -287,7 +290,7 @@ impl Vm {
     name: NameId,
     accessor: bool,
   ) -> Result {
-    let name = self.name(name).to_string();
+    let name = self.store.name(name).to_string();
 
     let value = self.scope(|scope| {
       let handles = scope.handles(start - 1);
@@ -306,8 +309,8 @@ impl Vm {
       Ok(scope.resolve(value))
     })?;
 
-    self.roots.truncate(start - 1);
-    self.roots.push(value);
+    self.store.roots.truncate(start - 1);
+    self.store.roots.push(value);
 
     Ok(())
   }
@@ -322,14 +325,14 @@ impl Vm {
     if let Some((name, _)) = labels.first() {
       return Err(
         error::UnexpectedLabel {
-          name: self.name(*name),
+          name: self.store.name(*name),
         }
         .build(),
       );
     }
 
-    self.roots.truncate(start);
-    self.roots.extend(positional);
+    self.store.roots.truncate(start);
+    self.store.roots.extend(positional);
 
     Ok(())
   }
@@ -342,29 +345,29 @@ impl Vm {
     shape: Option<&CallShape>,
     base: Option<usize>,
   ) -> Result<Option<Frame>> {
-    let function = self.roots[start - 1];
+    let function = self.store.roots[start - 1];
 
     match function.unpack() {
       Unpacked::Accessor(name) => {
         self.positional(start, shape)?;
 
-        let count = self.roots.len() - start;
+        let count = self.store.roots.len() - start;
 
         ensure! {
           count > 0,
           error::ArgumentsMinimum { actual: count, expected: 1usize },
         }
 
-        self.roots.remove(start - 1);
+        self.store.roots.remove(start - 1);
 
-        let receiver = self.roots[start - 1];
+        let receiver = self.store.roots[start - 1];
 
-        if self.kind(receiver) == Kind::Host {
+        if self.store.kind(receiver) == Kind::Host {
           self.invoke_host(start, name, true)?;
           return Ok(None);
         }
 
-        self.roots[start - 1] = self.access(receiver, name)?;
+        self.store.roots[start - 1] = self.access(receiver, name)?;
 
         if count == 1 {
           Ok(None)
@@ -375,7 +378,7 @@ impl Vm {
       Unpacked::Function(index) => {
         self.positional(start, shape)?;
 
-        let native = self.functions[index].1.clone();
+        let native = self.store.functions[index].1.clone();
 
         let value = self.scope(|scope| {
           let arguments = scope.handles(start);
@@ -385,18 +388,19 @@ impl Vm {
           Ok(scope.resolve(value))
         })?;
 
-        self.roots.truncate(start - 1);
-        self.roots.push(value);
+        self.store.roots.truncate(start - 1);
+        self.store.roots.push(value);
 
         Ok(None)
       }
       Unpacked::Object(address)
-        if let Object::Closure { prototype, .. } = self.heap.get(address) =>
+        if let Object::Closure { prototype, .. } =
+          self.store.heap.get(address) =>
       {
         self.enter(prototype, start, shape, base)
       }
       Unpacked::Structure(index) => {
-        let structure = &self.structures[index];
+        let structure = &self.store.structures[index];
 
         ensure! {
           !structure.fields.is_empty(),
@@ -405,7 +409,7 @@ impl Vm {
 
         self.enter(structure.constructor.unwrap(), start, shape, base)
       }
-      _ => Err(self.kind_error(Kind::Function, function)),
+      _ => Err(self.store.kind_error(Kind::Function, function)),
     }
   }
 }

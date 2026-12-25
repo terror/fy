@@ -1,8 +1,6 @@
 use super::*;
 
-mod arithmetic;
 mod calls;
-mod collections;
 mod failures;
 #[cfg(feature = "jit")]
 mod native;
@@ -17,6 +15,26 @@ impl Vm {
   const MAX_ROOTS: usize = 1 << 22;
 
   const POLL: u64 = 1 << 10;
+
+  pub(crate) fn access(
+    &mut self,
+    object: Value,
+    name: NameId,
+  ) -> Result<Value> {
+    if self.store.kind(object) != Kind::Host {
+      return self.store.access(object, name);
+    }
+
+    let name = self.store.name(name).to_string();
+
+    self.scope(|scope| {
+      let object = scope.push(object);
+
+      let value = scope.get(object, &name)?;
+
+      Ok(scope.resolve(value))
+    })
+  }
 
   fn advance(
     &mut self,
@@ -48,64 +66,41 @@ impl Vm {
 
   fn assign(&mut self, to: Target, base: usize, value: Value) {
     match to {
-      Target::Local(slot) => self.roots[base + slot.widen().index()] = value,
-      Target::Stack => self.roots.push(value),
+      Target::Local(slot) => {
+        self.store.roots[base + slot.widen().index()] = value;
+      }
+      Target::Stack => self.store.roots.push(value),
     }
+  }
+
+  pub(super) fn assign_field(&mut self, name: NameId) -> Result {
+    let object = self.store.pop();
+
+    let value = self.store.pop();
+
+    let name = self.store.name(name).to_string();
+
+    if self.store.kind(object) != Kind::Host {
+      return Err(
+        error::Immutable {
+          kind: self.store.kind(object),
+          name,
+        }
+        .build(),
+      );
+    }
+
+    self.scope(|scope| {
+      let object = scope.push(object);
+
+      let value = scope.push(value);
+
+      scope.set(object, &name, value)
+    })
   }
 
   fn burn(&mut self) -> Result {
     if self.metered { self.tick() } else { Ok(()) }
-  }
-
-  fn captured(&self, frame: &Frame, capture: CaptureId) -> Value {
-    self.captured_by(self.roots[frame.base - 1], capture)
-  }
-
-  fn captured_by(&self, closure: Value, capture: CaptureId) -> Value {
-    match self.heap.get(closure.address()) {
-      Object::Closure { captures, .. } => captures[capture.index()],
-      _ => unreachable!("functions that capture are closures"),
-    }
-  }
-
-  fn captures(
-    &self,
-    prototype: &Prototype,
-    closure: Value,
-    locals: &[Value],
-  ) -> Vec<Value> {
-    prototype
-      .captures
-      .iter()
-      .map(|capture| match capture {
-        Capture::Capture(index) => self.captured_by(closure, *index),
-        Capture::Slot(slot) => locals[slot.index()],
-      })
-      .collect()
-  }
-
-  fn cell(&self, cell: Value) -> Value {
-    match self.heap.get(cell.address()) {
-      Object::Cell(value) => value,
-      _ => unreachable!("boxed variables are stored in cells"),
-    }
-  }
-
-  fn closure(&mut self, frame: &Frame, id: PrototypeId) -> Result<Value> {
-    let prototype = self.prototypes[id].clone();
-
-    let count = prototype.captures.len();
-
-    self.reserve(1 + count)?;
-
-    let (closure, locals) = self.roots[frame.base - 1..].split_first().unwrap();
-
-    let captures = self.captures(&prototype, *closure, locals);
-
-    Ok(self.heap.allocate(Object::Closure {
-      captures: &captures,
-      prototype: id,
-    }))
   }
 
   #[cfg(not(feature = "jit"))]
@@ -130,7 +125,7 @@ impl Vm {
         return Ok(false);
       }
 
-      let prototype = self.prototypes[frame.prototype].clone();
+      let prototype = self.store.prototypes[frame.prototype].clone();
 
       let base = frame.base;
 
@@ -158,14 +153,14 @@ impl Vm {
 
         match instruction {
           Instruction::Access(name) => {
-            let object = self.pop();
+            let object = self.store.pop();
             let value = self.access(object, name)?;
-            self.roots.push(value);
+            self.store.roots.push(value);
           }
           Instruction::AssignField(name) => self.assign_field(name)?,
           Instruction::AssignGlobal(index) => {
             self.global_value(index)?;
-            self.globals[index] = self.pop();
+            self.store.globals[index] = self.store.pop();
           }
           Instruction::Binary {
             left,
@@ -176,15 +171,15 @@ impl Vm {
             let right = self.operand(right, base);
             let left = self.operand(left, base);
 
-            let value = match Self::fast(operator, left, right) {
+            let value = match Store::fast(operator, left, right) {
               Some(value) => value,
-              None => self.binary_slow(operator, left, right)?,
+              None => self.store.binary_slow(operator, left, right)?,
             };
 
             self.assign(to, base, value);
           }
           Instruction::Call(count) => {
-            let start = self.roots.len() - count;
+            let start = self.store.roots.len() - count;
 
             if let Some(callee) = self.prepare(start, None, None)? {
               self.frames.push(mem::replace(frame, callee));
@@ -194,7 +189,7 @@ impl Vm {
           Instruction::CallWith(shape) => {
             let shape = &prototype.calls[shape];
 
-            let start = self.roots.len() - shape.arguments.len();
+            let start = self.store.roots.len() - shape.arguments.len();
 
             if let Some(callee) = self.prepare(start, Some(shape), None)? {
               self.frames.push(mem::replace(frame, callee));
@@ -202,91 +197,95 @@ impl Vm {
             }
           }
           Instruction::Capture(index) => {
-            let value = self.captured(frame, index);
-            self.roots.push(value);
+            let value = self.store.captured(frame, index);
+            self.store.roots.push(value);
           }
           Instruction::Cell(slot) => {
-            self.reserve(Header::CELL_SIZE)?;
+            self.store.reserve(Header::CELL_SIZE)?;
 
             let slot = base + slot.index();
 
-            self.roots[slot] =
-              self.heap.allocate(Object::Cell(self.roots[slot]));
+            self.store.roots[slot] = self
+              .store
+              .heap
+              .allocate(Object::Cell(self.store.roots[slot]));
           }
           Instruction::Closure(prototype) => {
-            let closure = self.closure(frame, prototype)?;
-            self.roots.push(closure);
+            let closure = self.store.closure(frame, prototype)?;
+            self.store.roots.push(closure);
           }
           Instruction::Constant(index) => {
-            self.roots.push(self.constants[index]);
+            self.store.roots.push(self.store.constants[index]);
           }
-          Instruction::Define(index) => self.globals[index] = self.pop(),
+          Instruction::Define(index) => {
+            self.store.globals[index] = self.store.pop();
+          }
           Instruction::Defined(index) => {
             let defined = self.is_defined(index);
-            self.roots.push(Value::boolean(defined));
+            self.store.roots.push(Value::boolean(defined));
           }
           Instruction::Duplicate => {
-            self.roots.push(*self.roots.last().unwrap());
+            self.store.roots.push(*self.store.roots.last().unwrap());
           }
           Instruction::EndHandler => {
             self.handlers.pop();
           }
           Instruction::Field(index) => {
-            let instance = self.pop();
+            let instance = self.store.pop();
 
             let Object::Instance { fields, .. } =
-              self.heap.get(instance.address())
+              self.store.heap.get(instance.address())
             else {
               unreachable!("fields are only read from tested instances");
             };
 
-            self.roots.push(fields[index.index()]);
+            self.store.roots.push(fields[index.index()]);
           }
           Instruction::Find(target) => {
-            let key = self.pop();
-            let map = self.pop();
+            let key = self.store.pop();
+            let map = self.store.pop();
 
-            match self.map_get(map, key)? {
-              Some(value) => self.roots.push(value),
+            match self.store.map_get(map, key)? {
+              Some(value) => self.store.roots.push(value),
               None => position = target,
             }
           }
           Instruction::Global(index) => {
             let value = self.global_value(index)?;
-            self.roots.push(value);
+            self.store.roots.push(value);
           }
           Instruction::Handler(target) => self.handlers.push(Handler {
             frames: self.frames.len(),
-            height: self.roots.len(),
+            height: self.store.roots.len(),
             target,
           }),
           Instruction::Instance(structure) => {
-            let count = self.structures[structure].fields.len();
+            let count = self.store.structures[structure].fields.len();
 
-            self.reserve(1 + count)?;
+            self.store.reserve(1 + count)?;
 
-            let start = self.roots.len() - count;
+            let start = self.store.roots.len() - count;
 
-            let instance = self.heap.allocate(Object::Instance {
-              fields: &self.roots[start..],
+            let instance = self.store.heap.allocate(Object::Instance {
+              fields: &self.store.roots[start..],
               structure,
             });
 
-            self.roots.truncate(start);
-            self.roots.push(instance);
+            self.store.roots.truncate(start);
+            self.store.roots.push(instance);
           }
           Instruction::Interpolate(count) => {
-            let start = self.roots.len() - count;
+            let start = self.store.roots.len() - count;
 
-            let text = self.join(&self.roots[start..], "")?;
+            let text = self.store.join(&self.store.roots[start..], "")?;
 
-            self.roots.truncate(start);
+            self.store.roots.truncate(start);
 
-            self.reserve(Header::String(text.len()).size())?;
+            self.store.reserve(Header::String(text.len()).size())?;
 
-            let value = self.heap.allocate(Object::String(&text));
+            let value = self.store.heap.allocate(Object::String(&text));
 
-            self.roots.push(value);
+            self.store.roots.push(value);
           }
           Instruction::Intrinsic {
             intrinsic,
@@ -295,7 +294,7 @@ impl Vm {
             to,
           } => {
             if intrinsic == Intrinsic::Cons {
-              self.reserve(Header::Pair.size())?;
+              self.store.reserve(Header::Pair.size())?;
             }
 
             let right = if intrinsic.arity() == 2 {
@@ -306,7 +305,7 @@ impl Vm {
 
             let left = self.operand(left, base);
 
-            let value = self.intrinsic(intrinsic, left, right)?;
+            let value = self.store.intrinsic(intrinsic, left, right)?;
 
             self.assign(to, base, value);
           }
@@ -319,22 +318,22 @@ impl Vm {
             }
           }
           Instruction::IsList => {
-            let value = self.pop();
-            let list = self.kind(value) == Kind::List;
-            self.roots.push(Value::boolean(list));
+            let value = self.store.pop();
+            let list = self.store.kind(value) == Kind::List;
+            self.store.roots.push(Value::boolean(list));
           }
           Instruction::IsMap => {
-            let value = self.pop();
-            let map = self.kind(value) == Kind::Map;
-            self.roots.push(Value::boolean(map));
+            let value = self.store.pop();
+            let map = self.store.kind(value) == Kind::Map;
+            self.store.roots.push(Value::boolean(map));
           }
           Instruction::Iterate(target) => {
-            let list = self.pop();
+            let list = self.store.pop();
 
-            match self.split(list) {
-              Some((first, rest)) => self.roots.extend([rest, first]),
+            match self.store.split(list) {
+              Some((first, rest)) => self.store.roots.extend([rest, first]),
               None if list == Value::EMPTY_LIST => position = target,
-              None => return Err(self.kind_error(Kind::List, list)),
+              None => return Err(self.store.kind_error(Kind::List, list)),
             }
           }
           Instruction::Jump(target) => position = target,
@@ -352,9 +351,9 @@ impl Vm {
             let right = self.operand(right, base);
             let left = self.operand(left, base);
 
-            let value = match Self::fast(operator, left, right) {
+            let value = match Store::fast(operator, left, right) {
               Some(value) => value,
-              None => self.binary_slow(operator, left, right)?,
+              None => self.store.binary_slow(operator, left, right)?,
             };
 
             if value == Value::FALSE {
@@ -362,26 +361,26 @@ impl Vm {
             }
           }
           Instruction::List(count) => {
-            self.reserve(count * Header::Pair.size())?;
+            self.store.reserve(count * Header::Pair.size())?;
 
-            let start = self.roots.len() - count;
+            let start = self.store.roots.len() - count;
 
-            let items = self.roots.split_off(start);
+            let items = self.store.roots.split_off(start);
 
-            let list = self.list(&items);
+            let list = self.store.list(&items);
 
-            self.roots.push(list);
+            self.store.roots.push(list);
           }
           Instruction::ListWith(shape) => {
             let shape = &prototype.calls[shape];
 
-            let start = self.roots.len() - shape.arguments.len();
+            let start = self.store.roots.len() - shape.arguments.len();
 
             ensure! {
-              !shape.arguments.iter().zip(&self.roots[start..]).any(
+              !shape.arguments.iter().zip(&self.store.roots[start..]).any(
                 |(argument, value)| {
                   matches!(argument, Argument::Spread)
-                    && self.kind(*value) == Kind::Map
+                    && self.store.kind(*value) == Kind::Map
                 }
               ),
               error::SpreadMap,
@@ -389,18 +388,18 @@ impl Vm {
 
             let count = self.count(start, Some(shape));
 
-            self.reserve(count * Header::Pair.size())?;
+            self.store.reserve(count * Header::Pair.size())?;
 
             let (items, _) = self.gather(start, Some(shape))?;
 
-            self.roots.truncate(start);
+            self.store.roots.truncate(start);
 
-            let list = self.list(&items);
+            let list = self.store.list(&items);
 
-            self.roots.push(list);
+            self.store.roots.push(list);
           }
           Instruction::Load(slot) => {
-            self.roots.push(self.roots[base + slot.index()]);
+            self.store.roots.push(self.store.roots[base + slot.index()]);
           }
           Instruction::Loop(target) => {
             self.burn()?;
@@ -414,36 +413,38 @@ impl Vm {
           Instruction::Map(entries) => {
             let entries = &prototype.entries[entries];
 
-            let start = self.roots.len() - entries.len();
+            let start = self.store.roots.len() - entries.len();
 
-            self.reserve(Self::MAP_WORDS + self.entry_words(entries, start))?;
+            self.store.reserve(
+              Store::MAP_WORDS + self.store.entry_words(entries, start),
+            )?;
 
-            let map = self.heap.allocate(Object::Map(&[]));
+            let map = self.store.heap.allocate(Object::Map(&[]));
 
-            let map = self.merge(map, entries, start)?;
+            let map = self.store.merge(map, entries, start)?;
 
-            self.roots.truncate(start);
-            self.roots.push(map);
+            self.store.roots.truncate(start);
+            self.store.roots.push(map);
           }
           Instruction::Move { from, to } => {
             let value = self.operand(from, base);
-            self.roots[base + to.widen().index()] = value;
+            self.store.roots[base + to.widen().index()] = value;
           }
           Instruction::NoMatch(slot) => {
-            let value = self.roots[base + slot.index()];
+            let value = self.store.roots[base + slot.index()];
 
             return Err(
               error::NoMatch {
-                value: self.excerpt(value, true),
+                value: self.store.excerpt(value, true),
               }
               .build(),
             );
           }
           Instruction::Pop => {
-            self.pop();
+            self.store.pop();
           }
           Instruction::Raise => {
-            let value = self.pop();
+            let value = self.store.pop();
 
             return Err(match self.caught.take() {
               Some((caught, error)) if caught.value.get() == value => error,
@@ -453,8 +454,8 @@ impl Vm {
           Instruction::Return(operand) => {
             let value = self.operand(operand, base);
 
-            self.roots.truncate(frame.base - 1);
-            self.roots.push(value);
+            self.store.roots.truncate(frame.base - 1);
+            self.store.roots.push(value);
 
             if self.frames.len() == depth {
               return Ok(true);
@@ -470,33 +471,36 @@ impl Vm {
           } => {
             let list = base + list.index();
 
-            match self.split(self.roots[list]) {
+            match self.store.split(self.store.roots[list]) {
               Some((item, rest)) => {
-                self.roots[base + first.index()] = item;
-                self.roots[list] = rest;
+                self.store.roots[base + first.index()] = item;
+                self.store.roots[list] = rest;
               }
               None => position = target,
             }
           }
           Instruction::Store(slot) => {
-            self.roots[base + slot.index()] = self.pop();
+            self.store.roots[base + slot.index()] = self.store.pop();
           }
           Instruction::StoreCapture(index) => {
-            let value = self.pop();
-            let cell = self.captured(frame, index);
-            self.heap.set_cell(cell.address(), value);
+            let value = self.store.pop();
+            let cell = self.store.captured(frame, index);
+            self.store.heap.set_cell(cell.address(), value);
           }
           Instruction::StoreCell(slot) => {
-            let value = self.pop();
-            let cell = self.roots[base + slot.index()];
-            self.heap.set_cell(cell.address(), value);
+            let value = self.store.pop();
+            let cell = self.store.roots[base + slot.index()];
+            self.store.heap.set_cell(cell.address(), value);
           }
           Instruction::Supplied(slot) => {
-            let value = self.roots[base + slot.index()];
-            self.roots.push(Value::boolean(value != Value::UNDEFINED));
+            let value = self.store.roots[base + slot.index()];
+            self
+              .store
+              .roots
+              .push(Value::boolean(value != Value::UNDEFINED));
           }
           Instruction::TailCall(count) => {
-            let start = self.roots.len() - count;
+            let start = self.store.roots.len() - count;
 
             if let Some(callee) = self.prepare(start, None, Some(base))? {
               *frame = callee;
@@ -506,7 +510,7 @@ impl Vm {
           Instruction::TailCallWith(shape) => {
             let shape = &prototype.calls[shape];
 
-            let start = self.roots.len() - shape.arguments.len();
+            let start = self.store.roots.len() - shape.arguments.len();
 
             if let Some(callee) =
               self.prepare(start, Some(shape), Some(base))?
@@ -524,49 +528,49 @@ impl Vm {
             }
           }
           Instruction::Test(structure) => {
-            let value = self.pop();
-            let matches = self.is_instance(value, structure);
-            self.roots.push(Value::boolean(matches));
+            let value = self.store.pop();
+            let matches = self.store.is_instance(value, structure);
+            self.store.roots.push(Value::boolean(matches));
           }
           Instruction::Unbox(name) => {
-            let cell = self.pop();
+            let cell = self.store.pop();
 
-            let value = self.cell(cell);
+            let value = self.store.cell(cell);
 
             ensure! {
               value != Value::UNDEFINED,
-              error::UsedEarly { name: self.name(name) },
+              error::UsedEarly { name: self.store.name(name) },
             }
 
-            self.roots.push(value);
+            self.store.roots.push(value);
           }
           Instruction::Undefine(slot) => {
-            self.roots[base + slot.index()] = Value::UNDEFINED;
+            self.store.roots[base + slot.index()] = Value::UNDEFINED;
           }
           Instruction::With(entries) => {
-            let value = self.with(&prototype.entries[entries])?;
-            self.roots.push(value);
+            let value = self.store.with(&prototype.entries[entries])?;
+            self.store.roots.push(value);
           }
           Instruction::Without(entries) => {
-            let map = *self.roots.last().unwrap();
+            let map = *self.store.roots.last().unwrap();
 
-            self.map_kind(map)?;
+            self.store.map_kind(map)?;
 
-            self.reserve(Self::MAP_WORDS)?;
+            self.store.reserve(Store::MAP_WORDS)?;
 
-            let map = self.pop();
+            let map = self.store.pop();
 
             let map = prototype.entries[entries].iter().try_fold(
               map,
               |map, entry| match entry {
                 MapEntry::Key(key) => {
-                  self.map_remove(map, self.constants[*key])
+                  self.store.map_remove(map, self.store.constants[*key])
                 }
                 MapEntry::Spread => Ok(map),
               },
             )?;
 
-            self.roots.push(map);
+            self.store.roots.push(map);
           }
         }
       }
@@ -584,11 +588,11 @@ impl Vm {
   }
 
   fn global_value(&self, index: GlobalId) -> Result<Value> {
-    let value = self.globals[index];
+    let value = self.store.globals[index];
 
     ensure! {
       value != Value::UNDEFINED,
-      error::UsedEarly { name: self.name(self.global_names[index]) },
+      error::UsedEarly { name: self.store.name(self.global_names[index]) },
     }
 
     Ok(value)
@@ -602,14 +606,10 @@ impl Vm {
 
   fn operand(&mut self, operand: Operand, base: usize) -> Value {
     match operand {
-      Operand::Constant(index) => self.constants[index.widen()],
-      Operand::Local(slot) => self.roots[base + slot.widen().index()],
-      Operand::Stack => self.pop(),
+      Operand::Constant(index) => self.store.constants[index.widen()],
+      Operand::Local(slot) => self.store.roots[base + slot.widen().index()],
+      Operand::Stack => self.store.pop(),
     }
-  }
-
-  fn pop(&mut self) -> Value {
-    self.roots.pop().unwrap()
   }
 
   fn resume(&mut self, mut frame: Frame) -> Result {
@@ -649,13 +649,13 @@ impl Vm {
         frame = handling;
       }
 
-      self.roots.truncate(height);
+      self.store.roots.truncate(height);
 
       let value = self.error_value(&error);
 
-      self.roots.push(value);
+      self.store.roots.push(value);
 
-      self.caught = Some((self.root(value), error));
+      self.caught = Some((self.store.root(value), error));
 
       frame.position = target;
     }
@@ -710,7 +710,7 @@ impl Vm {
 
   #[cold]
   fn tick(&mut self) -> Result {
-    self.meter.spend(1)?;
+    self.store.meter.spend(1)?;
 
     self.ticks = self.ticks.wrapping_add(1);
 
@@ -742,7 +742,7 @@ mod tests {
 
     assert!(vm.frames.is_empty());
     assert!(vm.handlers.is_empty());
-    assert_eq!(vm.roots, []);
+    assert_eq!(vm.store.roots, []);
   }
 
   #[track_caller]
@@ -761,7 +761,7 @@ mod tests {
 
     assert!(vm.frames.is_empty());
     assert!(vm.handlers.is_empty());
-    assert_eq!(vm.roots, []);
+    assert_eq!(vm.store.roots, []);
   }
 
   #[test]
@@ -1484,7 +1484,7 @@ mod tests {
         )
         .unwrap();
 
-      assert!(scope.vm.heap.size() <= scope.vm.memory);
+      assert!(scope.vm.store.heap.size() <= scope.vm.store.memory);
     });
   }
 

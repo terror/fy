@@ -5,7 +5,7 @@ impl Vm {
 
   pub(crate) fn adopt(&self, error: Error) -> Error {
     match &error {
-      Error::Raised { value, .. } if self.unroot(value).is_err() => {
+      Error::Raised { value, .. } if self.store.unroot(value).is_err() => {
         error::Host {
           message: error.to_string(),
         }
@@ -19,13 +19,13 @@ impl Vm {
     iter::once(*frame)
       .chain(self.frames.iter().rev().copied())
       .filter(|frame| {
-        self.prototypes[frame.prototype].script.origin != Origin::Prelude
+        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
       })
   }
 
   pub(super) fn error_value(&mut self, error: &Error) -> Value {
     if let Error::Raised { value, .. } = error
-      && let Ok(value) = self.unroot(value)
+      && let Ok(value) = self.store.unroot(value)
     {
       return value;
     }
@@ -39,11 +39,11 @@ impl Vm {
       structure: Self::ERROR,
     };
 
-    self.collect(message_header.size() + instance.size());
+    self.store.collect(message_header.size() + instance.size());
 
-    let message = self.heap.allocate(Object::String(&message));
+    let message = self.store.heap.allocate(Object::String(&message));
 
-    self.heap.allocate(Object::Instance {
+    self.store.heap.allocate(Object::Instance {
       fields: &[message],
       structure: Self::ERROR,
     })
@@ -75,7 +75,7 @@ impl Vm {
 
     let origin = self.callers(frame).next().unwrap_or(*frame);
 
-    let prototype = &self.prototypes[origin.prototype];
+    let prototype = &self.store.prototypes[origin.prototype];
 
     let diagnostic = Diagnostic::new(
       &prototype.script.name,
@@ -85,7 +85,7 @@ impl Vm {
     )
     .notes(self.trace(frame));
 
-    let value = self.root(value);
+    let value = self.store.root(value);
 
     Error::Raised {
       diagnostic: Some(diagnostic.into()),
@@ -100,20 +100,20 @@ impl Vm {
         if let Object::Instance {
           fields,
           structure: Self::ERROR,
-        } = self.heap.get(address) =>
+        } = self.store.heap.get(address) =>
       {
-        match self.string_value(fields[0]) {
-          None => self.excerpt(fields[0], false),
+        match self.store.string_value(fields[0]) {
+          None => self.store.excerpt(fields[0], false),
           Some(message) => message.into(),
         }
       }
-      _ => format!("uncaught {}", self.excerpt(value, true)),
+      _ => format!("uncaught {}", self.store.excerpt(value, true)),
     };
 
     Error::Raised {
       diagnostic: None,
       message,
-      value: self.root(value),
+      value: self.store.root(value),
     }
   }
 
@@ -141,10 +141,11 @@ impl Vm {
     traced
       .into_iter()
       .map(|(callee, caller, position)| {
-        let Prototype { script, spans, .. } = self.prototypes[caller].as_ref();
+        let Prototype { script, spans, .. } =
+          self.store.prototypes[caller].as_ref();
 
         Note::Call {
-          function: self.prototypes[callee].name.clone(),
+          function: self.store.prototypes[callee].name.clone(),
           name: script.name.clone(),
           source: script.text.clone(),
           span: spans[position],

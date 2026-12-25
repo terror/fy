@@ -52,6 +52,7 @@ use {
       atomic::{self, AtomicBool, AtomicU64},
     },
   },
+  store::Store,
   survivors::Survivors,
   suspension::Suspension,
   tape::Tape,
@@ -113,7 +114,6 @@ mod kind;
 mod loan;
 mod location;
 mod machine;
-mod maps;
 mod member;
 mod meter;
 mod method;
@@ -134,6 +134,7 @@ mod resumption;
 mod root;
 mod scope;
 mod shape;
+mod store;
 mod survivors;
 mod suspension;
 mod tape;
@@ -142,6 +143,5 @@ mod tier;
 mod tracer;
 mod unpacked;
 mod value;
-mod values;
 mod variable;
 mod vm;

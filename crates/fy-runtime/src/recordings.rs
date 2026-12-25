@@ -12,7 +12,7 @@ impl Vm {
         if self
           .host
           .values()
-          .any(|index| self.globals[*index] == function) =>
+          .any(|index| self.store.globals[*index] == function) =>
       {
         return Ok(None);
       }
@@ -48,7 +48,7 @@ impl Vm {
       .get(&name.into())
       .or_else(|| self.builtins.get(name))?
     {
-      Binding::Global { index, .. } => Some(self.globals[*index]),
+      Binding::Global { index, .. } => Some(self.store.globals[*index]),
       Binding::Host | Binding::Macro(_) | Binding::Module(_) => None,
       Binding::Structure(index) => Some(Value::structure(*index)),
     }
@@ -136,7 +136,7 @@ impl Vm {
     }
 
     let functions = self.host.iter().filter(|(_, index)| {
-      matches!(self.globals[**index].unpack(), Unpacked::Function(_))
+      matches!(self.store.globals[**index].unpack(), Unpacked::Function(_))
     });
 
     for (name, _) in functions {
@@ -164,16 +164,16 @@ impl Vm {
     let loans = self
       .loans
       .iter()
-      .map(|loan| (self.name(loan.name).into(), loan.class.index()))
+      .map(|loan| (self.store.name(loan.name).into(), loan.class.index()))
       .collect();
 
-    let memory = self.memory.checked_mul(size_of::<u64>());
+    let memory = self.store.memory.checked_mul(size_of::<u64>());
 
     let Tape::Record(recorder) = &mut self.tape else {
       return Ok(());
     };
 
-    recorder.limits(self.meter.fuel.get(), memory)?;
+    recorder.limits(self.store.meter.fuel.get(), memory)?;
     recorder.loans(loans)?;
     recorder.record(entry)
   }
@@ -184,7 +184,7 @@ impl Vm {
     for (name, class) in loans {
       self.slot(&name)?;
 
-      let name = self.intern(&name);
+      let name = self.store.intern(&name);
 
       self.loans.push(Loan {
         class: ClassId::new(class),
@@ -230,7 +230,7 @@ impl Vm {
   }
 
   pub(crate) fn slot(&mut self, name: &str) -> Result<Value> {
-    let index = self.intern(name);
+    let index = self.store.intern(name);
 
     let slot = Value::slot(index);
 
@@ -239,7 +239,8 @@ impl Vm {
       error::AlreadyLent { name },
     }
 
-    if self.host.get(name).map(|index| self.globals[*index]) != Some(slot) {
+    if self.host.get(name).map(|index| self.store.globals[*index]) != Some(slot)
+    {
       self.define(name, slot)?;
     }
 
@@ -644,13 +645,13 @@ bar
             Literal::String("a".into()),
             Literal::Float(f64::NAN),
           )]),
-          Literal::Symbol(scope.vm.intern("b")),
+          Literal::Symbol(scope.vm.store.intern("b")),
           Literal::Boolean(true),
           Literal::Integer(i64::MAX),
           Literal::List(Vec::new()),
         ]);
 
-        let value = scope.vm.literal(&literal);
+        let value = scope.vm.store.literal(&literal);
 
         Ok(scope.push(value))
       })

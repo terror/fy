@@ -10,15 +10,15 @@ impl Vm {
     iter::once((innermost, frame))
       .chain(self.frames.iter().enumerate().rev())
       .filter(|(_, frame)| {
-        self.prototypes[frame.prototype].script.origin != Origin::Prelude
+        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
       })
       .take(Self::MAX_SHOWN)
       .map(|(index, frame)| {
-        let prototype = &self.prototypes[frame.prototype];
+        let prototype = &self.store.prototypes[frame.prototype];
 
         let script = &prototype.script;
 
-        let function = self.roots[frame.base - 1];
+        let function = self.store.roots[frame.base - 1];
 
         let position =
           prototype.spans[frame.position.previous()].position(&script.text);
@@ -26,7 +26,7 @@ impl Vm {
         Call {
           frame: *frame,
           function: prototype.name.clone(),
-          global: self.globals.position(|value| *value == function),
+          global: self.store.globals.position(|value| *value == function),
           index,
           name: script.name.clone(),
           position,
@@ -44,8 +44,8 @@ impl Vm {
   }
 
   fn finish(&mut self, call: &Call, value: Value, depth: usize) -> Resumption {
-    self.roots.truncate(call.frame.base - 1);
-    self.roots.push(value);
+    self.store.roots.truncate(call.frame.base - 1);
+    self.store.roots.push(value);
     self.frames.truncate(call.index);
 
     if self.frames.len() == depth {
@@ -83,7 +83,7 @@ impl Vm {
       || error.is_fatal()
       || matches!(error, Error::Syntax { .. })
       || self.frames.len() + Self::MARGIN > Self::MAX_FRAMES
-      || self.roots.len() + Self::MARGIN > Self::MAX_ROOTS
+      || self.store.roots.len() + Self::MARGIN > Self::MAX_ROOTS
     {
       return Resumption::Abort;
     }
@@ -112,7 +112,7 @@ impl Vm {
           .and_then(|call| self.retry(call, depth)),
         Restart::Return(index, root) => Self::restartable(&calls, index)
           .and_then(|call| {
-            let value = self.unroot(&root)?;
+            let value = self.store.unroot(&root)?;
 
             Ok(self.finish(call, value, depth))
           }),
@@ -128,17 +128,17 @@ impl Vm {
   pub(crate) fn read(&self, place: Place) -> Value {
     let value = match place {
       Place::Capture { capture, closure } => {
-        match self.heap.get(self.roots[closure].address()) {
+        match self.store.heap.get(self.store.roots[closure].address()) {
           Object::Closure { captures, .. } => captures[capture.index()],
           _ => unreachable!("functions that capture are closures"),
         }
       }
-      Place::Root(index) => self.roots[index],
+      Place::Root(index) => self.store.roots[index],
     };
 
     match value.unpack() {
       Unpacked::Object(address)
-        if let Object::Cell(value) = self.heap.get(address) =>
+        if let Object::Cell(value) = self.store.heap.get(address) =>
       {
         value
       }
@@ -158,9 +158,9 @@ impl Vm {
       base, prototype, ..
     } = call.frame;
 
-    let prototype = &self.prototypes[prototype];
+    let prototype = &self.store.prototypes[prototype];
 
-    let inputs = self.inputs.get(base).unwrap();
+    let inputs = self.store.inputs.get(base).unwrap();
 
     let (arguments, values): (Vec<Argument>, Vec<Value>) =
       iter::repeat_n(Argument::Positional, prototype.positional)
@@ -175,14 +175,14 @@ impl Vm {
         .filter(|(_, value)| *value != Value::UNDEFINED)
         .unzip();
 
-    let function = call
-      .global
-      .map_or(self.roots[base - 1], |global| self.globals[global]);
+    let function = call.global.map_or(self.store.roots[base - 1], |global| {
+      self.store.globals[global]
+    });
 
-    let height = self.roots.len();
+    let height = self.store.roots.len();
 
-    self.roots.push(function);
-    self.roots.extend(values);
+    self.store.roots.push(function);
+    self.store.roots.extend(values);
 
     let shape = CallShape {
       arguments,
@@ -191,11 +191,11 @@ impl Vm {
 
     match self.prepare(height + 1, Some(&shape), Some(base)) {
       Err(error) => {
-        self.roots.truncate(height);
+        self.store.roots.truncate(height);
         Err(error)
       }
       Ok(None) => {
-        let value = self.pop();
+        let value = self.store.pop();
         Ok(self.finish(call, value, depth))
       }
       Ok(Some(frame)) => {
@@ -206,7 +206,7 @@ impl Vm {
   }
 
   fn variables(&self, frame: &Frame) -> Vec<Variable> {
-    let prototype = &self.prototypes[frame.prototype];
+    let prototype = &self.store.prototypes[frame.prototype];
 
     let position = frame.position.previous().index();
 
@@ -241,9 +241,9 @@ impl Vm {
         let value = self.read(place);
 
         (value != Value::UNDEFINED).then(|| Variable {
-          name: self.name(name).into(),
+          name: self.store.name(name).into(),
           place,
-          value: self.excerpt(value, true),
+          value: self.store.excerpt(value, true),
         })
       })
       .collect::<Vec<Variable>>();
@@ -295,7 +295,7 @@ mod tests {
     });
 
     assert!(vm.frames.is_empty());
-    assert_eq!(vm.roots, []);
+    assert_eq!(vm.store.roots, []);
 
     result.map_err(|error| error.to_string())
   }

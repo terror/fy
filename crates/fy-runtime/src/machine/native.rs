@@ -14,7 +14,7 @@ impl Host for Native<'_> {
     window: &[u64],
     [left, right]: [u64; 2],
   ) -> Option<u64> {
-    let instruction = self.vm.prototypes[prototype].code[address];
+    let instruction = self.vm.store.prototypes[prototype].code[address];
 
     self
       .vm
@@ -28,16 +28,16 @@ impl Host for Native<'_> {
   }
 
   fn registers(&mut self) -> Registers<'_, Value> {
-    let (base, heap) = self.vm.heap.words();
+    let (base, heap) = self.vm.store.heap.words();
 
     Registers {
       base,
-      constants: self.vm.constants.iter().as_slice(),
+      constants: self.vm.store.constants.iter().as_slice(),
       frames: &mut self.vm.frames,
       frames_limit: Vm::MAX_FRAMES,
-      globals: self.vm.globals.iter_mut().into_slice(),
+      globals: self.vm.store.globals.iter_mut().into_slice(),
       heap,
-      roots: &mut self.vm.roots,
+      roots: &mut self.vm.store.roots,
       roots_limit: Vm::MAX_ROOTS,
     }
   }
@@ -56,7 +56,7 @@ impl Vm {
     let id = frame.prototype;
 
     if self.tier.heat::<Native>(id, Value::LAYOUT) {
-      let prototype = self.prototypes[id].clone();
+      let prototype = self.store.prototypes[id].clone();
 
       if self.tier.accepts(&prototype) {
         let heights = fy_compiler::heights(self, &prototype).unwrap();
@@ -65,7 +65,7 @@ impl Vm {
           id,
           &prototype,
           &heights,
-          self.constants.iter().as_slice(),
+          self.store.constants.iter().as_slice(),
         );
       }
     }
@@ -90,12 +90,6 @@ impl Vm {
     }
   }
 
-  fn try_allocate(&mut self, object: Object) -> Option<Value> {
-    let size = Header::from(object).size();
-
-    (!self.heap.is_full(size)).then(|| self.heap.allocate(object))
-  }
-
   fn try_leaf(
     &mut self,
     instruction: Instruction,
@@ -105,15 +99,15 @@ impl Vm {
   ) -> Option<Value> {
     match instruction {
       Instruction::Access(name) => {
-        if self.kind(left) == Kind::Host {
+        if self.store.kind(left) == Kind::Host {
           None
         } else {
-          self.access(left, name).ok()
+          self.store.access(left, name).ok()
         }
       }
       Instruction::Binary { operator, .. }
       | Instruction::JumpUnless { operator, .. } => {
-        if self.heap.is_full(Header::Integer.size()) {
+        if self.store.heap.is_full(Header::Integer.size()) {
           match operator {
             Operator::Equal
             | Operator::Greater
@@ -129,54 +123,56 @@ impl Vm {
           }
         }
 
-        self.binary(operator, left, right).ok()
+        self.store.binary(operator, left, right).ok()
       }
-      Instruction::Cell(_) => self.try_allocate(Object::Cell(left)),
+      Instruction::Cell(_) => self.store.try_allocate(Object::Cell(left)),
       Instruction::Closure(id) => {
         let (closure, locals) = window.split_first().unwrap();
 
-        let prototype = self.prototypes[id].clone();
+        let prototype = self.store.prototypes[id].clone();
 
-        let captures = self.captures(&prototype, *closure, locals);
+        let captures = self.store.captures(&prototype, *closure, locals);
 
-        self.try_allocate(Object::Closure {
+        self.store.try_allocate(Object::Closure {
           captures: &captures,
           prototype: id,
         })
       }
       Instruction::Instance(structure) => {
-        let count = self.structures[structure].fields.len();
+        let count = self.store.structures[structure].fields.len();
 
-        self.try_allocate(Object::Instance {
+        self.store.try_allocate(Object::Instance {
           fields: &window[window.len() - count..],
           structure,
         })
       }
       Instruction::Intrinsic { intrinsic, .. } => {
-        if self.heap.is_full(Header::Pair.size()) {
+        if self.store.heap.is_full(Header::Pair.size()) {
           return None;
         }
 
-        self.intrinsic(intrinsic, left, right).ok()
+        self.store.intrinsic(intrinsic, left, right).ok()
       }
       Instruction::IsList => {
-        Some(Value::boolean(self.kind(left) == Kind::List))
+        Some(Value::boolean(self.store.kind(left) == Kind::List))
       }
-      Instruction::IsMap => Some(Value::boolean(self.kind(left) == Kind::Map)),
+      Instruction::IsMap => {
+        Some(Value::boolean(self.store.kind(left) == Kind::Map))
+      }
       Instruction::List(count) => {
-        if self.heap.is_full(count * Header::Pair.size()) {
+        if self.store.heap.is_full(count * Header::Pair.size()) {
           return None;
         }
 
-        Some(self.list(&window[window.len() - count..]))
+        Some(self.store.list(&window[window.len() - count..]))
       }
       Instruction::StoreCapture(_) | Instruction::StoreCell(_) => {
-        self.heap.set_cell(left.address(), right);
+        self.store.heap.set_cell(left.address(), right);
 
         Some(Value::NIL)
       }
       Instruction::Test(structure) => {
-        Some(Value::boolean(self.is_instance(left, structure)))
+        Some(Value::boolean(self.store.is_instance(left, structure)))
       }
       _ => unreachable!("{instruction:?} is not a leaf"),
     }
@@ -291,6 +287,7 @@ mod tests {
       assert_eq!(value, 2 * count);
 
       let foo = vm
+        .store
         .prototypes
         .position(|prototype| prototype.name == "foo")
         .unwrap();

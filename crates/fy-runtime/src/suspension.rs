@@ -14,9 +14,9 @@ impl Suspension {
   pub(crate) fn swap(vm: &mut Vm, state: &mut Self) {
     mem::swap(&mut vm.busy, &mut state.busy);
     mem::swap(&mut vm.caught, &mut state.caught);
-    mem::swap(&mut vm.meter.fuel, &mut state.fuel);
+    mem::swap(&mut vm.store.meter.fuel, &mut state.fuel);
     mem::swap(&mut vm.handlers, &mut state.handlers);
     mem::swap(&mut vm.tape, &mut state.tape);
-    mem::swap(&mut vm.meter.work, &mut state.work);
+    mem::swap(&mut vm.store.meter.work, &mut state.work);
   }
 }

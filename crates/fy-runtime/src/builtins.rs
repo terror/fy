@@ -12,8 +12,11 @@ impl Vm {
   ) {
     let index = self.global(name);
 
-    self.globals[index] = Value::function(
-      self.functions.push((name.into(), Native::new(function))),
+    self.store.globals[index] = Value::function(
+      self
+        .store
+        .functions
+        .push((name.into(), Native::new(function))),
     );
 
     self.builtins.insert(
@@ -99,7 +102,7 @@ impl Vm {
           },
         }
 
-        scope.vm.reserve(Header::Pair.size())?;
+        scope.vm.store.reserve(Header::Pair.size())?;
 
         let mut values =
           arguments.iter().map(|argument| scope.resolve(*argument));
@@ -108,7 +111,7 @@ impl Vm {
 
         let right = values.next().unwrap_or(Value::NIL);
 
-        let value = scope.vm.intrinsic(intrinsic, left, right)?;
+        let value = scope.vm.store.intrinsic(intrinsic, left, right)?;
 
         Ok(scope.push(value))
       });
@@ -146,19 +149,20 @@ impl Vm {
 
       let vm = &scope.vm;
 
-      let contains = match vm.kind(collection) {
-        Kind::Map => vm.map_get(collection, item)?.is_some(),
+      let contains = match vm.store.kind(collection) {
+        Kind::Map => vm.store.map_get(collection, item)?.is_some(),
         Kind::String => {
           let item = vm
+            .store
             .string_value(item)
-            .ok_or_else(|| vm.kind_error(Kind::String, item))?;
+            .ok_or_else(|| vm.store.kind_error(Kind::String, item))?;
 
-          vm.string_value(collection).unwrap().contains(item)
+          vm.store.string_value(collection).unwrap().contains(item)
         }
-        _ => {
-          Vm::position(vm.items(collection)?, |value| vm.equal(value, item))?
-            .is_some()
-        }
+        _ => Store::position(vm.store.items(collection)?, |value| {
+          vm.store.equal(value, item)
+        })?
+        .is_some(),
       };
 
       scope.value(contains)
@@ -167,18 +171,19 @@ impl Vm {
     self.builtin("entries", |scope, arguments| {
       let [map] = crate::arguments(arguments)?;
 
-      let count = scope.vm.map_entries(scope.resolve(map))?.len() / 2;
+      let count = scope.vm.store.map_entries(scope.resolve(map))?.len() / 2;
 
-      scope.vm.reserve(3 * count * Header::Pair.size())?;
+      scope.vm.store.reserve(3 * count * Header::Pair.size())?;
 
-      let entries = scope.vm.map_entries(scope.resolve(map))?.into_owned();
+      let entries =
+        scope.vm.store.map_entries(scope.resolve(map))?.into_owned();
 
       let entries = entries
         .chunks(2)
-        .map(|entry| scope.vm.list(entry))
+        .map(|entry| scope.vm.store.list(entry))
         .collect::<Vec<Value>>();
 
-      let list = scope.vm.list(&entries);
+      let list = scope.vm.store.list(&entries);
 
       Ok(scope.push(list))
     });
@@ -200,14 +205,14 @@ impl Vm {
 
       let key = scope.resolve(key);
 
-      let value = scope.vm.lookup(scope.resolve(collection), key)?;
+      let value = scope.vm.store.lookup(scope.resolve(collection), key)?;
 
       match (value, default) {
         (Some(value), _) => Ok(scope.push(value)),
         (None, Some(default)) => Ok(default),
         (None, None) => Err(
           error::MissingKey {
-            key: scope.vm.excerpt(key, false),
+            key: scope.vm.store.excerpt(key, false),
           }
           .build(),
         ),
@@ -223,11 +228,11 @@ impl Vm {
     self.builtin("put", |scope, arguments| {
       let [map, key, value] = crate::arguments(arguments)?;
 
-      scope.vm.map_kind(scope.resolve(map))?;
+      scope.vm.store.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(Self::MAP_WORDS)?;
+      scope.vm.store.reserve(Store::MAP_WORDS)?;
 
-      let map = scope.vm.map_put(
+      let map = scope.vm.store.map_put(
         scope.resolve(map),
         scope.resolve(key),
         scope.resolve(value),
@@ -239,12 +244,13 @@ impl Vm {
     self.builtin("remove", |scope, arguments| {
       let [map, key] = crate::arguments(arguments)?;
 
-      scope.vm.map_kind(scope.resolve(map))?;
+      scope.vm.store.map_kind(scope.resolve(map))?;
 
-      scope.vm.reserve(Self::MAP_WORDS)?;
+      scope.vm.store.reserve(Store::MAP_WORDS)?;
 
       let map = scope
         .vm
+        .store
         .map_remove(scope.resolve(map), scope.resolve(key))?;
 
       Ok(scope.push(map))
@@ -253,15 +259,15 @@ impl Vm {
     self.builtin("reverse", |scope, arguments| {
       let [list] = crate::arguments(arguments)?;
 
-      let count = scope.vm.matched_items(scope.resolve(list))?.len();
+      let count = scope.vm.store.matched_items(scope.resolve(list))?.len();
 
-      scope.vm.reserve(count * Header::Pair.size())?;
+      scope.vm.store.reserve(count * Header::Pair.size())?;
 
-      let mut items = scope.vm.items(scope.resolve(list))?;
+      let mut items = scope.vm.store.items(scope.resolve(list))?;
 
       items.reverse();
 
-      let list = scope.vm.list(&items);
+      let list = scope.vm.store.list(&items);
 
       Ok(scope.push(list))
     });
@@ -269,25 +275,27 @@ impl Vm {
     self.builtin("sort-items", |scope, arguments| {
       let [keys, items] = crate::arguments(arguments)?;
 
-      let count = scope.vm.matched_items(scope.resolve(items))?.len();
+      let count = scope.vm.store.matched_items(scope.resolve(items))?.len();
 
-      scope.vm.reserve(count * Header::Pair.size())?;
+      scope.vm.store.reserve(count * Header::Pair.size())?;
 
       let entries = scope
         .vm
+        .store
         .items(scope.resolve(keys))?
         .into_iter()
-        .zip(scope.vm.items(scope.resolve(items))?)
+        .zip(scope.vm.store.items(scope.resolve(items))?)
         .collect::<Vec<(Value, Value)>>();
 
       let items = scope
         .vm
+        .store
         .sort(entries)?
         .into_iter()
         .map(|(_, item)| item)
         .collect::<Vec<Value>>();
 
-      let list = scope.vm.list(&items);
+      let list = scope.vm.store.list(&items);
 
       Ok(scope.push(list))
     });
@@ -311,7 +319,7 @@ impl Vm {
         for pair in arguments.windows(2) {
           let (left, right) = (scope.resolve(pair[0]), scope.resolve(pair[1]));
 
-          if scope.vm.binary(operator, left, right)? == Value::FALSE {
+          if scope.vm.store.binary(operator, left, right)? == Value::FALSE {
             return scope.value(false);
           }
         }
@@ -334,7 +342,7 @@ impl Vm {
         for argument in arguments {
           let (left, right) = (scope.resolve(total), scope.resolve(*argument));
 
-          let value = scope.vm.binary(operator, left, right)?;
+          let value = scope.vm.store.binary(operator, left, right)?;
 
           scope.replace(total, value);
         }
@@ -367,7 +375,7 @@ impl Vm {
         for argument in arguments {
           let (left, right) = (scope.resolve(total), scope.resolve(*argument));
 
-          let value = scope.vm.binary(operator, left, right)?;
+          let value = scope.vm.store.binary(operator, left, right)?;
 
           scope.replace(total, value);
         }
@@ -400,7 +408,7 @@ impl Vm {
 
         let (left, right) = (scope.resolve(left), scope.resolve(right));
 
-        let value = scope.vm.binary(operator, left, right)?;
+        let value = scope.vm.store.binary(operator, left, right)?;
 
         Ok(scope.push(value))
       });
@@ -439,9 +447,9 @@ impl Vm {
 
       let separator = scope.extract::<String>(separator)?;
 
-      let items = scope.vm.items(scope.resolve(list))?;
+      let items = scope.vm.store.items(scope.resolve(list))?;
 
-      let text = scope.vm.join(&items, &separator)?;
+      let text = scope.vm.store.join(&items, &separator)?;
 
       scope.value(text)
     });
@@ -457,7 +465,7 @@ impl Vm {
 
       let length = text.matches(&from).count().saturating_mul(to.len());
 
-      scope.vm.reserve(length / size_of::<u64>())?;
+      scope.vm.store.reserve(length / size_of::<u64>())?;
 
       scope.value(text.replace(&from, &to))
     });
@@ -499,7 +507,7 @@ impl Vm {
 
       let name = scope.extract::<String>(name)?;
 
-      let name = scope.vm.intern(&name);
+      let name = scope.vm.store.intern(&name);
 
       Ok(scope.push(Value::symbol(name)))
     });

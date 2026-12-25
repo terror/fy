@@ -6,36 +6,22 @@ pub struct Vm {
   pub(crate) busy: bool,
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) classes: Table<ClassId, Rc<Class>>,
-  pub(crate) constants: Table<ConstantId, Value>,
   pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
-  pub(crate) functions: Table<FunctionId, (String, Native)>,
   pub(crate) global_names: Table<GlobalId, NameId>,
-  pub(crate) globals: Table<GlobalId, Value>,
   pub(crate) handlers: Vec<Handler>,
-  pub(crate) hasher: RandomState,
-  pub(crate) heap: Heap,
   pub(crate) host: BTreeMap<String, GlobalId>,
-  pub(crate) id: u64,
   pub(crate) input: Box<dyn BufRead>,
-  pub(crate) inputs: Inputs,
-  pub(crate) interned: usize,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
-  pub(crate) memory: usize,
-  pub(crate) meter: Meter,
   pub(crate) metered: bool,
   pub(crate) modules: BTreeMap<String, ModuleState>,
   pub(crate) monitor: Option<Rc<dyn Monitor>>,
-  pub(crate) names: IndexSet<String>,
   pub(crate) origins: Vec<Origin>,
   pub(crate) output: Box<dyn Write>,
-  pub(crate) persistent: Vec<Weak<Cell<Value>>>,
-  pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
-  pub(crate) roots: Vec<Value>,
-  pub(crate) structures: Table<StructureId, Structure>,
+  pub(crate) store: Store,
   pub(crate) tape: Tape,
   pub(crate) ticks: u64,
   #[cfg(feature = "jit")]
@@ -53,13 +39,13 @@ impl Vm {
   pub(crate) const ERROR: StructureId = StructureId::FIRST;
 
   pub fn attach(&mut self, monitor: impl Monitor + 'static) {
-    self.inputs = Inputs::default();
+    self.store.inputs = Inputs::default();
     self.monitor = Some(Rc::new(monitor));
     self.meter();
   }
 
   pub(crate) fn checkpoint(&mut self) -> Result {
-    self.meter.check_interrupt()?;
+    self.store.meter.check_interrupt()?;
 
     self.poll();
 
@@ -70,13 +56,6 @@ impl Vm {
     self.classes.position(|class| class.type_id == Some(id))
   }
 
-  pub(crate) fn collect(&mut self, words: usize) {
-    if !self.heap.is_full(words) {
-      return;
-    }
-
-    self.sweep(self.heap.next(), words);
-  }
   pub(crate) fn compile(
     &mut self,
     name: &str,
@@ -147,7 +126,7 @@ impl Vm {
 
     let index = self.global(name);
 
-    self.globals[index] = value;
+    self.store.globals[index] = value;
 
     self.host.insert(name.into(), index);
 
@@ -155,13 +134,13 @@ impl Vm {
   }
 
   pub fn detach(&mut self) {
-    self.inputs = Inputs::default();
+    self.store.inputs = Inputs::default();
     self.monitor = None;
     self.meter();
   }
 
   pub fn fuel(&mut self, fuel: Option<u64>) {
-    self.meter.fuel.set(fuel);
+    self.store.meter.fuel.set(fuel);
     self.meter();
   }
 
@@ -180,16 +159,16 @@ impl Vm {
   }
 
   pub(crate) fn load_prelude(&mut self) {
-    if !self.structures.is_empty() {
+    if !self.store.structures.is_empty() {
       return;
     }
 
     let state = (Cell::new(None), BTreeMap::new(), usize::MAX, false);
 
     let guard = Guard::new(self, state, |vm, (fuel, host, memory, metered)| {
-      mem::swap(&mut vm.meter.fuel, fuel);
+      mem::swap(&mut vm.store.meter.fuel, fuel);
       mem::swap(&mut vm.host, host);
-      mem::swap(&mut vm.memory, memory);
+      mem::swap(&mut vm.store.memory, memory);
       mem::swap(&mut vm.metered, metered);
     });
 
@@ -211,7 +190,7 @@ impl Vm {
 
     vm.execute(prototype, &[]).unwrap();
 
-    vm.roots.pop();
+    vm.store.roots.pop();
 
     vm.builtins.extend(namespace.bindings.into_iter().map(
       |(name, binding)| {
@@ -235,13 +214,14 @@ impl Vm {
   }
 
   pub fn memory(&mut self, bytes: Option<usize>) {
-    self.memory = bytes.map_or(usize::MAX, |bytes| bytes / size_of::<u64>());
-    self.heap.limit(self.memory);
+    self.store.memory =
+      bytes.map_or(usize::MAX, |bytes| bytes / size_of::<u64>());
+    self.store.heap.limit(self.store.memory);
   }
 
   pub(crate) fn meter(&mut self) {
-    self.metered = self.meter.fuel.get().is_some()
-      || self.meter.interrupt.is_some()
+    self.metered = self.store.meter.fuel.get().is_some()
+      || self.store.meter.interrupt.is_some()
       || self.monitor.is_some();
   }
 
@@ -268,9 +248,9 @@ impl Vm {
     ) -> Result<Handle<'scope>>
     + 'static,
   ) -> Result {
-    self.define(name, Value::function(self.functions.next()))?;
+    self.define(name, Value::function(self.store.functions.next()))?;
 
-    self.functions.push((
+    self.store.functions.push((
       name.into(),
       Native::new(move |scope, arguments| {
         scope.host(|scope| function(scope, arguments))
@@ -322,42 +302,6 @@ impl Vm {
     Ok(())
   }
 
-  pub(crate) fn reserve(&mut self, words: usize) -> Result {
-    ensure!(words <= self.memory, error::OutOfMemory);
-
-    if !self.heap.is_full(words) {
-      return Ok(());
-    }
-
-    self.collect(words);
-
-    let other = self.roots.len() + self.interned + words;
-
-    if self.heap.size() + other <= self.memory {
-      return Ok(());
-    }
-
-    if self.heap.is_bloated() || self.heap.live() + other > self.memory {
-      self.sweep(Collection::Major, words);
-    }
-
-    if self.heap.live() + other > self.memory {
-      self.heap.shrink();
-
-      return Err(error::OutOfMemory.build());
-    }
-
-    Ok(())
-  }
-
-  pub(crate) fn root(&mut self, value: Value) -> Root {
-    let value = Rc::new(Cell::new(value));
-
-    self.persistent.push(Rc::downgrade(&value));
-
-    Root { value, vm: self.id }
-  }
-
   pub fn scope<'env, T>(
     &mut self,
     f: impl for<'scope> FnOnce(&mut Scope<'scope, 'env>) -> T,
@@ -365,7 +309,7 @@ impl Vm {
     f(&mut Scope {
       environment: PhantomData,
       loans: self.loans.len(),
-      roots: self.roots.len(),
+      roots: self.store.roots.len(),
       vm: self,
     })
   }
@@ -378,44 +322,7 @@ impl Vm {
     })
   }
 
-  fn sweep(&mut self, collection: Collection, words: usize) {
-    let cells = self
-      .persistent
-      .iter()
-      .filter_map(Weak::upgrade)
-      .collect::<Vec<Rc<Cell<Value>>>>();
-
-    let mut values =
-      cells.iter().map(|cell| cell.get()).collect::<Vec<Value>>();
-
-    self.heap.collect(
-      collection,
-      self
-        .roots
-        .iter_mut()
-        .chain(self.constants.iter_mut())
-        .chain(self.globals.iter_mut())
-        .chain(self.inputs.iter_mut())
-        .chain(&mut values),
-      words,
-    );
-
-    for (cell, value) in cells.iter().zip(values) {
-      cell.set(value);
-    }
-
-    self.persistent = cells.iter().map(Rc::downgrade).collect();
-  }
-
-  pub(crate) fn unroot(&self, root: &Root) -> Result<Value> {
-    ensure!(root.vm == self.id, error::ForeignRoot);
-
-    Ok(root.value.get())
-  }
-
   pub fn with_config(config: Config) -> Self {
-    static ID: AtomicU64 = AtomicU64::new(0);
-
     #[cfg_attr(not(feature = "jit"), expect(unused_variables))]
     let Config {
       nursery,
@@ -429,36 +336,22 @@ impl Vm {
       busy: false,
       caught: None,
       classes: Table::default(),
-      constants: Table::default(),
       definitions: BTreeMap::new(),
       depth: 0,
       frames: Vec::new(),
-      functions: Table::default(),
       global_names: Table::default(),
-      globals: Table::default(),
       handlers: Vec::new(),
-      hasher: RandomState::new(),
-      heap: Heap::new(stress, nursery),
       host: BTreeMap::new(),
-      id: ID.fetch_add(1, atomic::Ordering::Relaxed),
       input: Box::new(io::empty()),
-      inputs: Inputs::default(),
-      interned: 0,
       loader: None,
       loans: Vec::new(),
       main: Namespace::default(),
-      memory: usize::MAX,
-      meter: Meter::default(),
       metered: false,
       modules: BTreeMap::new(),
       monitor: None,
-      names: IndexSet::new(),
       origins: Vec::new(),
       output: Box::new(io::stdout()),
-      persistent: Vec::new(),
-      prototypes: Table::default(),
-      roots: Vec::new(),
-      structures: Table::default(),
+      store: Store::new(stress, nursery),
       tape: Tape::Off,
       ticks: 0,
       #[cfg(feature = "jit")]

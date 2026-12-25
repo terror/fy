@@ -22,35 +22,35 @@ impl Environment for Vm {
   type Error = Error;
 
   fn add_structure(&mut self, structure: Structure) -> StructureId {
-    self.structures.push(structure)
+    self.store.structures.push(structure)
   }
 
   fn constant(&mut self, literal: &Literal) -> ConstantId {
-    let value = self.literal(literal);
+    let value = self.store.literal(literal);
 
     if !matches!(value.unpack(), Unpacked::Object(_))
       && let Some(index) =
-        self.constants.position(|constant| *constant == value)
+        self.store.constants.position(|constant| *constant == value)
     {
       return index;
     }
 
-    self.constants.push(value)
+    self.store.constants.push(value)
   }
 
   fn global(&mut self, name: &str) -> GlobalId {
-    let name = self.intern(name);
+    let name = self.store.intern(name);
 
     self.global_names.push(name);
-    self.globals.push(Value::UNDEFINED)
+    self.store.globals.push(Value::UNDEFINED)
   }
 
   fn host(&mut self, name: &str) -> GlobalId {
-    let slot = Value::slot(self.intern(name));
+    let slot = Value::slot(self.store.intern(name));
 
     let index = self.global(name);
 
-    self.globals[index] = slot;
+    self.store.globals[index] = slot;
 
     index
   }
@@ -79,7 +79,7 @@ impl Environment for Vm {
       .and_then(|program| {
         self.remember(&program);
         self.execute(program.prototype, &[])?;
-        self.roots.pop();
+        self.store.roots.pop();
         Ok(program.namespace)
       });
 
@@ -99,13 +99,7 @@ impl Environment for Vm {
   }
 
   fn intern(&mut self, name: &str) -> NameId {
-    if let Some(index) = self.names.get_index_of(name) {
-      return NameId::new(index);
-    }
-
-    self.interned += name.len() / size_of::<u64>() + 1;
-
-    NameId::new(self.names.insert_full(name.into()).0)
+    self.store.intern(name)
   }
 
   fn is_builtin(&self, name: &str) -> bool {
@@ -113,7 +107,7 @@ impl Environment for Vm {
   }
 
   fn is_defined(&self, global: GlobalId) -> bool {
-    self.globals[global] != Value::UNDEFINED
+    self.store.globals[global] != Value::UNDEFINED
   }
 
   fn known(&self) -> Vec<String> {
@@ -134,7 +128,7 @@ impl Environment for Vm {
   }
 
   fn name(&self, name: NameId) -> &str {
-    &self.names[name.index()]
+    self.store.name(name)
   }
 
   fn namespace(&self, module: &str) -> Option<&Namespace> {
@@ -149,12 +143,12 @@ impl Environment for Vm {
   }
 
   fn prototype(&mut self, prototype: Prototype) -> PrototypeId {
-    self.prototypes.push(Rc::new(prototype))
+    self.store.prototypes.push(Rc::new(prototype))
   }
 
   fn resolve(&self, name: &str) -> Option<Binding> {
     if let Some(index) = self.host.get(name) {
-      return Some(match self.globals[*index].unpack() {
+      return Some(match self.store.globals[*index].unpack() {
         Unpacked::Slot(_) => Binding::Host,
         _ => Binding::Global {
           assignable: false,
@@ -171,10 +165,10 @@ impl Environment for Vm {
     structure: StructureId,
     prototype: PrototypeId,
   ) {
-    self.structures[structure].constructor = Some(prototype);
+    self.store.structures[structure].constructor = Some(prototype);
   }
 
   fn structure(&self, structure: StructureId) -> &Structure {
-    &self.structures[structure]
+    &self.store.structures[structure]
   }
 }

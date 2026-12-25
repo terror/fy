@@ -7,7 +7,7 @@ pub trait FromValue: Sized {
 impl FromValue for String {
   fn from_value(handle: Handle, scope: &mut Scope) -> Result<Self> {
     if let Unpacked::Object(address) = scope.resolve(handle).unpack()
-      && let Object::String(string) = scope.vm.heap.get(address)
+      && let Object::String(string) = scope.vm.store.heap.get(address)
     {
       Ok(string.into())
     } else {
@@ -47,7 +47,7 @@ impl FromValue for i64 {
     match scope.resolve(handle).unpack() {
       Unpacked::Integer(value) => Ok(value),
       Unpacked::Object(address)
-        if let Object::Integer(value) = scope.vm.heap.get(address) =>
+        if let Object::Integer(value) = scope.vm.store.heap.get(address) =>
       {
         Ok(value)
       }

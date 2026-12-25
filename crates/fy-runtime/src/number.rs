@@ -93,6 +93,7 @@ impl FromValue for Number {
   fn from_value(handle: Handle, scope: &mut Scope) -> Result<Self> {
     scope
       .vm
+      .store
       .number(scope.resolve(handle))
       .ok_or_else(|| scope.unexpected_kind(Kind::Number, handle))
   }
