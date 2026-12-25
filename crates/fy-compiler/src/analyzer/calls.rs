@@ -18,7 +18,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
           let value = self.label_value(name, *label, value.as_deref())?;
 
-          let name = self.environment.intern(&name.text);
+          let name = self.resolver.environment.intern(&name.text);
 
           Ok((Argument::Label(name), value))
         }
@@ -43,14 +43,14 @@ impl<E: Environment> Analyzer<'_, E> {
       matches!(datum.kind, DatumKind::Pair { .. } | DatumKind::Spread(_))
     });
 
-    if !plain || !self.is_builtin(name) {
+    if !plain || !self.resolver.is_builtin(name) {
       return None;
     }
 
     if let Some(operator) = Operator::from_name(&name.text)
       && (arguments.len() == 2 || arguments.len() > 2 && operator.is_variadic())
     {
-      self.occurrence(name, function.span, false);
+      self.resolver.occurrence(name, function.span, false);
 
       return Some(match arguments {
         [left, right] => ExpressionKind::Binary {
@@ -68,7 +68,7 @@ impl<E: Environment> Analyzer<'_, E> {
     let intrinsic = Intrinsic::from_name(&name.text)
       .filter(|intrinsic| arguments.len() == intrinsic.arity())?;
 
-    self.occurrence(name, function.span, false);
+    self.resolver.occurrence(name, function.span, false);
 
     Some(ExpressionKind::Intrinsic {
       arguments: self.expressions(arguments),
@@ -97,7 +97,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
       return Ok(ExpressionKind::Invoke {
         arguments: self.arguments(arguments)?,
-        name: self.environment.intern(name),
+        name: self.resolver.environment.intern(name),
         object: object.into(),
       });
     }
@@ -167,7 +167,7 @@ impl<E: Environment> Analyzer<'_, E> {
     if let Some(value) = value {
       Ok(self.expression(value))
     } else {
-      self.occurrence(name, label, true);
+      self.resolver.occurrence(name, label, true);
 
       Ok(Expression {
         kind: self.symbol(name, label)?,

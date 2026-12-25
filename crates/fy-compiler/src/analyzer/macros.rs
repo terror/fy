@@ -49,7 +49,7 @@ impl<E: Environment> Analyzer<'_, E> {
       );
     };
 
-    let mark = self.environment.mark(&transformer.origin);
+    let mark = self.resolver.environment.mark(&transformer.origin);
 
     let mut data = Expander {
       budget: &mut self.budget,
@@ -61,7 +61,7 @@ impl<E: Environment> Analyzer<'_, E> {
     let expanded = if data.len() == 1 {
       data.pop().unwrap()
     } else {
-      let mark = self.environment.mark(&Origin::Prelude);
+      let mark = self.resolver.environment.mark(&Origin::Prelude);
 
       let begin = Datum {
         kind: DatumKind::Symbol(Name::from(CoreForm::Begin.name()).mark(mark)),
@@ -104,9 +104,9 @@ impl<E: Environment> Analyzer<'_, E> {
     defined: &mut BTreeSet<Name>,
   ) -> Vec<Statement<'d>> {
     for Statement { datum, .. } in &statements {
-      let names = match self.core(datum) {
+      let names = match self.resolver.core(datum) {
         Some((CoreForm::Define | CoreForm::DefineOnce, [target, ..])) => {
-          Self::target_names(target).unwrap_or_default()
+          target_names(target).unwrap_or_default()
         }
         _ => Names::new(),
       };
@@ -119,7 +119,7 @@ impl<E: Environment> Analyzer<'_, E> {
       .flat_map(|statement| {
         if Self::is_shadowed(&statement.datum, defined)
           || !matches!(
-            self.core(&statement.datum),
+            self.resolver.core(&statement.datum),
             Some((CoreForm::Begin, items)) if !items.is_empty()
           )
         {
@@ -216,7 +216,7 @@ impl<E: Environment> Analyzer<'_, E> {
       _ => return Self::malformed(CoreForm::Macro, target.span),
     };
 
-    if Self::is_capitalized(&name.text) {
+    if is_capitalized(&name.text) {
       return Self::fail(CompileErrorKind::Capitalized, name_span);
     }
 
@@ -234,7 +234,7 @@ impl<E: Environment> Analyzer<'_, E> {
       name_span,
       Transformer {
         name: name.to_string(),
-        origin: self.origin.clone(),
+        origin: self.resolver.origin.clone(),
         rules,
       },
     ))
@@ -245,13 +245,13 @@ impl<E: Environment> Analyzer<'_, E> {
     datum: &Datum,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    match self.core(datum) {
+    match self.resolver.core(datum) {
       Some((CoreForm::Import, items)) => {
         for ((name, span), binding, kind) in self.import(items, datum.span)? {
           match Self::claim(declared, &name, span) {
             Ok(()) => {
-              self.symbol_global(&name, span, kind, None);
-              self.namespace.bindings.insert(name, binding);
+              self.resolver.symbol_global(&name, span, kind, None);
+              self.resolver.namespace.bindings.insert(name, binding);
             }
             Err(error) => self.report(error),
           }
@@ -265,9 +265,12 @@ impl<E: Environment> Analyzer<'_, E> {
 
         let signature = Some(items[0].span);
 
-        self.symbol_global(&name, span, SymbolKind::Macro, signature);
+        self
+          .resolver
+          .symbol_global(&name, span, SymbolKind::Macro, signature);
 
         self
+          .resolver
           .namespace
           .bindings
           .insert(name, Binding::Macro(transformer.into()));
@@ -315,7 +318,7 @@ impl<E: Environment> Analyzer<'_, E> {
         };
 
         let Some(Reference::Binding(Binding::Module(module))) =
-          self.lookup(name)
+          self.resolver.lookup(name)
         else {
           return None;
         };
@@ -323,6 +326,7 @@ impl<E: Environment> Analyzer<'_, E> {
         let field = Name::from(field.as_str());
 
         let transformer = self
+          .resolver
           .environment
           .namespace(&module)
           .filter(|namespace| namespace.exports.contains(&field))
@@ -334,20 +338,22 @@ impl<E: Environment> Analyzer<'_, E> {
             | Binding::Structure(_) => None,
           })?;
 
-        self.occurrence(name, object.span, false);
+        self.resolver.occurrence(name, object.span, false);
 
-        self.member(&module, &field.text, object, head.span);
+        self
+          .resolver
+          .member(&module, &field.text, object, head.span);
 
         Some(transformer)
       }
       DatumKind::Symbol(name) => {
         let Some(Reference::Binding(Binding::Macro(transformer))) =
-          self.lookup(name)
+          self.resolver.lookup(name)
         else {
           return None;
         };
 
-        self.occurrence(name, head.span, false);
+        self.resolver.occurrence(name, head.span, false);
 
         Some(transformer)
       }

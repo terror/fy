@@ -7,18 +7,18 @@ impl<E: Environment> Analyzer<'_, E> {
         return Self::malformed(CoreForm::Export, datum.span);
       };
 
-      let Some(binding) = self.namespace.bindings.get(name) else {
-        return Self::fail(self.undefined(name), datum.span);
+      let Some(binding) = self.resolver.namespace.bindings.get(name) else {
+        return Self::fail(self.resolver.undefined(name), datum.span);
       };
 
       let predicate = matches!(binding, Binding::Structure(_))
         .then(|| name.append("?"))
-        .filter(|name| self.namespace.bindings.contains_key(name));
+        .filter(|name| self.resolver.namespace.bindings.contains_key(name));
 
-      self.occurrence(name, datum.span, false);
+      self.resolver.occurrence(name, datum.span, false);
 
-      self.namespace.exports.insert(name.clone());
-      self.namespace.exports.extend(predicate);
+      self.resolver.namespace.exports.insert(name.clone());
+      self.resolver.namespace.exports.extend(predicate);
     }
 
     Ok(ExpressionKind::Constant(Literal::Nil))
@@ -30,7 +30,8 @@ impl<E: Environment> Analyzer<'_, E> {
     name: &str,
     span: Span,
   ) -> Result<Binding> {
-    let namespace = self.environment.import(module).unwrap_or_default();
+    let namespace =
+      self.resolver.environment.import(module).unwrap_or_default();
 
     if namespace.exports.contains(&name.into()) {
       Ok(Self::imported(&namespace.bindings[&name.into()]))
@@ -95,13 +96,13 @@ impl<E: Environment> Analyzer<'_, E> {
 
       let binding = Binding::Global {
         assignable: false,
-        index: self.environment.host(host),
+        index: self.resolver.environment.host(host),
       };
 
       return Ok(vec![((name, *path_span), binding, SymbolKind::Variable)]);
     }
 
-    let namespace = match self.environment.import(path) {
+    let namespace = match self.resolver.environment.import(path) {
       Ok(namespace) => Some(namespace),
       Err(failure) => {
         self.failures.push((*path_span, failure));
@@ -157,7 +158,7 @@ impl<E: Environment> Analyzer<'_, E> {
           }
           None => Binding::Global {
             assignable: false,
-            index: self.environment.global(&name.text),
+            index: self.resolver.environment.global(&name.text),
           },
         };
 

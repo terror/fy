@@ -23,13 +23,13 @@ impl<E: Environment> Analyzer<'_, E> {
     datum: &Datum,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    let Some((form, items)) = self.core(datum) else {
+    let Some((form, items)) = self.resolver.core(datum) else {
       return Ok(());
     };
 
     let names = match (form, items) {
       (CoreForm::Define | CoreForm::DefineOnce, [target, ..]) => {
-        Self::target_names(target)?
+        target_names(target)?
       }
       (CoreForm::Struct, items) => {
         vec![self.declare_structure(items, datum.span, declared)?]
@@ -39,14 +39,14 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let signature = items
       .first()
-      .filter(|target| Self::is_function(target))
+      .filter(|target| is_function(target))
       .map(|target| target.span);
 
     for (name, span) in names {
       Self::claim(declared, &name, span)?;
 
       if form != CoreForm::Struct {
-        self.symbol_global(
+        self.resolver.symbol_global(
           &name,
           span,
           if signature.is_some() {
@@ -58,19 +58,19 @@ impl<E: Environment> Analyzer<'_, E> {
         );
       }
 
-      let index = match self.namespace.bindings.get(&name) {
+      let index = match self.resolver.namespace.bindings.get(&name) {
         Some(Binding::Global {
           assignable: true,
           index,
         }) => *index,
-        _ => self.environment.global(&name.text),
+        _ => self.resolver.environment.global(&name.text),
       };
 
-      if !self.environment.is_defined(index) {
+      if !self.resolver.environment.is_defined(index) {
         self.pending.insert(name.clone());
       }
 
-      self.namespace.bindings.insert(
+      self.resolver.namespace.bindings.insert(
         name,
         Binding::Global {
           assignable: true,
@@ -90,17 +90,19 @@ impl<E: Environment> Analyzer<'_, E> {
   ) -> Result<ExpressionKind> {
     let (target, value) = self.definition(items, span)?;
 
-    let names = Self::target_names(target)?;
+    let names = target_names(target)?;
 
     let globals = names
       .iter()
-      .map(|(name, _)| match self.namespace.bindings.get(name)? {
-        Binding::Global { index, .. } => Some(*index),
-        Binding::Host
-        | Binding::Macro(_)
-        | Binding::Module(_)
-        | Binding::Structure(_) => None,
-      })
+      .map(
+        |(name, _)| match self.resolver.namespace.bindings.get(name)? {
+          Binding::Global { index, .. } => Some(*index),
+          Binding::Host
+          | Binding::Macro(_)
+          | Binding::Module(_)
+          | Binding::Structure(_) => None,
+        },
+      )
       .collect::<Option<Vec<GlobalId>>>();
 
     let Some(globals) = globals else {
@@ -113,8 +115,7 @@ impl<E: Environment> Analyzer<'_, E> {
       self.pending.remove(name);
     }
 
-    if matches!(target.kind, DatumKind::Symbol(_)) || Self::is_function(target)
-    {
+    if matches!(target.kind, DatumKind::Symbol(_)) || is_function(target) {
       return Ok(ExpressionKind::Define {
         index: globals[0],
         once,
@@ -126,14 +127,16 @@ impl<E: Environment> Analyzer<'_, E> {
       return Self::malformed(CoreForm::DefineOnce, span);
     }
 
-    let symbols = self.index.symbols.next();
+    let symbols = self.resolver.index.symbols.next();
 
-    let variables = self.create(names.clone(), false)?;
+    let variables = self.resolver.create(names.clone(), false, self.scope)?;
 
-    self.index.symbols.truncate(symbols);
+    self.resolver.index.symbols.truncate(symbols);
 
     for (name, variable) in &variables {
-      variable.symbol.set(self.globals.get(name).copied());
+      variable
+        .symbol
+        .set(self.resolver.globals.get(name).copied());
     }
 
     let pattern =
@@ -179,7 +182,7 @@ impl<E: Environment> Analyzer<'_, E> {
     };
 
     if let DatumKind::Form(head) = &target.kind
-      && Self::is_function(target)
+      && is_function(target)
     {
       let DatumKind::Symbol(name) = &head[0].kind else {
         unreachable!("functions are named by symbols");
@@ -211,17 +214,6 @@ impl<E: Environment> Analyzer<'_, E> {
     Ok((target, value))
   }
 
-  pub(super) fn is_function(target: &Datum) -> bool {
-    matches!(
-      &target.kind,
-      DatumKind::Form(items) if matches!(
-        items.first(),
-        Some(Datum { kind: DatumKind::Symbol(name), .. })
-          if !Self::is_capitalized(&name.text)
-      )
-    )
-  }
-
   pub(super) fn record(&mut self, datum: &Datum, expression: &Expression) {
     let ExpressionKind::Define {
       index,
@@ -241,11 +233,11 @@ impl<E: Environment> Analyzer<'_, E> {
       return;
     }
 
-    let Some((_, [target, ..])) = self.core(datum) else {
+    let Some((_, [target, ..])) = self.resolver.core(datum) else {
       return;
     };
 
-    let Ok(names) = Self::target_names(target) else {
+    let Ok(names) = target_names(target) else {
       return;
     };
 
@@ -257,43 +249,5 @@ impl<E: Environment> Analyzer<'_, E> {
         name,
         transformers: self.transformers.clone(),
       }));
-  }
-
-  pub(super) fn target_names(target: &Datum) -> Result<Names> {
-    if let DatumKind::Form(items) = &target.kind
-      && Self::is_function(target)
-    {
-      let mut names = Names::new();
-
-      Self::names(&items[0], &mut names)?;
-
-      if names.is_empty() {
-        return Self::fail(
-          CompileErrorKind::Reserved { word: "_".into() },
-          items[0].span,
-        );
-      }
-
-      return Ok(names);
-    }
-
-    if let DatumKind::Symbol(name) = &target.kind
-      && Self::is_capitalized(&name.text)
-    {
-      return Self::fail(CompileErrorKind::Capitalized, target.span);
-    }
-
-    let mut names = Names::new();
-
-    Self::names(target, &mut names)?;
-
-    if matches!(target.kind, DatumKind::Symbol(_)) && names.is_empty() {
-      return Self::fail(
-        CompileErrorKind::Reserved { word: "_".into() },
-        target.span,
-      );
-    }
-
-    Ok(names)
   }
 }

@@ -236,7 +236,7 @@ impl<E: Environment> Analyzer<'_, E> {
   fn quoted_symbol(&mut self, name: &str, span: Span) -> Expression {
     Expression {
       kind: ExpressionKind::Constant(Literal::Symbol(
-        self.environment.intern(name),
+        self.resolver.environment.intern(name),
       )),
       span,
     }

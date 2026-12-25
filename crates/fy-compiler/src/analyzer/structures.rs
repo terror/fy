@@ -11,19 +11,25 @@ impl<E: Environment> Analyzer<'_, E> {
 
     Self::claim(declared, &name, span)?;
 
-    let index = self.environment.add_structure(structure);
+    let index = self.resolver.environment.add_structure(structure);
 
     self
+      .resolver
       .namespace
       .bindings
       .insert(name.clone(), Binding::Structure(index));
 
-    self.symbol_global(&name, span, SymbolKind::Structure, Some(signature));
+    self.resolver.symbol_global(
+      &name,
+      span,
+      SymbolKind::Structure,
+      Some(signature),
+    );
 
     let predicate = name.append("?");
 
-    if let Some(symbol) = self.globals.get(&name) {
-      self.globals.insert(predicate.clone(), *symbol);
+    if let Some(symbol) = self.resolver.globals.get(&name) {
+      self.resolver.globals.insert(predicate.clone(), *symbol);
     }
 
     Ok((predicate, span))
@@ -39,14 +45,15 @@ impl<E: Environment> Analyzer<'_, E> {
 
     self.pending.remove(&predicate);
 
-    let Binding::Global { index, .. } = self.namespace.bindings[&predicate]
+    let Binding::Global { index, .. } =
+      self.resolver.namespace.bindings[&predicate]
     else {
       unreachable!("predicates are declared with their structs");
     };
 
     let value = Variable::new(
-      self.environment.intern("value"),
-      self.functions.len(),
+      self.resolver.environment.intern("value"),
+      self.resolver.functions.len(),
       false,
     );
 
@@ -101,7 +108,7 @@ impl<E: Environment> Analyzer<'_, E> {
       return Self::malformed(CoreForm::Struct, span);
     };
 
-    if !Self::is_capitalized(&name.text) {
+    if !is_capitalized(&name.text) {
       return Self::fail(CompileErrorKind::StructName, *name_span);
     }
 
@@ -126,7 +133,7 @@ impl<E: Environment> Analyzer<'_, E> {
         _ => return Self::malformed(CoreForm::Struct, item.span),
       };
 
-      if Self::is_capitalized(field) {
+      if is_capitalized(field) {
         return Self::fail(CompileErrorKind::Capitalized, span);
       }
 
@@ -139,7 +146,7 @@ impl<E: Environment> Analyzer<'_, E> {
         );
       }
 
-      let index = self.environment.intern(field);
+      let index = self.resolver.environment.intern(field);
 
       if fields.iter().any(|field| *field == index) {
         return Self::fail(
@@ -182,7 +189,7 @@ impl<E: Environment> Analyzer<'_, E> {
     };
 
     let Some(Binding::Structure(index)) =
-      self.namespace.bindings.get(name).cloned()
+      self.resolver.namespace.bindings.get(name).cloned()
     else {
       return Ok(ExpressionKind::Constant(Literal::Nil));
     };
@@ -205,7 +212,7 @@ impl<E: Environment> Analyzer<'_, E> {
       .iter()
       .filter_map(|variable| variable.symbol.get())
     {
-      self.index.symbols[symbol].kind = SymbolKind::Field;
+      self.resolver.index.symbols[symbol].kind = SymbolKind::Field;
     }
 
     constructor.names = variables[..constructor.positional.len()]

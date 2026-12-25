@@ -7,7 +7,7 @@ use {
   expression::Expression,
   expression_kind::ExpressionKind,
   fragment::{Fragment, Fragments},
-  functions::grow,
+  functions::{grow, is_capitalized, is_function, pattern_names, target_names},
   fy_syntax::{
     Datum, DatumKind, Key, Mark, Module, Name, Note, Prefix, Segment, Span,
   },
@@ -20,6 +20,7 @@ use {
   pattern::Pattern,
   position::Position,
   reference::Reference,
+  resolver::Resolver,
   rule::Rule,
   scopes::Scopes,
   snafu::{OptionExt, Snafu, ensure},
@@ -36,6 +37,7 @@ use {
     slice,
     sync::Arc,
   },
+  template_checker::TemplateChecker,
   term::Term,
   variable::Variable,
   verifier::Verifier,
@@ -44,6 +46,10 @@ use {
 
 #[cfg(test)]
 use test_environment::TestEnvironment;
+
+type Names = Vec<(Name, Span)>;
+
+type Result<T = (), E = CompileError> = std::result::Result<T, E>;
 
 #[macro_use]
 mod macros;
@@ -139,6 +145,7 @@ mod program;
 mod prototype;
 mod reference;
 mod referent;
+mod resolver;
 mod rule;
 mod scopes;
 mod script;
@@ -150,6 +157,7 @@ mod symbol;
 mod symbol_kind;
 mod table;
 mod target;
+mod template_checker;
 mod term;
 #[cfg(test)]
 mod test_environment;

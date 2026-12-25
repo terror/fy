@@ -23,14 +23,14 @@ impl<E: Environment> Analyzer<'_, E> {
         let object = self.accesses(object, fields, target.span);
 
         Ok(ExpressionKind::AssignField {
-          name: self.environment.intern(name),
+          name: self.resolver.environment.intern(name),
           object: object.into(),
           value: value.into(),
         })
       }
       DatumKind::Symbol(name) => {
-        self.occurrence(name, target.span, false);
-        match self.lookup(name) {
+        self.resolver.occurrence(name, target.span, false);
+        match self.resolver.lookup(name) {
           Some(Reference::Binding(Binding::Global {
             assignable: true,
             index,
@@ -45,7 +45,7 @@ impl<E: Environment> Analyzer<'_, E> {
             target.span,
           ),
           Some(Reference::Variable(variable)) => {
-            self.capture(&variable, target.span)?;
+            self.resolver.capture(&variable, target.span)?;
 
             variable.assigned.set(true);
 
@@ -54,7 +54,7 @@ impl<E: Environment> Analyzer<'_, E> {
               variable,
             })
           }
-          None => Self::fail(self.undefined(name), target.span),
+          None => Self::fail(self.resolver.undefined(name), target.span),
         }
       }
       _ => Self::malformed(form, target.span),
@@ -73,16 +73,16 @@ impl<E: Environment> Analyzer<'_, E> {
 
     let names = self.body_names(&statements)?;
 
-    let variables = self.create(names, true)?;
+    let variables = self.resolver.create(names, true, self.scope)?;
 
     for Statement { datum, .. } in &statements {
-      if let Some((CoreForm::Define, [target, ..])) = self.core(datum)
+      if let Some((CoreForm::Define, [target, ..])) = self.resolver.core(datum)
         && let DatumKind::Form(items) = &target.kind
-        && Self::is_function(target)
+        && is_function(target)
         && let DatumKind::Symbol(name) = &items[0].kind
         && let Some(symbol) = variables[name].symbol.get()
       {
-        let symbol = &mut self.index.symbols[symbol];
+        let symbol = &mut self.resolver.index.symbols[symbol];
         symbol.kind = SymbolKind::Function;
         symbol.signature = Some(target.span);
       }
@@ -92,9 +92,11 @@ impl<E: Environment> Analyzer<'_, E> {
       statements
         .iter()
         .map(|Statement { datum, expansion }| {
-          this.expanding(expansion.clone(), |this| match this.core(datum) {
-            Some((CoreForm::Define, items)) => this.local(items, datum.span),
-            _ => Ok(this.expression(datum)),
+          this.expanding(expansion.clone(), |this| {
+            match this.resolver.core(datum) {
+              Some((CoreForm::Define, items)) => this.local(items, datum.span),
+              _ => Ok(this.expression(datum)),
+            }
           })
         })
         .collect::<Result<Vec<Expression>>>()
@@ -118,9 +120,9 @@ impl<E: Environment> Analyzer<'_, E> {
 
     for Statement { datum, expansion } in statements {
       self.expanding(expansion.clone(), |this| {
-        match this.core(datum) {
+        match this.resolver.core(datum) {
           Some((CoreForm::Define, [target, ..])) => {
-            names.extend(Self::target_names(target)?);
+            names.extend(target_names(target)?);
           }
           Some((
             form @ (CoreForm::DefineOnce
@@ -359,7 +361,7 @@ impl<E: Environment> Analyzer<'_, E> {
     span: Span,
   ) -> Result<Lambda> {
     self.isolate(self.scope, |this| {
-      this.functions.push(Vec::new());
+      this.resolver.functions.push(Vec::new());
 
       let mut names = Names::new();
 
@@ -370,13 +372,13 @@ impl<E: Environment> Analyzer<'_, E> {
             label,
             ..
           } => names.push((name.clone(), *label)),
-          _ => Self::names(datum, &mut names)?,
+          _ => pattern_names(datum, &mut names)?,
         }
       }
 
-      let variables = this.create(names, false)?;
+      let variables = this.resolver.create(names, false, this.scope)?;
 
-      this.scopes.push(variables);
+      this.resolver.scopes.push(variables);
 
       let mut positional = Vec::new();
 
@@ -393,17 +395,17 @@ impl<E: Environment> Analyzer<'_, E> {
           } => {
             let default = value.as_deref().map(|value| this.expression(value));
 
-            let variable = this.scopes.last()[name].clone();
+            let variable = this.resolver.scopes.last()[name].clone();
 
             variable.defined.set(true);
 
             if let Some(symbol) = variable.symbol.get() {
-              this.index.symbols[symbol].kind = SymbolKind::Label;
+              this.resolver.index.symbols[symbol].kind = SymbolKind::Label;
             }
 
             labels.push(LabelParameter {
               default,
-              name: this.environment.intern(&name.text),
+              name: this.resolver.environment.intern(&name.text),
               variable,
             });
           }
@@ -423,7 +425,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
       Ok(Lambda {
         body: body.into(),
-        captures: this.functions.pop().unwrap(),
+        captures: this.resolver.functions.pop().unwrap(),
         labels,
         name: name.into(),
         names: Vec::new(),
@@ -451,7 +453,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
           let variables = this.variables(iter::once(name), false)?;
 
-          this.scopes.push(variables);
+          this.resolver.scopes.push(variables);
 
           Ok((this.pattern(name)?, value))
         })
@@ -470,8 +472,8 @@ impl<E: Environment> Analyzer<'_, E> {
     let (target, value) =
       self.isolate(span, |this| this.definition(items, span))?;
 
-    let pattern = if Self::is_function(target) {
-      self.variable_pattern(&Self::target_names(target)?[0].0)
+    let pattern = if is_function(target) {
+      self.variable_pattern(&target_names(target)?[0].0)
     } else {
       self.pattern(target)?
     };
@@ -521,12 +523,16 @@ impl<E: Environment> Analyzer<'_, E> {
       arguments.push(self.expression(value));
     }
 
-    let variables = self.create(vec![(name.clone(), name_span)], true)?;
+    let variables = self.resolver.create(
+      vec![(name.clone(), name_span)],
+      true,
+      self.scope,
+    )?;
 
     let variable = variables[name].clone();
 
     if let Some(symbol) = variable.symbol.get() {
-      self.index.symbols[symbol].kind = SymbolKind::Function;
+      self.resolver.index.symbols[symbol].kind = SymbolKind::Function;
     }
 
     let lambda = self.scoped(variables, |this| {

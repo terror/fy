@@ -4,50 +4,15 @@ impl<E: Environment> Analyzer<'_, E> {
   fn alternative(&mut self, datum: &Datum) -> Result<Pattern> {
     let mut names = Names::new();
 
-    Self::names(datum, &mut names)?;
+    pattern_names(datum, &mut names)?;
 
-    let scope = self.scopes.last();
+    let scope = self.resolver.scopes.last();
 
     for (name, _) in &names {
       scope[name].defined.set(false);
     }
 
     self.pattern(datum)
-  }
-
-  fn alternative_names(
-    items: &[Datum],
-    span: Span,
-    names: &mut Names,
-  ) -> Result {
-    let alternatives = items
-      .iter()
-      .map(|item| {
-        let mut names = Names::new();
-        Self::names(item, &mut names)?;
-        names.sort_by(|(a, _), (b, _)| a.cmp(b));
-        Ok(names)
-      })
-      .collect::<Result<Vec<Names>>>()?;
-
-    let Some((first, rest)) = alternatives.split_first() else {
-      return Ok(());
-    };
-
-    let same = |other: &Names| {
-      first
-        .iter()
-        .map(|(name, _)| name)
-        .eq(other.iter().map(|(name, _)| name))
-    };
-
-    if !rest.iter().all(same) {
-      return Self::fail(CompileErrorKind::OrNames, span);
-    }
-
-    names.extend(first.iter().cloned());
-
-    Ok(())
   }
 
   pub(super) fn arms(
@@ -82,48 +47,13 @@ impl<E: Environment> Analyzer<'_, E> {
       })
   }
 
-  pub(super) fn create(
-    &mut self,
-    names: Names,
-    hoisted: bool,
-  ) -> Result<BTreeMap<Name, Rc<Variable>>> {
-    let mut variables = BTreeMap::new();
-
-    let function = self.functions.len() - 1;
-
-    for (name, span) in names {
-      let variable =
-        Variable::new(self.environment.intern(&name.text), function, hoisted);
-
-      if name.marks.is_empty() {
-        variable.symbol.set(Some(self.index.symbols.push(Symbol {
-          definition: Span::new(span.start, span.start + name.text.len()),
-          exported: false,
-          kind: SymbolKind::Variable,
-          name: name.to_string(),
-          scope: Some(self.scope),
-          signature: None,
-        })));
-      }
-
-      if variables.insert(name.clone(), variable).is_some() {
-        return Self::fail(
-          CompileErrorKind::Duplicate { name: name.text },
-          span,
-        );
-      }
-    }
-
-    Ok(variables)
-  }
-
   fn instance_pattern(
     &mut self,
     index: StructureId,
     items: &[Datum],
     span: Span,
   ) -> Result<Pattern> {
-    let structure = self.environment.structure(index).clone();
+    let structure = self.resolver.environment.structure(index).clone();
 
     let mut fields = Vec::new();
 
@@ -135,7 +65,7 @@ impl<E: Environment> Analyzer<'_, E> {
           return Self::fail(CompileErrorKind::Pattern, item.span);
         };
 
-        let field = self.environment.intern(&name.text);
+        let field = self.resolver.environment.intern(&name.text);
 
         let Some(field) =
           structure.fields.position(|candidate| *candidate == field)
@@ -149,7 +79,7 @@ impl<E: Environment> Analyzer<'_, E> {
                 structure
                   .fields
                   .iter()
-                  .map(|field| self.environment.name(*field).into()),
+                  .map(|field| self.resolver.environment.name(*field).into()),
               ),
             },
             *label,
@@ -181,55 +111,6 @@ impl<E: Environment> Analyzer<'_, E> {
     })
   }
 
-  pub(super) fn names(datum: &Datum, names: &mut Names) -> Result {
-    match &datum.kind {
-      DatumKind::Form(items) => {
-        let Some((head, items)) = items.split_first() else {
-          return Ok(());
-        };
-
-        if head.is_keyword("or") {
-          Self::alternative_names(items, datum.span, names)
-        } else if head.is_keyword("when") {
-          items
-            .first()
-            .map_or(Ok(()), |pattern| Self::names(pattern, names))
-        } else {
-          items.iter().try_for_each(|item| Self::names(item, names))
-        }
-      }
-      DatumKind::List(items) | DatumKind::Map(items) => {
-        items.iter().try_for_each(|item| Self::names(item, names))
-      }
-      DatumKind::Pair { key, label, value } => match (key, value) {
-        (_, Some(value)) => Self::names(value, names),
-        (Key::Symbol(name), None) => {
-          names.push((name.clone(), *label));
-          Ok(())
-        }
-        _ => Ok(()),
-      },
-      DatumKind::Spread(datum) => Self::names(datum, names),
-      DatumKind::Symbol(name) => {
-        if name == "else" {
-          return Self::fail(
-            CompileErrorKind::Reserved {
-              word: name.to_string(),
-            },
-            datum.span,
-          );
-        }
-
-        if name != "_" && !Self::is_capitalized(&name.text) {
-          names.push((name.clone(), datum.span));
-        }
-
-        Ok(())
-      }
-      _ => Ok(()),
-    }
-  }
-
   fn pair_pattern(
     &mut self,
     key: &Key,
@@ -239,7 +120,7 @@ impl<E: Environment> Analyzer<'_, E> {
     match (key, value) {
       (_, Some(value)) => self.pattern(value),
       (Key::Symbol(name), None) => {
-        self.occurrence(name, label, true);
+        self.resolver.occurrence(name, label, true);
 
         Ok(self.variable_pattern(name))
       }
@@ -335,14 +216,14 @@ impl<E: Environment> Analyzer<'_, E> {
         _ => return Self::fail(CompileErrorKind::Pattern, span),
       },
       DatumKind::Symbol(_) if datum.is_keyword("_") => Pattern::Any,
-      DatumKind::Symbol(name) if !Self::is_capitalized(&name.text) => {
-        self.occurrence(name, span, false);
+      DatumKind::Symbol(name) if !is_capitalized(&name.text) => {
+        self.resolver.occurrence(name, span, false);
         self.variable_pattern(name)
       }
       DatumKind::Path { .. } | DatumKind::Symbol(_) => {
         let index = self.pattern_structure(datum)?;
 
-        let structure = self.environment.structure(index);
+        let structure = self.resolver.environment.structure(index);
 
         if !structure.fields.is_empty() {
           return Self::fail(
@@ -372,23 +253,25 @@ impl<E: Environment> Analyzer<'_, E> {
         DatumKind::Symbol(name)
           if fields.len() == 1
             && let Some(Reference::Binding(Binding::Module(module))) =
-              self.lookup(name) =>
+              self.resolver.lookup(name) =>
         {
-          self.occurrence(name, object.span, false);
-          self.member(&module, &fields[0], object, datum.span);
+          self.resolver.occurrence(name, object.span, false);
+          self
+            .resolver
+            .member(&module, &fields[0], object, datum.span);
           self.exported(&module, &fields[0], datum.span)?
         }
         _ => return Self::fail(CompileErrorKind::Pattern, datum.span),
       },
       DatumKind::Symbol(name) => {
-        self.occurrence(name, datum.span, false);
-        match self.lookup(name) {
+        self.resolver.occurrence(name, datum.span, false);
+        match self.resolver.lookup(name) {
           Some(Reference::Binding(binding)) => binding,
           Some(Reference::Variable(_)) => {
             return Self::fail(CompileErrorKind::Pattern, datum.span);
           }
           None => {
-            return Self::fail(self.undefined(name), datum.span);
+            return Self::fail(self.resolver.undefined(name), datum.span);
           }
         }
       }
@@ -423,7 +306,7 @@ impl<E: Environment> Analyzer<'_, E> {
   }
 
   pub(super) fn variable_pattern(&self, name: &Name) -> Pattern {
-    let variable = self.scopes.last()[name].clone();
+    let variable = self.resolver.scopes.last()[name].clone();
 
     variable.defined.set(true);
 
@@ -438,9 +321,9 @@ impl<E: Environment> Analyzer<'_, E> {
     let mut names = Names::new();
 
     for datum in data {
-      Self::names(datum, &mut names)?;
+      pattern_names(datum, &mut names)?;
     }
 
-    self.create(names, hoisted)
+    self.resolver.create(names, hoisted, self.scope)
   }
 }

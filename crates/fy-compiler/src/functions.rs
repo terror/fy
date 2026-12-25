@@ -1,5 +1,40 @@
 use super::*;
 
+pub(crate) fn alternative_names(
+  items: &[Datum],
+  span: Span,
+  names: &mut Names,
+) -> Result {
+  let alternatives = items
+    .iter()
+    .map(|item| {
+      let mut names = Names::new();
+      pattern_names(item, &mut names)?;
+      names.sort_by(|(a, _), (b, _)| a.cmp(b));
+      Ok(names)
+    })
+    .collect::<Result<Vec<Names>>>()?;
+
+  let Some((first, rest)) = alternatives.split_first() else {
+    return Ok(());
+  };
+
+  let same = |other: &Names| {
+    first
+      .iter()
+      .map(|(name, _)| name)
+      .eq(other.iter().map(|(name, _)| name))
+  };
+
+  if !rest.iter().all(same) {
+    return Err(CompileError::new(CompileErrorKind::OrNames, span));
+  }
+
+  names.extend(first.iter().cloned());
+
+  Ok(())
+}
+
 pub fn analyze<E: Environment>(
   module: &Module,
   origin: Origin,
@@ -62,6 +97,111 @@ pub fn heights<E: Environment>(
   prototype: &Prototype,
 ) -> Result<BTreeMap<Address, usize>, VerifyError> {
   Verifier::heights(environment, prototype)
+}
+
+pub(crate) fn is_capitalized(name: &str) -> bool {
+  name.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
+pub(crate) fn is_function(target: &Datum) -> bool {
+  matches!(
+    &target.kind,
+    DatumKind::Form(items) if matches!(
+      items.first(),
+      Some(Datum { kind: DatumKind::Symbol(name), .. })
+        if !is_capitalized(&name.text)
+    )
+  )
+}
+
+pub(crate) fn pattern_names(datum: &Datum, names: &mut Names) -> Result {
+  match &datum.kind {
+    DatumKind::Form(items) => {
+      let Some((head, items)) = items.split_first() else {
+        return Ok(());
+      };
+
+      if head.is_keyword("or") {
+        alternative_names(items, datum.span, names)
+      } else if head.is_keyword("when") {
+        items
+          .first()
+          .map_or(Ok(()), |pattern| pattern_names(pattern, names))
+      } else {
+        items.iter().try_for_each(|item| pattern_names(item, names))
+      }
+    }
+    DatumKind::List(items) | DatumKind::Map(items) => {
+      items.iter().try_for_each(|item| pattern_names(item, names))
+    }
+    DatumKind::Pair { key, label, value } => match (key, value) {
+      (_, Some(value)) => pattern_names(value, names),
+      (Key::Symbol(name), None) => {
+        names.push((name.clone(), *label));
+        Ok(())
+      }
+      _ => Ok(()),
+    },
+    DatumKind::Spread(datum) => pattern_names(datum, names),
+    DatumKind::Symbol(name) => {
+      if name == "else" {
+        return Err(CompileError::new(
+          CompileErrorKind::Reserved {
+            word: name.to_string(),
+          },
+          datum.span,
+        ));
+      }
+
+      if name != "_" && !is_capitalized(&name.text) {
+        names.push((name.clone(), datum.span));
+      }
+
+      Ok(())
+    }
+    _ => Ok(()),
+  }
+}
+
+pub(crate) fn target_names(target: &Datum) -> Result<Names> {
+  if let DatumKind::Form(items) = &target.kind
+    && is_function(target)
+  {
+    let mut names = Names::new();
+
+    pattern_names(&items[0], &mut names)?;
+
+    if names.is_empty() {
+      return Err(CompileError::new(
+        CompileErrorKind::Reserved { word: "_".into() },
+        items[0].span,
+      ));
+    }
+
+    return Ok(names);
+  }
+
+  if let DatumKind::Symbol(name) = &target.kind
+    && is_capitalized(&name.text)
+  {
+    return Err(CompileError::new(
+      CompileErrorKind::Capitalized,
+      target.span,
+    ));
+  }
+
+  let mut names = Names::new();
+
+  pattern_names(target, &mut names)?;
+
+  if matches!(target.kind, DatumKind::Symbol(_)) && names.is_empty() {
+    return Err(CompileError::new(
+      CompileErrorKind::Reserved { word: "_".into() },
+      target.span,
+    ));
+  }
+
+  Ok(names)
 }
 
 pub fn usage(name: &str) -> Option<&'static str> {
