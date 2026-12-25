@@ -1,26 +1,24 @@
 use super::*;
 
-type Import = ((Name, Span), Binding, SymbolKind);
-
 pub(crate) struct Analyzer<'a, E: Environment> {
   budget: usize,
-  defined: BTreeSet<GlobalId>,
+  pub(crate) defined: BTreeSet<GlobalId>,
   definitions: Vec<Definition>,
   depth: usize,
   errors: Vec<CompileError>,
   expansion: Option<Rc<Expansion>>,
-  failures: Vec<(Span, E::Error)>,
-  pending: BTreeSet<Name>,
+  pub(crate) failures: Vec<(Span, E::Error)>,
+  pub(crate) pending: BTreeSet<Name>,
   pub(crate) resolver: Resolver<'a, E>,
   runaway: bool,
-  scope: Span,
+  pub(crate) scope: Span,
   tolerant: bool,
   transformers: Vec<Rc<Transformer>>,
 }
 
 impl<'a, E: Environment> Analyzer<'a, E> {
   const BUDGET: usize = 1 << 20;
-  const MAX_DEPTH: usize = 256;
+  pub(crate) const MAX_DEPTH: usize = 256;
   const MAX_EXPANSIONS: usize = 128;
 
   fn access(&mut self, name: &str, object: Expression) -> ExpressionKind {
@@ -30,7 +28,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn accesses(
+  pub(crate) fn accesses(
     &mut self,
     object: Expression,
     fields: &[String],
@@ -135,101 +133,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       .collect()
   }
 
-  fn arms(
-    &mut self,
-    data: &[Datum],
-    form: CoreForm,
-    span: Span,
-  ) -> Result<Vec<(Pattern, Expression)>> {
-    data
-      .iter()
-      .map(|datum| {
-        let DatumKind::Arm { pattern, result } = &datum.kind else {
-          return Self::malformed(form, datum.span);
-        };
-
-        self.isolate(datum.span, |this| {
-          let variables =
-            this.variables(iter::once(pattern.as_ref()), false)?;
-
-          this.scoped(variables, |this| {
-            Ok((
-              PatternAnalyzer::new(this).pattern(pattern)?,
-              this.expression(result),
-            ))
-          })
-        })
-      })
-      .collect::<Result<Vec<(Pattern, Expression)>>>()
-      .and_then(|arms| {
-        if arms.is_empty() {
-          Self::malformed(form, span)
-        } else {
-          Ok(arms)
-        }
-      })
-  }
-
-  fn assignment(
-    &mut self,
-    target: &Datum,
-    value: Expression,
-    form: CoreForm,
-  ) -> Result<ExpressionKind> {
-    match &target.kind {
-      DatumKind::Path { fields, object } => {
-        let (object, fields) = self.path(object, fields, target.span)?;
-
-        let Some((name, fields)) = fields.split_last() else {
-          return Self::fail(
-            CompileErrorKind::NotAssignable {
-              name: Self::path_name(target),
-            },
-            target.span,
-          );
-        };
-
-        let object = self.accesses(object, fields, target.span);
-
-        Ok(ExpressionKind::AssignField {
-          name: self.resolver.environment.intern(name),
-          object: object.into(),
-          value: value.into(),
-        })
-      }
-      DatumKind::Symbol(name) => {
-        self.resolver.occurrence(name, target.span, false);
-        match self.resolver.lookup(name) {
-          Some(Reference::Binding(Binding::Global {
-            assignable: true,
-            index,
-          })) => Ok(ExpressionKind::AssignGlobal {
-            index,
-            value: value.into(),
-          }),
-          Some(Reference::Binding(_)) => Self::fail(
-            CompileErrorKind::NotAssignable {
-              name: name.to_string(),
-            },
-            target.span,
-          ),
-          Some(Reference::Variable(variable)) => {
-            self.resolver.capture(&variable, target.span)?;
-
-            variable.assigned.set(true);
-
-            Ok(ExpressionKind::Assign {
-              value: value.into(),
-              variable,
-            })
-          }
-          None => Self::fail(self.resolver.undefined(name), target.span),
-        }
-      }
-      _ => Self::malformed(form, target.span),
-    }
-  }
-
   fn binding(
     name: &str,
     binding: Binding,
@@ -252,7 +155,11 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn body(&mut self, data: &[Datum], span: Span) -> Result<Expression> {
+  pub(crate) fn body(
+    &mut self,
+    data: &[Datum],
+    span: Span,
+  ) -> Result<Expression> {
     let statements = self.unfold(
       Self::statements(
         data.iter().map(Cow::Borrowed).collect(),
@@ -285,7 +192,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         .map(|Statement { datum, expansion }| {
           this.expanding(expansion.clone(), |this| {
             match this.resolver.core(datum) {
-              Some((CoreForm::Define, items)) => this.local(items, datum.span),
+              Some((CoreForm::Define, items)) => {
+                DefineForm::local(this, items, datum.span)
+              }
               _ => Ok(this.expression(datum)),
             }
           })
@@ -315,14 +224,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
           Some((CoreForm::Define, [target, ..])) => {
             names.extend(target_names(target)?);
           }
-          Some((
-            form @ (CoreForm::DefineOnce
-            | CoreForm::Export
-            | CoreForm::Import
-            | CoreForm::Macro
-            | CoreForm::Struct),
-            _,
-          )) => {
+          Some((form, _)) if form.placement() == Placement::Top => {
             return Self::fail(
               CompileErrorKind::TopLevel { form: form.name() },
               datum.span,
@@ -420,409 +322,41 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     })
   }
 
-  fn claim(declared: &mut BTreeSet<Name>, name: &Name, span: Span) -> Result {
-    if declared.insert(name.clone()) {
-      Ok(())
-    } else {
-      Self::fail(
-        CompileErrorKind::Duplicate {
-          name: name.to_string(),
-        },
-        span,
-      )
-    }
-  }
-
-  fn cond(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
-    let Some((last, arms)) = items.split_last() else {
-      return Self::malformed(CoreForm::Cond, span);
-    };
-
-    let otherwise = match &last.kind {
-      DatumKind::Arm { pattern, result } if pattern.is_keyword("else") => {
-        result
-      }
-      _ => return Self::malformed(CoreForm::Cond, last.span),
-    };
-
-    let arms = arms
-      .iter()
-      .map(|datum| {
-        let DatumKind::Arm { pattern, result } = &datum.kind else {
-          return Self::malformed(CoreForm::Cond, datum.span);
-        };
-
-        Ok((
-          self.expression(pattern),
-          self.expression(result),
-          datum.span,
-        ))
-      })
-      .collect::<Result<Vec<(Expression, Expression, Span)>>>()?;
-
-    let otherwise = self.expression(otherwise);
-
-    Ok(
-      arms
-        .into_iter()
-        .rev()
-        .fold(otherwise, |otherwise, (test, then, span)| Expression {
-          kind: ExpressionKind::If {
-            otherwise: otherwise.into(),
-            test: test.into(),
-            then: then.into(),
-          },
-          span,
-        })
-        .kind,
-    )
-  }
-
-  fn core_form(
-    &mut self,
-    form: CoreForm,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    match form {
-      CoreForm::And => Ok(ExpressionKind::And(self.expressions(items))),
-      CoreForm::Begin => Ok(self.body(items, span)?.kind),
-      CoreForm::Cond => self.cond(items, span),
-      CoreForm::Define
-      | CoreForm::DefineOnce
-      | CoreForm::Export
-      | CoreForm::Import
-      | CoreForm::Macro
-      | CoreForm::Struct => {
-        Self::fail(CompileErrorKind::Misplaced { form: form.name() }, span)
-      }
-      CoreForm::Fn => match items {
-        [
-          Datum {
-            kind: DatumKind::Form(parameters),
-            ..
-          },
-          body @ ..,
-        ] => Ok(ExpressionKind::Lambda(
-          self.lambda("", parameters, body, span)?,
-        )),
-        _ => Self::malformed(form, span),
-      },
-      CoreForm::For => match items {
-        [
-          Datum {
-            kind: DatumKind::Form(bindings),
-            ..
-          },
-          body @ ..,
-        ] if !bindings.is_empty() => self.for_loop(bindings, body, span),
-        _ => Self::malformed(form, span),
-      },
-      CoreForm::If => self.if_form(items, span),
-      CoreForm::Let => match items {
-        [
-          Datum {
-            kind: DatumKind::Form(bindings),
-            ..
-          },
-          body @ ..,
-        ] => self.let_form(bindings, body, span),
-        [
-          Datum {
-            kind: DatumKind::Symbol(name),
-            span: name_span,
-          },
-          Datum {
-            kind: DatumKind::Form(bindings),
-            ..
-          },
-          body @ ..,
-        ] => self.named_let((name, *name_span), bindings, body, span),
-        _ => Self::malformed(form, span),
-      },
-      CoreForm::Match => self.match_form(items, span),
-      CoreForm::Or => Ok(ExpressionKind::Or(self.expressions(items))),
-      CoreForm::Quote => {
-        let [datum] = items else {
-          return Self::malformed(form, span);
-        };
-
-        Ok(ExpressionKind::Constant(Quoter::new(self).quote(datum)?))
-      }
-      CoreForm::Set => {
-        let [target, value] = items else {
-          return Self::malformed(form, span);
-        };
-
-        let value = self.expression(value);
-
-        self.assignment(target, value, form)
-      }
-      CoreForm::Thread => self.thread(items, span),
-      CoreForm::Try => self.try_form(items, span),
-      CoreForm::Unless => {
-        let (test, body) = self.tested(form, items, span)?;
-
-        Ok(ExpressionKind::If {
-          otherwise: body.into(),
-          test: test.into(),
-          then: Self::nil(span).into(),
-        })
-      }
-      CoreForm::Update => self.update(items, span),
-      CoreForm::When => {
-        let (test, body) = self.tested(form, items, span)?;
-
-        Ok(ExpressionKind::If {
-          otherwise: Self::nil(span).into(),
-          test: test.into(),
-          then: body.into(),
-        })
-      }
-      CoreForm::While => {
-        let (test, body) = self.tested(form, items, span)?;
-
-        Ok(ExpressionKind::While {
-          body: body.into(),
-          test: test.into(),
-        })
-      }
-      CoreForm::With => self.with_form(items, span),
-    }
-  }
-
   fn declare(
     &mut self,
     datum: &Datum,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    let Some((form, items)) = self.resolver.core(datum) else {
-      return Ok(());
-    };
-
-    let names = match (form, items) {
-      (CoreForm::Define | CoreForm::DefineOnce, [target, ..]) => {
-        target_names(target)?
-      }
-      (CoreForm::Struct, items) => {
-        vec![self.declare_structure(items, datum.span, declared)?]
-      }
-      _ => return Ok(()),
-    };
-
-    let signature = items
-      .first()
-      .filter(|target| is_function(target))
-      .map(|target| target.span);
-
-    for (name, span) in names {
-      Self::claim(declared, &name, span)?;
-
-      if form != CoreForm::Struct {
-        self.resolver.symbol_global(
-          &name,
-          span,
-          if signature.is_some() {
-            SymbolKind::Function
-          } else {
-            SymbolKind::Variable
-          },
-          signature,
-        );
-      }
-
-      let index = match self.resolver.namespace.bindings.get(&name) {
-        Some(Binding::Global {
-          assignable: true,
-          index,
-        }) => *index,
-        _ => self.resolver.environment.global(&name.text),
-      };
-
-      if !self.resolver.environment.is_defined(index) {
-        self.pending.insert(name.clone());
-      }
-
-      self.resolver.namespace.bindings.insert(
-        name,
-        Binding::Global {
-          assignable: true,
-          index,
-        },
-      );
+    if let Some((form, items)) = self.resolver.core(datum) {
+      form.declare(self, items, datum.span, declared)?;
     }
 
     Ok(())
   }
 
-  fn declare_structure(
-    &mut self,
-    items: &[Datum],
-    signature: Span,
-    declared: &mut BTreeSet<Name>,
-  ) -> Result<(Name, Span)> {
-    let (name, span, structure) = self.structure(items, signature)?;
+  pub(crate) fn declare_global(&mut self, name: Name) {
+    let index = match self.resolver.namespace.bindings.get(&name) {
+      Some(Binding::Global {
+        assignable: true,
+        index,
+      }) => *index,
+      _ => self.resolver.environment.global(&name.text),
+    };
 
-    Self::claim(declared, &name, span)?;
+    if !self.resolver.environment.is_defined(index) {
+      self.pending.insert(name.clone());
+    }
 
-    let index = self.resolver.environment.add_structure(structure);
-
-    self
-      .resolver
-      .namespace
-      .bindings
-      .insert(name.clone(), Binding::Structure(index));
-
-    self.resolver.symbol_global(
-      &name,
-      span,
-      SymbolKind::Structure,
-      Some(signature),
+    self.resolver.namespace.bindings.insert(
+      name,
+      Binding::Global {
+        assignable: true,
+        index,
+      },
     );
-
-    let predicate = name.append("?");
-
-    if let Some(symbol) = self.resolver.globals.get(&name) {
-      self.resolver.globals.insert(predicate.clone(), *symbol);
-    }
-
-    Ok((predicate, span))
   }
 
-  fn define(
-    &mut self,
-    items: &[Datum],
-    once: bool,
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let (target, value) = self.definition(items, span)?;
-
-    let names = target_names(target)?;
-
-    let globals = names
-      .iter()
-      .map(
-        |(name, _)| match self.resolver.namespace.bindings.get(name)? {
-          Binding::Global { index, .. } => Some(*index),
-          Binding::Host
-          | Binding::Macro(_)
-          | Binding::Module(_)
-          | Binding::Structure(_) => None,
-        },
-      )
-      .collect::<Option<Vec<GlobalId>>>();
-
-    let Some(globals) = globals else {
-      return Ok(ExpressionKind::Constant(Literal::Nil));
-    };
-
-    self.defined.extend(&globals);
-
-    for (name, _) in &names {
-      self.pending.remove(name);
-    }
-
-    if matches!(target.kind, DatumKind::Symbol(_)) || is_function(target) {
-      return Ok(ExpressionKind::Define {
-        index: globals[0],
-        once,
-        value: value.into(),
-      });
-    }
-
-    if once {
-      return Self::malformed(CoreForm::DefineOnce, span);
-    }
-
-    let symbols = self.resolver.index.symbols.next();
-
-    let variables = self.resolver.create(names.clone(), false, self.scope)?;
-
-    self.resolver.index.symbols.truncate(symbols);
-
-    for (name, variable) in &variables {
-      variable
-        .symbol
-        .set(self.resolver.globals.get(name).copied());
-    }
-
-    let pattern = self.scoped(variables.clone(), |this| {
-      PatternAnalyzer::new(this).pattern(target)
-    })?;
-
-    let expressions = names
-      .iter()
-      .zip(globals)
-      .map(|((name, span), index)| Expression {
-        kind: ExpressionKind::Define {
-          index,
-          once: false,
-          value: Expression {
-            kind: ExpressionKind::Variable(variables[name].clone()),
-            span: *span,
-          }
-          .into(),
-        },
-        span: *span,
-      })
-      .collect::<Vec<Expression>>();
-
-    Ok(ExpressionKind::Let {
-      bindings: vec![(pattern, value)],
-      body: Expression {
-        kind: ExpressionKind::Block {
-          expressions,
-          variables: Vec::new(),
-        },
-        span,
-      }
-      .into(),
-    })
-  }
-
-  fn definition<'d>(
-    &mut self,
-    items: &'d [Datum],
-    span: Span,
-  ) -> Result<(&'d Datum, Expression)> {
-    let Some((target, rest)) = items.split_first() else {
-      return Self::malformed(CoreForm::Define, span);
-    };
-
-    if let DatumKind::Form(head) = &target.kind
-      && is_function(target)
-    {
-      let DatumKind::Symbol(name) = &head[0].kind else {
-        unreachable!("functions are named by symbols");
-      };
-
-      let lambda = self.lambda(&name.text, &head[1..], rest, span)?;
-
-      return Ok((
-        target,
-        Expression {
-          kind: ExpressionKind::Lambda(lambda),
-          span,
-        },
-      ));
-    }
-
-    let [value] = rest else {
-      return Self::malformed(CoreForm::Define, span);
-    };
-
-    let mut value = self.expression(value);
-
-    if let (DatumKind::Symbol(name), ExpressionKind::Lambda(lambda)) =
-      (&target.kind, &mut value.kind)
-    {
-      lambda.name.clone_from(&name.text);
-    }
-
-    Ok((target, value))
-  }
-
-  fn entries(
+  pub(crate) fn entries(
     &mut self,
     data: &[Datum],
     misplaced: CompileErrorKind,
@@ -953,45 +487,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     result
   }
 
-  fn export(&mut self, items: &[Datum]) -> Result<ExpressionKind> {
-    for datum in items {
-      let DatumKind::Symbol(name) = &datum.kind else {
-        return Self::malformed(CoreForm::Export, datum.span);
-      };
-
-      let Some(binding) = self.resolver.namespace.bindings.get(name) else {
-        return Self::fail(self.resolver.undefined(name), datum.span);
-      };
-
-      let predicate = matches!(binding, Binding::Structure(_))
-        .then(|| name.append("?"))
-        .filter(|name| self.resolver.namespace.bindings.contains_key(name));
-
-      self.resolver.occurrence(name, datum.span, false);
-
-      self.resolver.namespace.exports.insert(name.clone());
-      self.resolver.namespace.exports.extend(predicate);
-    }
-
-    Ok(ExpressionKind::Constant(Literal::Nil))
-  }
-
-  pub(crate) fn exported(
-    &mut self,
-    module: &str,
-    name: &str,
-    span: Span,
-  ) -> Result<Binding> {
-    let namespace =
-      self.resolver.environment.import(module).unwrap_or_default();
-
-    if namespace.exports.contains(&name.into()) {
-      Ok(Self::imported(&namespace.bindings[&name.into()]))
-    } else {
-      Self::fail(Self::not_exported(module, name, &namespace), span)
-    }
-  }
-
   pub(crate) fn expression(&mut self, datum: &Datum) -> Expression {
     self.depth += 1;
 
@@ -1041,7 +536,14 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         }
 
         if let Some((form, items)) = self.resolver.core(datum) {
-          self.core_form(form, items, span)?
+          if form.placement() != Placement::Anywhere {
+            return Self::fail(
+              CompileErrorKind::Misplaced { form: form.name() },
+              span,
+            );
+          }
+
+          form.analyze(self, items, span)?
         } else if let Some((expansion, datum)) = self.expand(datum)? {
           self.expanding(Some(expansion), |this| {
             Ok(this.expression(&datum).kind)
@@ -1110,7 +612,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Ok(kind)
   }
 
-  fn expressions(&mut self, data: &[Datum]) -> Vec<Expression> {
+  pub(crate) fn expressions(&mut self, data: &[Datum]) -> Vec<Expression> {
     data.iter().map(|datum| self.expression(datum)).collect()
   }
 
@@ -1231,183 +733,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       .collect()
   }
 
-  fn for_loop(
-    &mut self,
-    bindings: &[Datum],
-    body: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let [name, list, bindings @ ..] = bindings else {
-      return Self::malformed(CoreForm::For, span);
-    };
-
-    let list = self.expression(list);
-
-    let variables = self.variables(iter::once(name), false)?;
-
-    let (pattern, body) = self.scoped(variables, |this| {
-      let pattern = PatternAnalyzer::new(this).pattern(name)?;
-
-      let body = if bindings.is_empty() {
-        this.body(body, span)?
-      } else {
-        Expression {
-          kind: this.for_loop(bindings, body, span)?,
-          span,
-        }
-      };
-
-      Ok((pattern, body))
-    })?;
-
-    Ok(ExpressionKind::For {
-      body: body.into(),
-      list: list.into(),
-      pattern,
-    })
-  }
-
-  fn if_form(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
-    let [test, then, otherwise] = items else {
-      return Self::malformed(CoreForm::If, span);
-    };
-
-    Ok(ExpressionKind::If {
-      test: self.expression(test).into(),
-      then: self.expression(then).into(),
-      otherwise: self.expression(otherwise).into(),
-    })
-  }
-
-  fn import(&mut self, items: &[Datum], span: Span) -> Result<Vec<Import>> {
-    let malformed = |span| {
-      Self::error(
-        CompileErrorKind::Malformed {
-          usage: CoreForm::Import.usage(),
-        },
-        span,
-      )
-    };
-
-    let Some((
-      Datum {
-        kind: DatumKind::Symbol(path),
-        span: path_span,
-      },
-      options,
-    )) = items.split_first()
-    else {
-      return Err(malformed(span));
-    };
-
-    let mut name = Name {
-      marks: path.marks.clone(),
-      text: path.text.rsplit('/').next().unwrap().into(),
-    };
-
-    let path = &path.text;
-
-    let mut only = None;
-
-    for option in options {
-      match &option.kind {
-        DatumKind::Pair {
-          key: Key::Symbol(key),
-          value: Some(value),
-          ..
-        } => match (key.text.as_str(), &value.kind) {
-          ("as", DatumKind::Symbol(alias)) => name.clone_from(alias),
-          ("only", DatumKind::List(names)) => only = Some(names),
-          _ => return Err(malformed(option.span)),
-        },
-        _ => return Err(malformed(option.span)),
-      }
-    }
-
-    if let Some(host) = path.strip_prefix("host/") {
-      if only.is_some() {
-        return Err(malformed(span));
-      }
-
-      let binding = Binding::Global {
-        assignable: false,
-        index: self.resolver.environment.host(host),
-      };
-
-      return Ok(vec![((name, *path_span), binding, SymbolKind::Variable)]);
-    }
-
-    let namespace = match self.resolver.environment.import(path) {
-      Ok(namespace) => Some(namespace),
-      Err(failure) => {
-        self.failures.push((*path_span, failure));
-        None
-      }
-    };
-
-    let Some(only) = only else {
-      return Ok(vec![(
-        (name, *path_span),
-        Binding::Module(path.clone()),
-        SymbolKind::Module { path: path.clone() },
-      )]);
-    };
-
-    self.imported_names(path, only, namespace.as_ref())
-  }
-
-  fn imported(binding: &Binding) -> Binding {
-    match binding {
-      Binding::Global { index, .. } => Binding::Global {
-        assignable: false,
-        index: *index,
-      },
-      binding => binding.clone(),
-    }
-  }
-
-  fn imported_names(
-    &mut self,
-    path: &str,
-    names: &[Datum],
-    namespace: Option<&Namespace>,
-  ) -> Result<Vec<Import>> {
-    names
-      .iter()
-      .map(|datum| {
-        let DatumKind::Symbol(name) = &datum.kind else {
-          return Self::malformed(CoreForm::Import, datum.span);
-        };
-
-        let binding = match namespace {
-          Some(namespace)
-            if namespace.exports.contains(&name.text.as_str().into()) =>
-          {
-            Self::imported(&namespace.bindings[&name.text.as_str().into()])
-          }
-          Some(namespace) => {
-            return Self::fail(
-              Self::not_exported(path, &name.text, namespace),
-              datum.span,
-            );
-          }
-          None => Binding::Global {
-            assignable: false,
-            index: self.resolver.environment.global(&name.text),
-          },
-        };
-
-        Ok((
-          (name.clone(), datum.span),
-          binding,
-          SymbolKind::Imported {
-            module: path.into(),
-          },
-        ))
-      })
-      .collect()
-  }
-
   fn is_shadowed(datum: &Datum, defined: &BTreeSet<Name>) -> bool {
     matches!(
       &datum.kind,
@@ -1419,7 +744,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     )
   }
 
-  fn isolate<T>(
+  pub(crate) fn isolate<T>(
     &mut self,
     scope: Span,
     f: impl FnOnce(&mut Self) -> Result<T>,
@@ -1455,140 +780,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         span: label,
       })
     }
-  }
-
-  fn lambda(
-    &mut self,
-    name: &str,
-    parameters: &[Datum],
-    body: &[Datum],
-    span: Span,
-  ) -> Result<Lambda> {
-    self.isolate(self.scope, |this| {
-      this.resolver.functions.push(Vec::new());
-
-      let mut names = Names::new();
-
-      for datum in parameters {
-        match &datum.kind {
-          DatumKind::Pair {
-            key: Key::Symbol(name),
-            label,
-            ..
-          } => names.push((name.clone(), *label)),
-          _ => pattern_names(datum, &mut names)?,
-        }
-      }
-
-      let variables = this.resolver.create(names, false, this.scope)?;
-
-      this.resolver.scopes.push(variables);
-
-      let mut positional = Vec::new();
-
-      let mut rest = None;
-
-      let mut labels = Vec::new();
-
-      for datum in parameters {
-        match &datum.kind {
-          DatumKind::Pair {
-            key: Key::Symbol(name),
-            value,
-            ..
-          } => {
-            let default = value.as_deref().map(|value| this.expression(value));
-
-            let variable = this.resolver.scopes.last()[name].clone();
-
-            variable.defined.set(true);
-
-            if let Some(symbol) = variable.symbol.get() {
-              this.resolver.index.symbols[symbol].kind = SymbolKind::Label;
-            }
-
-            labels.push(LabelParameter {
-              default,
-              name: this.resolver.environment.intern(&name.text),
-              variable,
-            });
-          }
-          DatumKind::Spread(datum) if rest.is_none() && labels.is_empty() => {
-            rest = Some(PatternAnalyzer::new(this).pattern(datum)?);
-          }
-          _ if rest.is_none() && labels.is_empty() => {
-            positional.push(PatternAnalyzer::new(this).pattern(datum)?);
-          }
-          _ => {
-            return Self::fail(CompileErrorKind::ParameterOrder, datum.span);
-          }
-        }
-      }
-
-      let body = this.body(body, span)?;
-
-      Ok(Lambda {
-        body: body.into(),
-        captures: this.resolver.functions.pop().unwrap(),
-        labels,
-        name: name.into(),
-        names: Vec::new(),
-        positional,
-        rest,
-      })
-    })
-  }
-
-  fn let_form(
-    &mut self,
-    bindings: &[Datum],
-    body: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    self.isolate(self.scope, |this| {
-      let bindings = bindings
-        .chunks(2)
-        .map(|binding| {
-          let [name, value] = binding else {
-            return Self::malformed(CoreForm::Let, binding[0].span);
-          };
-
-          let value = this.expression(value);
-
-          let variables = this.variables(iter::once(name), false)?;
-
-          this.resolver.scopes.push(variables);
-
-          Ok((PatternAnalyzer::new(this).pattern(name)?, value))
-        })
-        .collect::<Result<Vec<(Pattern, Expression)>>>()?;
-
-      let body = this.body(body, span)?;
-
-      Ok(ExpressionKind::Let {
-        bindings,
-        body: body.into(),
-      })
-    })
-  }
-
-  fn local(&mut self, items: &[Datum], span: Span) -> Result<Expression> {
-    let (target, value) =
-      self.isolate(span, |this| this.definition(items, span))?;
-
-    let pattern = if is_function(target) {
-      PatternAnalyzer::new(self).variable(&target_names(target)?[0].0)
-    } else {
-      PatternAnalyzer::new(self).pattern(target)?
-    };
-
-    Ok(Expression {
-      kind: ExpressionKind::Bind {
-        pattern,
-        value: value.into(),
-      },
-      span,
-    })
   }
 
   fn locals(&mut self, names: &[String]) -> Vec<Pattern> {
@@ -1630,145 +821,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn macro_definition(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<(Name, Span, Transformer)> {
-    let Some((target, templates)) = items.split_first() else {
-      return Self::malformed(CoreForm::Macro, span);
-    };
-
-    if templates.is_empty() {
-      return Self::malformed(CoreForm::Macro, span);
-    }
-
-    let (name, name_span, rules) = match &target.kind {
-      DatumKind::Form(items) => {
-        let Some((
-          Datum {
-            kind: DatumKind::Symbol(name),
-            span,
-          },
-          pattern,
-        )) = items.split_first()
-        else {
-          return Self::malformed(CoreForm::Macro, target.span);
-        };
-
-        (name, *span, vec![Rule::new(pattern, templates)?])
-      }
-      DatumKind::Symbol(name) => {
-        let rules = templates
-          .iter()
-          .map(|datum| {
-            if let DatumKind::Arm { pattern, result } = &datum.kind
-              && let DatumKind::Form(items) = &pattern.kind
-              && let Some((head, pattern)) = items.split_first()
-              && matches!(&head.kind, DatumKind::Symbol(other) if other == name)
-            {
-              Rule::new(pattern, slice::from_ref(result))
-            } else {
-              Self::malformed(CoreForm::Macro, datum.span)
-            }
-          })
-          .collect::<Result<Vec<Rule>>>()?;
-
-        (name, target.span, rules)
-      }
-      _ => return Self::malformed(CoreForm::Macro, target.span),
-    };
-
-    if is_capitalized(&name.text) {
-      return Self::fail(CompileErrorKind::Capitalized, name_span);
-    }
-
-    if matches!(name.text.as_str(), "_" | "else") {
-      return Self::fail(
-        CompileErrorKind::Reserved {
-          word: name.to_string(),
-        },
-        name_span,
-      );
-    }
-
-    Ok((
-      name.clone(),
-      name_span,
-      Transformer {
-        name: name.to_string(),
-        origin: self.resolver.origin.clone(),
-        rules,
-      },
-    ))
-  }
-
-  fn malformed<T>(form: CoreForm, span: Span) -> Result<T> {
-    Self::fail(
-      CompileErrorKind::Malformed {
-        usage: form.usage(),
-      },
-      span,
-    )
-  }
-
-  fn match_form(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let Some((value, arms)) = items.split_first() else {
-      return Self::malformed(CoreForm::Match, span);
-    };
-
-    Ok(ExpressionKind::Match {
-      value: self.expression(value).into(),
-      arms: self.arms(arms, CoreForm::Match, span)?,
-    })
-  }
-
-  fn named_let(
-    &mut self,
-    (name, name_span): (&Name, Span),
-    bindings: &[Datum],
-    body: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let mut parameters = Vec::new();
-
-    let mut arguments = Vec::new();
-
-    for binding in bindings.chunks(2) {
-      let [name, value] = binding else {
-        return Self::malformed(CoreForm::Let, binding[0].span);
-      };
-
-      parameters.push(name.clone());
-
-      arguments.push(self.expression(value));
-    }
-
-    let variables = self.resolver.create(
-      vec![(name.clone(), name_span)],
-      true,
-      self.scope,
-    )?;
-
-    let variable = variables[name].clone();
-
-    if let Some(symbol) = variable.symbol.get() {
-      self.resolver.index.symbols[symbol].kind = SymbolKind::Function;
-    }
-
-    let lambda = self.scoped(variables, |this| {
-      this.lambda(&name.text, &parameters, body, span)
-    })?;
-
-    Ok(ExpressionKind::Loop(NamedLoop::new(
-      arguments, lambda, variable,
-    )))
-  }
-
   pub(crate) fn new(
     environment: &'a mut E,
     namespace: Namespace,
@@ -1792,29 +844,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn nil(span: Span) -> Expression {
-    Expression {
-      kind: ExpressionKind::Constant(Literal::Nil),
-      span,
-    }
-  }
-
-  fn not_exported(
-    module: &str,
-    name: &str,
-    namespace: &Namespace,
-  ) -> CompileErrorKind {
-    CompileErrorKind::NotExported {
-      module: module.into(),
-      name: name.into(),
-      suggestion: Suggestion::closest(
-        name,
-        namespace.exports.iter().map(Name::to_string),
-      ),
-    }
-  }
-
-  fn path<'d>(
+  pub(crate) fn path<'d>(
     &mut self,
     object: &Datum,
     fields: &'d [String],
@@ -1828,7 +858,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
       self.resolver.member(&module, &fields[0], object, span);
 
-      let binding = self.exported(&module, &fields[0], span)?;
+      let binding = self.resolver.exported(&module, &fields[0], span)?;
 
       let member = Self::field_span(object.span, &fields[0], span);
 
@@ -1844,109 +874,13 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     Ok((self.expression(object), fields))
   }
 
-  fn path_name(datum: &Datum) -> String {
-    match &datum.kind {
-      DatumKind::Path { fields, object } => {
-        format!("{}.{}", Self::path_name(object), fields.join("."))
-      }
-      DatumKind::Symbol(name) => name.to_string(),
-      _ => "(...)".into(),
-    }
-  }
-
-  fn predicate(
-    &mut self,
-    name: &Name,
-    structure: StructureId,
-    span: Span,
-  ) -> Expression {
-    let predicate = name.append("?");
-
-    self.pending.remove(&predicate);
-
-    let Binding::Global { index, .. } =
-      self.resolver.namespace.bindings[&predicate]
-    else {
-      unreachable!("predicates are declared with their structs");
-    };
-
-    let value = Variable::new(
-      self.resolver.environment.intern("value"),
-      self.resolver.functions.len(),
-      false,
-    );
-
-    let test = Expression {
-      kind: ExpressionKind::Test {
-        structure,
-        value: Expression {
-          kind: ExpressionKind::Variable(value.clone()),
-          span,
-        }
-        .into(),
-      },
-      span,
-    };
-
-    let predicate = Expression {
-      kind: ExpressionKind::Lambda(Lambda {
-        body: test.into(),
-        captures: Vec::new(),
-        labels: Vec::new(),
-        name: predicate.text,
-        names: Vec::new(),
-        positional: vec![Pattern::Variable(value)],
-        rest: None,
-      }),
-      span,
-    };
-
-    Expression {
-      kind: ExpressionKind::Define {
-        index,
-        once: false,
-        value: predicate.into(),
-      },
-      span,
-    }
-  }
-
   fn prepare(
     &mut self,
     datum: &Datum,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    match self.resolver.core(datum) {
-      Some((CoreForm::Import, items)) => {
-        for ((name, span), binding, kind) in self.import(items, datum.span)? {
-          match Self::claim(declared, &name, span) {
-            Ok(()) => {
-              self.resolver.symbol_global(&name, span, kind, None);
-              self.resolver.namespace.bindings.insert(name, binding);
-            }
-            Err(error) => self.report(error),
-          }
-        }
-      }
-      Some((CoreForm::Macro, items)) => {
-        let (name, span, transformer) =
-          self.macro_definition(items, datum.span)?;
-
-        Self::claim(declared, &name, span)?;
-
-        let signature = Some(items[0].span);
-
-        self
-          .resolver
-          .symbol_global(&name, span, SymbolKind::Macro, signature);
-
-        self
-          .resolver
-          .namespace
-          .bindings
-          .insert(name, Binding::Macro(transformer.into()));
-      }
-      _ => {}
+    if let Some((form, items)) = self.resolver.core(datum) {
+      form.prepare(self, items, datum.span, declared)?;
     }
 
     Ok(())
@@ -1989,7 +923,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
       }));
   }
 
-  fn report(&mut self, error: CompileError) {
+  pub(crate) fn report(&mut self, error: CompileError) {
     let error = self.locate(error);
 
     let repeated = error.expansion.is_some()
@@ -2003,7 +937,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn scoped<T>(
+  pub(crate) fn scoped<T>(
     &mut self,
     variables: BTreeMap<Name, Rc<Variable>>,
     f: impl FnOnce(&mut Self) -> Result<T>,
@@ -2018,16 +952,8 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     let span = datum.span;
 
     let kind = match self.resolver.core(datum) {
-      Some((CoreForm::Define, items)) => self.define(items, false, span)?,
-      Some((CoreForm::DefineOnce, items)) => self.define(items, true, span)?,
-      Some((CoreForm::Export, items)) => self.export(items)?,
-      Some((CoreForm::Import, _)) => ExpressionKind::Constant(Literal::Nil),
-      Some((CoreForm::Macro, items)) => {
-        TemplateChecker::new(&mut self.resolver).templates(items);
-        ExpressionKind::Constant(Literal::Nil)
-      }
-      Some((CoreForm::Struct, items)) => {
-        self.structure_definition(items, span)?
+      Some((form, items)) if form.placement() != Placement::Anywhere => {
+        form.analyze(self, items, span)?
       }
       _ => return Ok(self.expression(datum)),
     };
@@ -2046,166 +972,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
         expansion: expansion.cloned(),
       })
       .collect()
-  }
-
-  fn structure(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<(Name, Span, Structure)> {
-    let Some((
-      Datum {
-        kind: DatumKind::Symbol(name),
-        span: name_span,
-      },
-      items,
-    )) = items.split_first()
-    else {
-      return Self::malformed(CoreForm::Struct, span);
-    };
-
-    if !is_capitalized(&name.text) {
-      return Self::fail(CompileErrorKind::StructName, *name_span);
-    }
-
-    let mut fields = Table::default();
-
-    let mut positional = 0;
-
-    for item in items {
-      let (field, span) = match &item.kind {
-        DatumKind::Pair {
-          key: Key::Symbol(field),
-          label,
-          ..
-        } => (&field.text, *label),
-        DatumKind::Symbol(field) if positional == fields.len() => {
-          positional += 1;
-          (&field.text, item.span)
-        }
-        DatumKind::Symbol(_) => {
-          return Self::fail(CompileErrorKind::ParameterOrder, item.span);
-        }
-        _ => return Self::malformed(CoreForm::Struct, item.span),
-      };
-
-      if is_capitalized(field) {
-        return Self::fail(CompileErrorKind::Capitalized, span);
-      }
-
-      if matches!(field.as_str(), "_" | "else") {
-        return Self::fail(
-          CompileErrorKind::Reserved {
-            word: field.clone(),
-          },
-          span,
-        );
-      }
-
-      let index = self.resolver.environment.intern(field);
-
-      if fields.iter().any(|field| *field == index) {
-        return Self::fail(
-          CompileErrorKind::Duplicate {
-            name: field.clone(),
-          },
-          span,
-        );
-      }
-
-      fields.push(index);
-    }
-
-    Ok((
-      name.clone(),
-      *name_span,
-      Structure {
-        constructor: None,
-        fields,
-        name: name.to_string(),
-        positional,
-      },
-    ))
-  }
-
-  fn structure_definition(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let [
-      Datum {
-        kind: DatumKind::Symbol(name),
-        ..
-      },
-      fields @ ..,
-    ] = items
-    else {
-      return Self::malformed(CoreForm::Struct, span);
-    };
-
-    let Some(Binding::Structure(index)) =
-      self.resolver.namespace.bindings.get(name).cloned()
-    else {
-      return Ok(ExpressionKind::Constant(Literal::Nil));
-    };
-
-    let mut constructor = self.lambda(&name.text, fields, &[], span)?;
-
-    let variables = constructor
-      .positional
-      .iter()
-      .flat_map(Pattern::variables)
-      .chain(
-        constructor
-          .labels
-          .iter()
-          .map(|label| label.variable.clone()),
-      )
-      .collect::<Vec<Rc<Variable>>>();
-
-    for symbol in variables
-      .iter()
-      .filter_map(|variable| variable.symbol.get())
-    {
-      self.resolver.index.symbols[symbol].kind = SymbolKind::Field;
-    }
-
-    constructor.names = variables[..constructor.positional.len()]
-      .iter()
-      .map(|variable| variable.name)
-      .collect();
-
-    constructor.body = Expression {
-      kind: ExpressionKind::Instance {
-        fields: variables
-          .into_iter()
-          .map(|variable| Expression {
-            kind: ExpressionKind::Variable(variable),
-            span,
-          })
-          .collect(),
-        structure: index,
-      },
-      span,
-    }
-    .into();
-
-    let predicate = self.predicate(name, index, span);
-
-    Ok(ExpressionKind::Block {
-      expressions: vec![
-        Expression {
-          kind: ExpressionKind::Structure {
-            constructor,
-            structure: index,
-          },
-          span,
-        },
-        predicate,
-      ],
-      variables: Vec::new(),
-    })
   }
 
   fn symbol(&mut self, name: &Name, span: Span) -> Result<ExpressionKind> {
@@ -2251,45 +1017,20 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn tested(
+  pub(crate) fn tested(
     &mut self,
-    form: CoreForm,
+    usage: &'static str,
     items: &[Datum],
     span: Span,
   ) -> Result<(Expression, Expression)> {
     let Some((test, body)) = items.split_first() else {
-      return Self::malformed(form, span);
+      return Err(CompileError::new(
+        CompileErrorKind::Malformed { usage },
+        span,
+      ));
     };
 
     Ok((self.expression(test), self.body(body, span)?))
-  }
-
-  fn thread(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
-    let Some((value, steps)) = items.split_first() else {
-      return Self::malformed(CoreForm::Thread, span);
-    };
-
-    if steps.len() > Self::MAX_DEPTH {
-      return Self::fail(CompileErrorKind::Nested, span);
-    }
-
-    let datum = steps.iter().fold(value.clone(), |value, step| {
-      let items = match &step.kind {
-        DatumKind::Form(items) if !items.is_empty() => {
-          let mut items = items.clone();
-          items.insert(1, value);
-          items
-        }
-        _ => vec![step.clone(), value],
-      };
-
-      Datum {
-        kind: DatumKind::Form(items),
-        span: step.span,
-      }
-    });
-
-    Ok(self.expression(&datum).kind)
   }
 
   fn transformer(&mut self, head: &Datum) -> Option<Rc<Transformer>> {
@@ -2345,43 +1086,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
   }
 
-  fn try_form(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let clause = |datum: &Datum, name: &str| match &datum.kind {
-      DatumKind::Form(items) => match items.split_first() {
-        Some((head, items)) if head.is_keyword(name) => Some(items.to_vec()),
-        _ => None,
-      },
-      _ => None,
-    };
-
-    let finally = items.last().and_then(|datum| clause(datum, "finally"));
-
-    let items = &items[..items.len() - usize::from(finally.is_some())];
-
-    let catch = items.last().and_then(|datum| clause(datum, "catch"));
-
-    let items = &items[..items.len() - usize::from(catch.is_some())];
-
-    if finally.is_none() && catch.is_none() {
-      return Self::malformed(CoreForm::Try, span);
-    }
-
-    Ok(ExpressionKind::Try {
-      body: self.body(items, span)?.into(),
-      catch: catch
-        .map(|arms| self.arms(&arms, CoreForm::Try, span))
-        .transpose()?
-        .unwrap_or_default(),
-      finally: finally
-        .map(|body| self.body(&body, span).map(Box::new))
-        .transpose()?,
-    })
-  }
-
   fn unfold<'d>(
     &mut self,
     statements: Vec<Statement<'d>>,
@@ -2432,34 +1136,7 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     unfolded
   }
 
-  fn update(&mut self, items: &[Datum], span: Span) -> Result<ExpressionKind> {
-    let [target, function, arguments @ ..] = items else {
-      return Self::malformed(CoreForm::Update, span);
-    };
-
-    if let DatumKind::Path { object, .. } = &target.kind
-      && !matches!(object.kind, DatumKind::Symbol(_))
-    {
-      return Self::malformed(CoreForm::Update, target.span);
-    }
-
-    let value = Datum {
-      kind: DatumKind::Form(
-        [function, target]
-          .into_iter()
-          .chain(arguments)
-          .cloned()
-          .collect(),
-      ),
-      span,
-    };
-
-    let value = self.expression(&value);
-
-    self.assignment(target, value, CoreForm::Update)
-  }
-
-  fn variables<'d>(
+  pub(crate) fn variables<'d>(
     &mut self,
     data: impl Iterator<Item = &'d Datum>,
     hoisted: bool,
@@ -2471,26 +1148,6 @@ impl<'a, E: Environment> Analyzer<'a, E> {
     }
 
     self.resolver.create(names, hoisted, self.scope)
-  }
-
-  fn with_form(
-    &mut self,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    let Some((object, entries)) = items.split_first() else {
-      return Self::malformed(CoreForm::With, span);
-    };
-
-    Ok(ExpressionKind::With {
-      object: self.expression(object).into(),
-      entries: self.entries(
-        entries,
-        CompileErrorKind::Malformed {
-          usage: CoreForm::With.usage(),
-        },
-      )?,
-    })
   }
 }
 

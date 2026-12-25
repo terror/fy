@@ -45,6 +45,23 @@ pub fn analyze<E: Environment>(
     .1
 }
 
+pub(crate) fn claim(
+  declared: &mut BTreeSet<Name>,
+  name: &Name,
+  span: Span,
+) -> Result {
+  if declared.insert(name.clone()) {
+    Ok(())
+  } else {
+    Err(CompileError::new(
+      CompileErrorKind::Duplicate {
+        name: name.to_string(),
+      },
+      span,
+    ))
+  }
+}
+
 pub fn compile<E: Environment>(
   script: &Rc<Script>,
   module: &Module,

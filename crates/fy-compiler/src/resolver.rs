@@ -123,6 +123,24 @@ impl<'a, E: Environment> Resolver<'a, E> {
     Ok(variables)
   }
 
+  pub(crate) fn exported(
+    &mut self,
+    module: &str,
+    name: &str,
+    span: Span,
+  ) -> Result<Binding> {
+    let namespace = self.environment.import(module).unwrap_or_default();
+
+    if namespace.exports.contains(&name.into()) {
+      Ok(namespace.bindings[&name.into()].imported())
+    } else {
+      Err(CompileError::new(
+        Self::not_exported(module, name, &namespace),
+        span,
+      ))
+    }
+  }
+
   pub(crate) fn is_builtin(&self, name: &Name) -> bool {
     self.scopes.get(name).is_none()
       && self.bound(name, &self.origin).is_none()
@@ -178,6 +196,21 @@ impl<'a, E: Environment> Resolver<'a, E> {
       namespace,
       origin,
       scopes: Scopes::default(),
+    }
+  }
+
+  pub(crate) fn not_exported(
+    module: &str,
+    name: &str,
+    namespace: &Namespace,
+  ) -> CompileErrorKind {
+    CompileErrorKind::NotExported {
+      module: module.into(),
+      name: name.into(),
+      suggestion: Suggestion::closest(
+        name,
+        namespace.exports.iter().map(Name::to_string),
+      ),
     }
   }
 

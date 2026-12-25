@@ -6,9 +6,15 @@ use {
   expander::Expander,
   expression::Expression,
   expression_kind::ExpressionKind,
+  form::{
+    AndForm, BeginForm, CondForm, DefineForm, DefineOnceForm, ExportForm,
+    FnForm, ForForm, Form, IfForm, ImportForm, LetForm, MacroForm, MatchForm,
+    OrForm, QuoteForm, SetForm, StructForm, ThreadForm, TryForm, UnlessForm,
+    UpdateForm, WhenForm, WhileForm, WithForm,
+  },
   fragment::{Fragment, Fragments},
   functions::{
-    distinct_keys, grow, is_capitalized, is_function, pattern_names,
+    claim, distinct_keys, grow, is_capitalized, is_function, pattern_names,
     target_names,
   },
   fy_syntax::{
@@ -22,6 +28,7 @@ use {
   named_loop::NamedLoop,
   pattern::Pattern,
   pattern_analyzer::PatternAnalyzer,
+  placement::Placement,
   position::Position,
   quoter::Quoter,
   reference::Reference,
@@ -122,6 +129,7 @@ mod expansion;
 mod expression;
 mod expression_kind;
 mod failure;
+mod form;
 mod fragment;
 mod frame;
 mod functions;
@@ -146,6 +154,7 @@ mod operator;
 mod origin;
 mod pattern;
 mod pattern_analyzer;
+mod placement;
 mod position;
 mod program;
 mod prototype;

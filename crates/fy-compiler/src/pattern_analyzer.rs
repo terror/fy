@@ -264,7 +264,10 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
             .analyzer
             .resolver
             .member(&module, &fields[0], object, datum.span);
-          self.analyzer.exported(&module, &fields[0], datum.span)?
+          self
+            .analyzer
+            .resolver
+            .exported(&module, &fields[0], datum.span)?
         }
         _ => {
           return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
