@@ -300,7 +300,9 @@ impl Rule {
   pub(crate) fn names(pattern: &[Datum]) -> Vec<Name> {
     let mut depths = BTreeMap::new();
 
-    Self::bind(pattern, 0, &mut depths).ok();
+    let pattern = pattern.iter().collect::<Vec<&Datum>>();
+
+    Self::bind(&pattern, 0, &mut depths).ok();
 
     depths.into_keys().collect()
   }

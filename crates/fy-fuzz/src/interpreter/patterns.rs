@@ -18,7 +18,7 @@ impl Interpreter {
                   value: Some(pattern),
                   ..
                 } => {
-                  let index = structure.position(name)?;
+                  let index = structure.position(&name.text)?;
 
                   self.pattern(pattern, &fields[index], frame)?
                 }
@@ -101,7 +101,8 @@ impl Interpreter {
             unreachable!("{item} is never generated");
           };
 
-          let Some(value) = Value::find(entries, &Value::String(name.clone()))
+          let Some(value) =
+            Value::find(entries, &Value::String(name.text.clone()))
           else {
             return Ok(false);
           };

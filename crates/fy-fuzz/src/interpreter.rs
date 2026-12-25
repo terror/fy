@@ -200,7 +200,7 @@ impl Interpreter {
         unreachable!("{datum} is never generated");
       };
 
-      fields.push(match labels.remove(name) {
+      fields.push(match labels.remove(&name.text) {
         Some(value) => value,
         None => self.evaluate(default, &structure.frame)?,
       });
@@ -661,7 +661,7 @@ impl Interpreter {
           DatumKind::Pair {
             key: Key::Symbol(name),
             ..
-          } => name.clone(),
+          } => name.text.clone(),
           _ => Self::symbol(field).into(),
         })
         .collect(),

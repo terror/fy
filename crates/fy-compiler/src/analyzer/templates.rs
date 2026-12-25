@@ -13,11 +13,13 @@ impl<E: Environment> Analyzer<'_, E> {
       })
       .collect::<BTreeMap<Name, Rc<Variable>>>();
 
+    let count = self.scopes.len();
+
     self.scopes.push(variables);
 
     f(self);
 
-    self.scopes.pop();
+    self.scopes.truncate(count);
   }
 
   fn hiding_pattern(&mut self, pattern: &Datum, f: impl FnOnce(&mut Self)) {
@@ -56,7 +58,7 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Pair { key, label, value } => match (key, value) {
         (_, Some(value)) => self.template(value),
         (Key::Symbol(key), None) => {
-          self.occurrence(&key.as_str().into(), *label, true);
+          self.occurrence(key, *label, true);
         }
         (Key::Integer(_) | Key::String(_), None) => {}
       },
@@ -244,7 +246,7 @@ impl<E: Environment> Analyzer<'_, E> {
           key: Key::Symbol(name),
           label,
           ..
-        } => names.push((name.as_str().into(), *label)),
+        } => names.push((name.clone(), *label)),
         _ => names.extend(Self::pattern_names(slice::from_ref(datum))),
       }
     }
