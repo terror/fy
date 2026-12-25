@@ -50,6 +50,11 @@
 - Letting an error go with `:abort` never hides the next error
 - `:retry` makes the call again with the arguments it had, even if the function
   changed them
+- `range` refuses floats, `zip` refuses anything but lists, and `any?` and
+  `all?` always return `true` or `false`
+- `parse-number` refuses integers that are out of range instead of returning a
+  float
+- `slice` explains what is wrong with a negative position
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

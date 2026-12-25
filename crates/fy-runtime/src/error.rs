@@ -82,6 +82,8 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     source: io::Error,
   },
+  #[snafu(display("integer is out of range"))]
+  IntegerOverflow { backtrace: Option<Backtrace> },
   #[snafu(display("integer {value} is out of range for `{target}`"))]
   IntegerRange {
     backtrace: Option<Backtrace>,
@@ -167,9 +169,9 @@ pub enum Error {
   ))]
   SliceRange {
     backtrace: Option<Backtrace>,
-    end: usize,
+    end: i64,
     length: usize,
-    start: usize,
+    start: i64,
   },
   #[snafu(display("only lists and maps can be spread, found {kind}"))]
   Spread {

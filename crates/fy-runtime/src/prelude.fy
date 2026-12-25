@@ -6,12 +6,12 @@
 (define (any? list matches?)
   (match list
     [] => false
-    [first & rest] => (or (matches? first) (any? rest matches?))))
+    [first & rest] => (if (matches? first) true (any? rest matches?))))
 
 (define (all? list matches?)
   (match list
     [] => true
-    [first & rest] => (and (matches? first) (all? rest matches?))))
+    [first & rest] => (if (matches? first) (all? rest matches?) false)))
 
 (define (drop list count)
   (match list
@@ -43,8 +43,9 @@
   (fold rest first (fn (a b) (if (< b a) b a))))
 
 (define (range start end)
-  (let loop (n end list [])
-    (if (<= n start) list (loop (- n 1) (cons (- n 1) list)))))
+  (let (start (div start 1))
+    (let loop (n (div end 1) list [])
+      (if (<= n start) list (loop (- n 1) (cons (- n 1) list))))))
 
 (define (sort list)
   (sort-items list list))
@@ -63,6 +64,9 @@
 
 (define (zip a b)
   (let loop (a a b b pairs [])
-    (match [a b]
-      [[x & xs] [y & ys]] => (loop xs ys (cons [x y] pairs))
-      _ => (reverse pairs))))
+    (match a
+      [] => (match b [& _] => (reverse pairs))
+      [x & xs] =>
+        (match b
+          [] => (reverse pairs)
+          [y & ys] => (loop xs ys (cons [x y] pairs))))))

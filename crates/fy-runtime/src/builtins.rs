@@ -457,15 +457,17 @@ impl Vm {
       scope.value(text.replace(&from, &to))
     });
 
-    self.builtin_function("slice", |text: String, start: usize, end: usize| {
+    self.builtin_function("slice", |text: String, start: i64, end: i64| {
       let length = text.chars().count();
 
-      ensure! {
-        start <= end && end <= length,
-        error::SliceRange { end, length, start },
-      }
+      let range = usize::try_from(start).ok().zip(usize::try_from(end).ok());
 
-      Ok::<String, Error>(text.chars().skip(start).take(end - start).collect())
+      let (skip, take) = range
+        .filter(|(start, end)| start <= end && *end <= length)
+        .map(|(start, end)| (start, end - start))
+        .context(error::SliceRange { end, length, start })?;
+
+      Ok::<String, Error>(text.chars().skip(skip).take(take).collect())
     });
 
     self.builtin("split", |scope, arguments| {

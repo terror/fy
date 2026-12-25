@@ -67,8 +67,14 @@ impl FromStr for Number {
   type Err = Error;
 
   fn from_str(text: &str) -> Result<Self> {
-    if let Ok(value) = text.parse::<i64>() {
-      return Ok(Self::Integer(value));
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+      return text
+        .parse::<i64>()
+        .ok()
+        .map(Self::Integer)
+        .context(error::IntegerOverflow);
     }
 
     text

@@ -933,6 +933,14 @@ mod tests {
       "[2 false true]",
     );
     case("(append [1] [2 3] [4])", "[1 2 3 4]");
+    case(
+      "[(any? [nil 1] (fn (x) x)) (all? [1] (fn (x) x)) (all? [nil] (fn (x) x))]",
+      "[true true false]",
+    );
+    error("(range 0 2.5)", "foo:1:1: expected integer, found float");
+    error("(range 0.5 2)", "foo:1:1: expected integer, found float");
+    error("(zip 1 [2])", "foo:1:1: no pattern matches 1");
+    error("(zip [] 1)", "foo:1:1: no pattern matches 1");
   }
 
   #[test]
@@ -1614,6 +1622,14 @@ mod tests {
       "[\"A\" \"a\" -1 1.5]",
     );
     error("(parse-number \"a\")", "foo:1:1: ~a~ is not a number");
+    error(
+      "(parse-number \"9223372036854775808\")",
+      "foo:1:1: integer is out of range",
+    );
+    error(
+      "(slice \"ab\" -1 1)",
+      "foo:1:1: slice from -1 to 1 is out of range for length 2",
+    );
     error(
       "(slice \"ab\" 1 3)",
       "foo:1:1: slice from 1 to 3 is out of range for length 2",
