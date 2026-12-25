@@ -25,6 +25,19 @@ pub(crate) fn describe(err: &Error, color: bool) -> String {
   text
 }
 
+fn is_note(line: &str) -> bool {
+  line
+    .split('\x1b')
+    .enumerate()
+    .map(|(i, part)| match part.split_once('m') {
+      Some((_, text)) if i > 0 => text,
+      _ => part,
+    })
+    .collect::<String>()
+    .trim_start()
+    .starts_with("│ Note")
+}
+
 pub(crate) fn print_error(err: &Error) {
   io::stderr()
     .write_all(describe(err, use_color()).as_bytes())
@@ -41,6 +54,11 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
   } = diagnostic;
 
   let span = (name.as_str(), span.start..span.end);
+
+  let source = source
+    .replace(['\x0b', '\x0c'], " ")
+    .replace('\u{85}', "\u{a0}")
+    .replace(['\u{2028}', '\u{2029}'], "\u{2003}");
 
   let mut buffer = Vec::new();
 
@@ -61,13 +79,21 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
     .iter()
     .fold(report, ariadne::ReportBuilder::with_note)
     .finish()
-    .write((name.as_str(), Source::from(source.as_ref())), &mut buffer)
+    .write((name.as_str(), Source::from(source)), &mut buffer)
     .unwrap();
 
   String::from_utf8(buffer)
     .unwrap()
     .replacen("Error", "error", 1)
-    .replace("│ Note", "│ note")
+    .split_inclusive('\n')
+    .map(|line| {
+      if is_note(line) {
+        line.replacen("Note", "note", 1)
+      } else {
+        line.into()
+      }
+    })
+    .collect()
 }
 
 pub fn run() -> ExitCode {
@@ -126,4 +152,45 @@ pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   });
 
   vm
+}
+
+#[cfg(test)]
+mod tests {
+  use {
+    super::*,
+    fy_syntax::{Note, Span},
+    indoc::indoc,
+    pretty_assertions::assert_eq,
+  };
+
+  #[test]
+  fn reports() {
+    let source = "\x0b\x0c\u{85}\u{2028}\u{2029}\nfoo │ Note";
+
+    let start = source.find("foo").unwrap();
+
+    let diagnostic = Diagnostic::new(
+      "bar",
+      &source.into(),
+      Span::new(start, start + 3),
+      "Error",
+    )
+    .notes(vec![Note::More]);
+
+    assert_eq!(
+      report(&diagnostic, false),
+      indoc! {"
+        error: Error
+           ╭─[ bar:2:1 ]
+           │
+         2 │ foo │ Note
+           │ ─┬─  
+           │  ╰─── Error
+           │ 
+           │ note: and from more calls
+        ───╯
+      "}
+    );
+    assert!(is_note(" \x1b[1m│\x1b[0m \x1b[1mNote\x1b[0m: foo"));
+  }
 }

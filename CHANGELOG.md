@@ -77,6 +77,8 @@
 - `--record` and `fy::live::record` refuse to write over a file that is not a
   recording
 - The REPL ends quietly when its output is closed, as in `fy | head`
+- Errors show the right line, and your source as you wrote it, after unusual
+  line breaks such as form feeds
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 
