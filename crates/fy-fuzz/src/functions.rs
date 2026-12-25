@@ -53,7 +53,7 @@ pub fn compile(input: &[u8]) {
   let expected = text(expected);
 
   let vm = Vm::with_config(Config {
-    stress: input.len() % 2 == 0,
+    stress: input.len().is_multiple_of(2),
     threshold: Some(if input.len() % 4 < 2 { 0 } else { 3 }),
   });
 
