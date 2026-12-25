@@ -5,7 +5,7 @@ pub(crate) struct Raised(pub(crate) Value);
 
 impl Raised {
   pub(crate) fn error<T>(message: impl Into<String>) -> Result<T> {
-    Err(Self(Value::Error(message.into())))
+    Err(Self(Value::error(message.into())))
   }
 
   pub(crate) fn kind<T>(expected: &str, value: &Value) -> Result<T> {
@@ -14,7 +14,9 @@ impl Raised {
 
   pub(crate) fn message(&self) -> String {
     match &self.0 {
-      Value::Error(message) => message.clone(),
+      Value::Instance(structure, fields) if structure.name == "Error" => {
+        fields[0].text()
+      }
       value => format!("uncaught {value}"),
     }
   }

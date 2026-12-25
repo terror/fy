@@ -1,5 +1,8 @@
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
+use {
+  fy_fuzz::{Check, generate},
+  libfuzzer_sys::fuzz_target,
+};
 
-fuzz_target!(|input: &[u8]| fy_fuzz::compile(input));
+fuzz_target!(|input: &[u8]| Check::Compile.run(&generate(input)));

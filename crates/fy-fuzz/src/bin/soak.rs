@@ -1,22 +1,17 @@
-use std::{
-  env,
-  panic::{AssertUnwindSafe, catch_unwind},
-  process::ExitCode,
-  sync::atomic::{AtomicU64, Ordering},
-  thread,
-  time::{Duration, Instant},
+use {
+  fy_fuzz::{Check, Failure},
+  std::{
+    collections::BTreeMap,
+    env,
+    process::ExitCode,
+    sync::{
+      Mutex,
+      atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+  },
 };
-
-type Check = (&'static str, fn(&[u8]));
-
-const CHECKS: [Check; 6] = [
-  ("agree", fy_fuzz::agree),
-  ("collect", fy_fuzz::collect),
-  ("compile", fy_fuzz::compile),
-  ("expand", fy_fuzz::expand),
-  ("observe", fy_fuzz::observe),
-  ("replay", fy_fuzz::replay),
-];
 
 const SIZE: u64 = 2048;
 const STACK: usize = 1 << 25;
@@ -49,9 +44,11 @@ fn main() -> ExitCode {
 
   let deadline = Instant::now() + Duration::from_secs(seconds);
 
-  let failures = AtomicU64::new(0);
+  let failures = Mutex::new(BTreeMap::<String, u64>::new());
 
   let next = AtomicU64::new(first);
+
+  Failure::listen();
 
   thread::scope(|scope| {
     for _ in 0..thread::available_parallelism().unwrap().get() {
@@ -59,12 +56,28 @@ fn main() -> ExitCode {
         while Instant::now() < deadline {
           let seed = next.fetch_add(1, Ordering::Relaxed);
 
-          let input = input(seed);
+          let source = fy_fuzz::generate(&input(seed));
 
-          for (name, check) in CHECKS {
-            if catch_unwind(AssertUnwindSafe(|| check(&input))).is_err() {
-              eprintln!("`{name}` failed with seed {seed}");
-              failures.fetch_add(1, Ordering::Relaxed);
+          for check in Check::ALL {
+            let Some(failure) = Failure::find(check, &source) else {
+              continue;
+            };
+
+            let key = format!("{check:?} at {}", failure.location);
+
+            let count = {
+              let mut failures = failures.lock().unwrap();
+              let count = failures.entry(key.clone()).or_default();
+              *count += 1;
+              *count
+            };
+
+            if count == 1 {
+              let source = failure.shrink(check, source.clone());
+
+              let message = Failure::find(check, &source).unwrap().message;
+
+              println!("{key} with seed {seed}\n{message}\n{source}\n");
             }
           }
         }
@@ -77,14 +90,19 @@ fn main() -> ExitCode {
     }
   });
 
-  let failures = failures.into_inner();
+  let failures = failures.into_inner().unwrap();
+
+  for (key, count) in &failures {
+    println!("{key}: {count}");
+  }
 
   println!(
-    "checked {} programs, {failures} failures",
-    next.into_inner() - first
+    "checked {} programs, {} failures",
+    next.into_inner() - first,
+    failures.values().sum::<u64>()
   );
 
-  if failures == 0 {
+  if failures.is_empty() {
     ExitCode::SUCCESS
   } else {
     ExitCode::FAILURE

@@ -11,25 +11,32 @@ use {
   output::Output,
   raised::Raised,
   rewriter::Rewriter,
+  signature::Signature,
   std::{
     cell::RefCell,
-    cmp::Ordering,
+    cmp::{self, Ordering},
     collections::BTreeMap,
     fmt::{self, Display, Formatter},
     io::{self, Write},
     iter,
+    panic::{self, AssertUnwindSafe},
     rc::{Rc, Weak},
     slice, str,
+    time::{Duration, Instant},
   },
+  structure::Structure,
   value::Value,
 };
 
-pub use functions::{
-  agree, collect, compile, edit, expand, format, generate, observe, replay,
-  run, syntax,
+pub use {
+  check::Check,
+  failure::Failure,
+  functions::{edit, format, generate, run, syntax},
 };
 
+mod check;
 mod closure;
+mod failure;
 mod frame;
 mod functions;
 mod generator;
@@ -39,6 +46,8 @@ mod observer;
 mod output;
 mod raised;
 mod rewriter;
+mod signature;
+mod structure;
 mod value;
 
 type Result<T = (), E = Raised> = std::result::Result<T, E>;

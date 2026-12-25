@@ -4,13 +4,15 @@ use super::*;
 pub(crate) enum Value {
   Boolean(bool),
   Builtin(String),
-  Error(String),
+  Constructor(Rc<Structure>),
   Float(f64),
   Function(Rc<Closure>),
+  Instance(Rc<Structure>, Vec<Self>),
   Integer(i64),
   List(Vec<Self>),
   Map(Vec<(Self, Self)>),
   Nil,
+  Predicate(Rc<Structure>),
   String(String),
 }
 
@@ -44,8 +46,11 @@ impl Value {
   pub(crate) fn equal(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Boolean(a), Self::Boolean(b)) => a == b,
-      (Self::Error(a), Self::Error(b)) | (Self::String(a), Self::String(b)) => {
-        a == b
+      (Self::Function(a), Self::Function(b)) => Rc::ptr_eq(a, b),
+      (Self::Builtin(a), Self::Builtin(b))
+      | (Self::String(a), Self::String(b)) => a == b,
+      (Self::Instance(a, fields), Self::Instance(b, others)) => {
+        a.name == b.name && fields.iter().zip(others).all(|(a, b)| a.equal(b))
       }
       (Self::List(a), Self::List(b)) => {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.equal(b))
@@ -59,6 +64,17 @@ impl Value {
       (Self::Nil, Self::Nil) => true,
       _ => self.compare(other) == Some(Ordering::Equal),
     }
+  }
+
+  pub(crate) fn error(message: String) -> Self {
+    let structure = Structure {
+      fields: vec!["message".into()],
+      frame: Rc::default(),
+      labels: Vec::new(),
+      name: "Error".into(),
+    };
+
+    Self::Instance(Rc::new(structure), vec![Self::String(message)])
   }
 
   pub(crate) fn find<'a>(
@@ -89,8 +105,11 @@ impl Value {
   pub(crate) fn kind(&self) -> &'static str {
     match self {
       Self::Boolean(_) => "boolean",
-      Self::Builtin(_) | Self::Function(_) => "function",
-      Self::Error(_) => "struct",
+      Self::Builtin(_)
+      | Self::Constructor(_)
+      | Self::Function(_)
+      | Self::Predicate(_) => "function",
+      Self::Instance(..) => "struct",
       Self::Float(_) => "float",
       Self::Integer(_) => "integer",
       Self::List(_) => "list",
@@ -105,6 +124,10 @@ impl Value {
       Self::String(text) => text.clone(),
       value => value.to_string(),
     }
+  }
+
+  pub(crate) fn texts(texts: Vec<String>) -> Self {
+    Self::List(texts.into_iter().map(Self::String).collect())
   }
 
   #[expect(clippy::cast_precision_loss)]
@@ -122,15 +145,30 @@ impl Display for Value {
     match self {
       Self::Boolean(value) => write!(f, "{value}"),
       Self::Builtin(name) => write!(f, "<{name}>"),
-      Self::Error(message) => {
-        write!(f, "(Error {})", Self::String(message.clone()))
-      }
       Self::Float(value) if value.is_nan() => write!(f, "+nan"),
       Self::Float(value) if value.is_infinite() => {
         write!(f, "{}inf", if *value > 0.0 { '+' } else { '-' })
       }
       Self::Float(value) => write!(f, "{value:?}"),
-      Self::Function(_) => write!(f, "<fn>"),
+      Self::Constructor(structure) => write!(f, "{}", structure.name),
+      Self::Function(closure) if closure.name.is_empty() => write!(f, "<fn>"),
+      Self::Function(closure) => write!(f, "<{}>", closure.name),
+      Self::Instance(structure, fields) => {
+        write!(f, "({}", structure.name)?;
+
+        for (index, (name, value)) in
+          structure.fields.iter().zip(fields).enumerate()
+        {
+          if index < structure.positional() {
+            write!(f, " {value}")?;
+          } else {
+            write!(f, " {name}: {value}")?;
+          }
+        }
+
+        write!(f, ")")
+      }
+      Self::Predicate(structure) => write!(f, "<{}?>", structure.name),
       Self::Integer(value) => write!(f, "{value}"),
       Self::List(items) => {
         let items = items.iter().map(Self::to_string).collect::<Vec<String>>();
