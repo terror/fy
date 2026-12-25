@@ -74,15 +74,18 @@ impl FromStr for Number {
         .parse::<i64>()
         .ok()
         .map(Self::Integer)
-        .context(error::IntegerOverflow);
+        .context(error::NumberRange);
     }
 
-    text
+    let value = text
       .parse::<f64>()
       .ok()
       .filter(|_| text.contains(|c: char| c.is_ascii_digit()))
-      .map(Self::Float)
-      .context(error::InvalidNumber { text })
+      .context(error::InvalidNumber { text })?;
+
+    ensure!(value.is_finite(), error::NumberRange);
+
+    Ok(Self::Float(value))
   }
 }
 

@@ -1683,7 +1683,7 @@ mod tests {
     error("(parse-number \"a\")", "foo:1:1: ~a~ is not a number");
     error(
       "(parse-number \"9223372036854775808\")",
-      "foo:1:1: integer is out of range",
+      "foo:1:1: number is out of range",
     );
     error(
       "(slice \"ab\" -1 1)",

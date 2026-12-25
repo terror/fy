@@ -259,7 +259,7 @@ impl Interpreter {
         } else if !digits.is_empty()
           && digits.chars().all(|c| c.is_ascii_digit())
         {
-          return Raised::error("integer is out of range");
+          return Raised::error("number is out of range");
         } else if let Ok(value) = text.parse::<f64>()
           && text.contains(|c: char| c.is_ascii_digit())
         {

@@ -82,8 +82,6 @@ pub enum Error {
     backtrace: Option<Backtrace>,
     source: io::Error,
   },
-  #[snafu(display("integer is out of range"))]
-  IntegerOverflow { backtrace: Option<Backtrace> },
   #[snafu(display("integer {value} is out of range for `{target}`"))]
   IntegerRange {
     backtrace: Option<Backtrace>,
@@ -138,6 +136,8 @@ pub enum Error {
     "only a call to a function can be retried or returned from"
   ))]
   NotRestartable { backtrace: Option<Backtrace> },
+  #[snafu(display("number is out of range"))]
+  NumberRange { backtrace: Option<Backtrace> },
   #[snafu(display("out of fuel"))]
   OutOfFuel { backtrace: Option<Backtrace> },
   #[snafu(display("out of memory"))]
