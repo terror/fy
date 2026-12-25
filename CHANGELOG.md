@@ -43,6 +43,7 @@
 - Comparing, printing and sorting large values spends fuel and can be
   interrupted
 - Large values are cut short in error messages
+- Functions used as map keys are still found after a garbage collection
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

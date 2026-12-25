@@ -77,7 +77,16 @@ impl Vm {
     self.work(1)?;
 
     match self.heap.get(value.address()) {
-      Object::Closure { .. } => hasher.write_u64(value.bits()),
+      Object::Closure {
+        captures,
+        prototype,
+      } => {
+        hasher.write_usize(prototype.index());
+
+        for capture in captures {
+          self.hash_value(*capture, budget, hasher)?;
+        }
+      }
       Object::Instance { fields, structure } => {
         hasher.write_usize(structure.index());
 
@@ -130,10 +139,8 @@ impl Vm {
 
         hasher.write(text.as_bytes());
       }
-      Object::Cell(_)
-      | Object::Entry { .. }
-      | Object::Integer(_)
-      | Object::Node { .. } => {
+      Object::Cell(_) => {}
+      Object::Entry { .. } | Object::Integer(_) | Object::Node { .. } => {
         unreachable!("internal objects aren't hashed, numbers come first")
       }
     }

@@ -1184,6 +1184,16 @@ mod tests {
   }
 
   #[test]
+  fn functions_are_keys() {
+    case(
+      "(define fs (map (range 0 40) (fn (i) (fn () i))))
+       (define m (fold fs {} (fn (m f) (put m f (f)))))
+       (= (map fs (fn (f) (get m f))) (range 0 40))",
+      "true",
+    );
+  }
+
+  #[test]
   fn large_maps() {
     for key in ["i", "\"k{i}\"", "[i {a: i}]", "(append (range 0 32) [i])"] {
       let case = |body: &str, expected: &str| {
