@@ -18,8 +18,6 @@ impl Vm {
 
   const POLL: u64 = 1 << 10;
 
-  const WORK: usize = 1 << 10;
-
   fn advance(
     &mut self,
     frame: &mut Frame,
@@ -682,18 +680,6 @@ impl Vm {
     guard.target.resume(frame)
   }
 
-  fn spend(&self, amount: u64) -> Result {
-    let Some(fuel) = self.fuel.get() else {
-      return Ok(());
-    };
-
-    self.fuel.set(Some(fuel.saturating_sub(amount)));
-
-    ensure!(fuel >= amount, error::OutOfFuel);
-
-    Ok(())
-  }
-
   fn step(
     &mut self,
     frame: &Frame,
@@ -724,7 +710,7 @@ impl Vm {
 
   #[cold]
   fn tick(&mut self) -> Result {
-    self.spend(1)?;
+    self.meter.spend(1)?;
 
     self.ticks = self.ticks.wrapping_add(1);
 
@@ -733,31 +719,6 @@ impl Vm {
     }
 
     self.checkpoint()
-  }
-
-  pub(crate) fn unmetered<T>(&self, f: impl FnOnce() -> T) -> T {
-    let (fuel, work) = (self.fuel.take(), self.work.get());
-
-    let value = f();
-
-    self.fuel.set(fuel);
-    self.work.set(work);
-
-    value
-  }
-
-  pub(crate) fn work(&self, steps: usize) -> Result {
-    let work = self.work.get() + steps;
-
-    self.work.set(work % Self::WORK);
-
-    if work < Self::WORK {
-      return Ok(());
-    }
-
-    self.check_interrupt()?;
-
-    self.spend(u64::try_from(work / Self::WORK).unwrap())
   }
 }
 

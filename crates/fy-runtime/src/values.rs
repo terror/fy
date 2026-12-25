@@ -9,6 +9,7 @@ impl Vm {
     let mut output = String::new();
 
     let result = self
+      .meter
       .unmetered(|| self.write(value, quoted, self.text_limit(), &mut output));
 
     if result.is_err() {
@@ -41,7 +42,7 @@ impl Vm {
     let mut pending = vec![(left, right)];
 
     while let Some((left, right)) = pending.pop() {
-      self.work(1)?;
+      self.meter.work(1)?;
 
       let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
         if self.equal_scalars(left, right) {
@@ -92,7 +93,7 @@ impl Vm {
           Object::Place { name: c, parent: d },
         ) if a == c => pending.push((b, d)),
         (Object::String(left), Object::String(right)) => {
-          self.work(left.len() / Self::TEXT_STEP)?;
+          self.meter.work(left.len() / Self::TEXT_STEP)?;
 
           if left != right {
             return Ok(false);
@@ -115,8 +116,9 @@ impl Vm {
   pub(crate) fn excerpt(&self, value: Value, quoted: bool) -> String {
     let mut output = String::new();
 
-    let result =
-      self.unmetered(|| self.write(value, quoted, Self::MAX_TEXT, &mut output));
+    let result = self
+      .meter
+      .unmetered(|| self.write(value, quoted, Self::MAX_TEXT, &mut output));
 
     if result.is_err() {
       output.truncate(output.floor_char_boundary(Self::MAX_TEXT));
@@ -513,7 +515,7 @@ impl Vm {
     let mut right = self.sort(right)?.into_iter().peekable();
 
     while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
-      self.work(1)?;
+      self.meter.work(1)?;
 
       let entry = if self.binary(Operator::Less, b.0, a.0)? == Value::TRUE {
         right.next()
@@ -564,7 +566,7 @@ impl Vm {
     let mut pieces = vec![Piece::Value { quoted, value }];
 
     while let Some(piece) = pieces.pop() {
-      self.work(1)?;
+      self.meter.work(1)?;
 
       match piece {
         Piece::Rest(list) => match self.split(list) {

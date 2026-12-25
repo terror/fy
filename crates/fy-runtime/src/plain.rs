@@ -47,7 +47,7 @@ impl Plain {
       error::Unrecordable { what: "deeply nested data" },
     }
 
-    vm.work(1)?;
+    vm.meter.work(1)?;
 
     let nested = |value| Self::nested(vm, value, depth + 1);
 
@@ -102,7 +102,7 @@ impl Plain {
   }
 
   pub(crate) fn new(vm: &Vm, value: Value) -> Result<Self> {
-    vm.unmetered(|| Self::nested(vm, value, 0))
+    vm.meter.unmetered(|| Self::nested(vm, value, 0))
   }
 
   fn unrecordable(vm: &Vm, value: Value) -> Error {

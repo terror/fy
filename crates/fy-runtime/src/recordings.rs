@@ -173,7 +173,7 @@ impl Vm {
       return Ok(());
     };
 
-    recorder.limits(self.fuel.get(), memory)?;
+    recorder.limits(self.meter.fuel.get(), memory)?;
     recorder.loans(loans)?;
     recorder.record(entry)
   }

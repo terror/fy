@@ -312,7 +312,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   ) -> T {
     let guard =
       Guard::new(self, Some(interrupt.clone()), |scope, interrupt| {
-        mem::swap(&mut scope.vm.interrupt, interrupt);
+        mem::swap(&mut scope.vm.meter.interrupt, interrupt);
         scope.vm.meter();
       });
 
@@ -578,8 +578,8 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let state = (Cell::new(None), true, Cell::new(0));
 
     let guard = Guard::new(self, state, |scope, (fuel, inside, work)| {
-      mem::swap(&mut scope.vm.fuel, fuel);
-      mem::swap(&mut scope.vm.work, work);
+      mem::swap(&mut scope.vm.meter.fuel, fuel);
+      mem::swap(&mut scope.vm.meter.work, work);
 
       if let Tape::Record(recorder) = &mut scope.vm.tape {
         mem::swap(&mut recorder.inside, inside);

@@ -21,6 +21,7 @@ use {
   loan::Loan,
   location::Location,
   member::Member,
+  meter::Meter,
   module_state::ModuleState,
   native::Native,
   number::Number,
@@ -114,6 +115,7 @@ mod location;
 mod machine;
 mod maps;
 mod member;
+mod meter;
 mod method;
 mod module_state;
 mod monitor;

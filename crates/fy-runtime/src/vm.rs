@@ -10,7 +10,6 @@ pub struct Vm {
   pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) depth: usize,
   pub(crate) frames: Vec<Frame>,
-  pub(crate) fuel: Cell<Option<u64>>,
   pub(crate) functions: Table<FunctionId, (String, Native)>,
   pub(crate) global_names: Table<GlobalId, NameId>,
   pub(crate) globals: Table<GlobalId, Value>,
@@ -22,11 +21,11 @@ pub struct Vm {
   pub(crate) input: Box<dyn BufRead>,
   pub(crate) inputs: Inputs,
   pub(crate) interned: usize,
-  pub(crate) interrupt: Option<Interrupt>,
   pub(crate) loader: Option<Loader>,
   pub(crate) loans: Vec<Loan>,
   pub(crate) main: Namespace,
   pub(crate) memory: usize,
+  pub(crate) meter: Meter,
   pub(crate) metered: bool,
   pub(crate) modules: BTreeMap<String, ModuleState>,
   pub(crate) monitor: Option<Rc<dyn Monitor>>,
@@ -42,7 +41,6 @@ pub struct Vm {
   #[cfg(feature = "jit")]
   pub(crate) tier: Tier,
   pub(crate) tracer: Option<Tracer>,
-  pub(crate) work: Cell<usize>,
 }
 
 impl Default for Vm {
@@ -60,17 +58,8 @@ impl Vm {
     self.meter();
   }
 
-  pub(crate) fn check_interrupt(&self) -> Result {
-    ensure! {
-      !self.interrupt.as_ref().is_some_and(Interrupt::is_triggered),
-      error::Interrupted,
-    }
-
-    Ok(())
-  }
-
   pub(crate) fn checkpoint(&mut self) -> Result {
-    self.check_interrupt()?;
+    self.meter.check_interrupt()?;
 
     self.poll();
 
@@ -172,7 +161,7 @@ impl Vm {
   }
 
   pub fn fuel(&mut self, fuel: Option<u64>) {
-    self.fuel.set(fuel);
+    self.meter.fuel.set(fuel);
     self.meter();
   }
 
@@ -198,7 +187,7 @@ impl Vm {
     let state = (Cell::new(None), BTreeMap::new(), usize::MAX, false);
 
     let guard = Guard::new(self, state, |vm, (fuel, host, memory, metered)| {
-      mem::swap(&mut vm.fuel, fuel);
+      mem::swap(&mut vm.meter.fuel, fuel);
       mem::swap(&mut vm.host, host);
       mem::swap(&mut vm.memory, memory);
       mem::swap(&mut vm.metered, metered);
@@ -251,8 +240,8 @@ impl Vm {
   }
 
   pub(crate) fn meter(&mut self) {
-    self.metered = self.fuel.get().is_some()
-      || self.interrupt.is_some()
+    self.metered = self.meter.fuel.get().is_some()
+      || self.meter.interrupt.is_some()
       || self.monitor.is_some();
   }
 
@@ -444,7 +433,6 @@ impl Vm {
       definitions: BTreeMap::new(),
       depth: 0,
       frames: Vec::new(),
-      fuel: Cell::new(None),
       functions: Table::default(),
       global_names: Table::default(),
       globals: Table::default(),
@@ -456,11 +444,11 @@ impl Vm {
       input: Box::new(io::empty()),
       inputs: Inputs::default(),
       interned: 0,
-      interrupt: None,
       loader: None,
       loans: Vec::new(),
       main: Namespace::default(),
       memory: usize::MAX,
+      meter: Meter::default(),
       metered: false,
       modules: BTreeMap::new(),
       monitor: None,
@@ -476,7 +464,6 @@ impl Vm {
       #[cfg(feature = "jit")]
       tier: Tier::new(threshold),
       tracer: None,
-      work: Cell::new(0),
     };
 
     vm.load_builtins();

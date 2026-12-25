@@ -74,7 +74,7 @@ impl Vm {
     budget: &mut usize,
     hasher: &mut impl Hasher,
   ) -> Result {
-    self.work(1)?;
+    self.meter.work(1)?;
 
     match self.heap.get(value.address()) {
       Object::Closure {
@@ -99,7 +99,7 @@ impl Vm {
 
         let count = entries.len() / 2;
 
-        self.work(count)?;
+        self.meter.work(count)?;
 
         let share = *budget / count.max(1);
 
@@ -135,7 +135,7 @@ impl Vm {
       }
       Object::Place { name, .. } => hasher.write_usize(name.index()),
       Object::String(text) => {
-        self.work(text.len() / Self::TEXT_STEP)?;
+        self.meter.work(text.len() / Self::TEXT_STEP)?;
 
         hasher.write(text.as_bytes());
       }
@@ -229,7 +229,7 @@ impl Vm {
     let (bitmap, index, occupied) = if shift >= u64::BITS {
       let (key, _) = self.entry(entry);
 
-      self.work(children.len())?;
+      self.meter.work(children.len())?;
 
       let index = self.entry_position(&children, key)?;
 
@@ -448,7 +448,7 @@ impl Vm {
     let mut children = children.to_vec();
 
     let (bit, index) = if shift >= u64::BITS {
-      self.work(children.len())?;
+      self.meter.work(children.len())?;
 
       (0, self.entry_position(&children, key)?)
     } else {

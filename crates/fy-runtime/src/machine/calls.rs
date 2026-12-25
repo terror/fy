@@ -3,7 +3,7 @@ use super::*;
 impl Vm {
   pub(crate) fn apply(&mut self, start: usize) -> Result {
     if self.depth == 0 {
-      self.work.set(0);
+      self.meter.work.set(0);
     }
 
     let result = match self.prepare(start, None, None) {
