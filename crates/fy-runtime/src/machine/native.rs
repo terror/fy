@@ -215,8 +215,8 @@ mod tests {
 
     let run = |source: &str, threshold| {
       let mut vm = Vm::with_config(Config {
-        stress: false,
         threshold,
+        ..Config::default()
       });
 
       vm.scope(|scope| {

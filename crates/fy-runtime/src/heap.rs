@@ -7,6 +7,7 @@ pub(crate) struct Heap {
   collections: u64,
   limit: usize,
   live: usize,
+  nursery: usize,
   old: usize,
   remembered: Vec<usize>,
   scratch: Vec<u64>,
@@ -17,7 +18,7 @@ pub(crate) struct Heap {
 impl Heap {
   const FIRST: u64 = Header::STALE + 1;
   const MIN_NURSERY: usize = 1 << 12;
-  const NURSERY: usize = 1 << 15;
+  pub(crate) const NURSERY: usize = 1 << 15;
 
   fn address(&self, index: usize) -> u64 {
     self.base + u64::try_from(index).unwrap()
@@ -96,7 +97,7 @@ impl Heap {
     };
 
     if collection == Collection::Major {
-      survivors.words.reserve(end + Self::NURSERY);
+      survivors.words.reserve(end + self.nursery);
     }
 
     let remembered = mem::take(&mut self.remembered);
@@ -279,13 +280,14 @@ impl Heap {
     self.live
   }
 
-  pub(crate) fn new(stress: bool) -> Self {
+  pub(crate) fn new(stress: bool, nursery: usize) -> Self {
     Self {
       base: Self::FIRST,
-      capacity: Self::NURSERY,
+      capacity: nursery,
       collections: 0,
       limit: usize::MAX,
       live: 0,
+      nursery,
       old: 0,
       remembered: Vec::new(),
       scratch: Vec::new(),
@@ -298,7 +300,7 @@ impl Heap {
     let major = if self.stress {
       self.collections.is_multiple_of(2)
     } else {
-      self.is_bloated() && self.old > Self::NURSERY
+      self.is_bloated() && self.old > self.nursery
     };
 
     if major {
@@ -319,7 +321,9 @@ impl Heap {
   }
 
   fn nursery(&self) -> usize {
-    self.limit.clamp(Self::MIN_NURSERY, Self::NURSERY)
+    self
+      .limit
+      .clamp(Self::MIN_NURSERY.min(self.nursery), self.nursery)
   }
 
   pub(crate) fn pair(&self, address: u64) -> Option<(Value, Value)> {
@@ -382,7 +386,7 @@ mod tests {
 
   #[test]
   fn addresses_wrap() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     heap.base = Value::PAYLOAD_MAX / 2;
 
@@ -396,7 +400,7 @@ mod tests {
 
   #[test]
   fn capacity_fits_additional_words() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     assert!(heap.is_full(Heap::NURSERY + 1));
 
@@ -407,7 +411,7 @@ mod tests {
 
   #[test]
   fn cells_and_aggregates_are_traced() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let string = heap.allocate(Object::String("foo"));
 
@@ -457,7 +461,7 @@ mod tests {
 
   #[test]
   fn garbage_is_dropped() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     heap.allocate(Object::String("foo"));
 
@@ -471,7 +475,7 @@ mod tests {
 
   #[test]
   fn shared_objects_are_copied_once() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let string = heap.allocate(Object::String("foo bar baz"));
 
@@ -494,7 +498,7 @@ mod tests {
   #[test]
   #[should_panic(expected = "stale value")]
   fn stale_values_are_detected() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let value = heap.allocate(Object::String("foo"));
 
@@ -505,7 +509,7 @@ mod tests {
 
   #[test]
   fn limits_shrink_the_nursery() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     heap.limit(0);
 
@@ -515,7 +519,7 @@ mod tests {
 
   #[test]
   fn minor_collections_keep_old_objects_in_place() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let mut old = heap.allocate(Object::String("foo"));
 
@@ -538,8 +542,20 @@ mod tests {
   }
 
   #[test]
+  fn nurseries_are_configurable() {
+    let mut heap = Heap::new(false, 8);
+
+    assert!(!heap.is_full(8));
+    assert!(heap.is_full(9));
+
+    heap.collect(Collection::Minor, [], 0);
+
+    assert_eq!(heap.capacity, 8);
+  }
+
+  #[test]
   fn old_cells_keep_new_objects() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let mut cell = heap.allocate(Object::Cell(Value::NIL));
 
@@ -573,7 +589,7 @@ mod tests {
 
   #[test]
   fn remembered_cells_are_moved_once() {
-    let mut heap = Heap::new(false);
+    let mut heap = Heap::new(false, Heap::NURSERY);
 
     let mut cell = heap.allocate(Object::Cell(Value::NIL));
 
@@ -606,7 +622,7 @@ mod tests {
   #[test]
   #[should_panic(expected = "stale value")]
   fn stale_values_are_detected_after_minor_collections() {
-    let mut heap = Heap::new(true);
+    let mut heap = Heap::new(true, Heap::NURSERY);
 
     let value = heap.allocate(Object::String("foo"));
 

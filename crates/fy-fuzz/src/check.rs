@@ -72,6 +72,7 @@ impl Check {
     }
 
     let vm = Vm::with_config(Config {
+      nursery: 1 << (6 + source.len() % 10),
       stress: source.len().is_multiple_of(2),
       threshold: Some(if source.len() % 4 < 2 { 0 } else { 3 }),
     });

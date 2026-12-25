@@ -428,7 +428,11 @@ impl Vm {
     static ID: AtomicU64 = AtomicU64::new(0);
 
     #[cfg_attr(not(feature = "jit"), expect(unused_variables))]
-    let Config { stress, threshold } = config;
+    let Config {
+      nursery,
+      stress,
+      threshold,
+    } = config;
 
     let mut vm = Self {
       aborted: false,
@@ -446,7 +450,7 @@ impl Vm {
       globals: Table::default(),
       handlers: Vec::new(),
       hasher: RandomState::new(),
-      heap: Heap::new(stress),
+      heap: Heap::new(stress, nursery),
       host: BTreeMap::new(),
       id: ID.fetch_add(1, atomic::Ordering::Relaxed),
       input: Box::new(io::empty()),
