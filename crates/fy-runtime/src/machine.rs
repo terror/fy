@@ -1351,6 +1351,11 @@ mod tests {
     case("(macro (f a) (fn (b) (+ a b))) ((f 1) 2)", "3");
     case("(macro (f a b) (macro (a c) [b c])) (f g 1) (g 2)", "[1 2]");
     case(
+      "(macro (f a b) (macro (a b ...) [b ...])) (f g c) (g 1 2)",
+      "[1 2]",
+    );
+    case("(macro (f a) '(a ...)) (f 1)", "[1 ...]");
+    case(
       "(macro (f a) (struct a b) (a 1)) (f Foo) (Foo? (Foo 1))",
       "true",
     );

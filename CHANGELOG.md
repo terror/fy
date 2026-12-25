@@ -94,6 +94,8 @@
 - A function of your own called `begin` is called inside a body too
 - `fy fmt` takes time in proportion to the size of the file
 - Long functions, and files with many unknown names, compile much faster
+- `...` after something in a macro that never repeats is an error where the macro
+  is defined, not where it is used
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

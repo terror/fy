@@ -724,6 +724,12 @@ mod tests {
       "a",
       "~a~ can match several values, follow it with ~...~",
     );
+    case("(macro (f a) [a ...])", "...", "~...~ can't be used here");
+    case(
+      "(macro (f a ...) [(a ...) ...])",
+      "...",
+      "~...~ can't be used here",
+    );
     case("(macro (f) ,1)", ",1", "code can't run in a macro yet");
     case(
       "(macro (f) 1) f",

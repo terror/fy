@@ -74,12 +74,28 @@ impl Rule {
     items: &[&Datum],
     depth: usize,
     quotes: usize,
+    literal: bool,
     depths: &BTreeMap<Name, usize>,
   ) -> Result {
     items.iter().enumerate().try_for_each(|(i, item)| {
-      let depth = depth + usize::from(Self::repeats(items, i));
+      let repeats = Self::repeats(items, i);
 
-      Self::check_datum(item, depth, quotes, depths)
+      if repeats
+        && !literal
+        && Self::mentions(item, &|name| depths.contains_key(name))
+        && !Self::mentions(item, &|name| {
+          depths.get(name).is_some_and(|known| *known > depth)
+        })
+      {
+        return Err(CompileError::new(
+          CompileErrorKind::Unexpected { text: "..." },
+          items[i + 1].span,
+        ));
+      }
+
+      let depth = depth + usize::from(repeats);
+
+      Self::check_datum(item, depth, quotes, literal, depths)
     })
   }
 
@@ -87,6 +103,7 @@ impl Rule {
     datum: &Datum,
     depth: usize,
     quotes: usize,
+    literal: bool,
     depths: &BTreeMap<Name, usize>,
   ) -> Result {
     if let Some(name) = datum.name()
@@ -114,7 +131,20 @@ impl Rule {
       _ => quotes,
     };
 
-    Self::check(&datum.children(), depth, quotes, depths)
+    let children = datum.children();
+
+    let literal = literal
+      || match &datum.kind {
+        DatumKind::Form(items) => items.first().is_some_and(|head| {
+          head.is_keyword("macro") || head.is_keyword("quote")
+        }),
+        DatumKind::Prefixed { prefix, .. } => {
+          matches!(prefix, Prefix::Quasiquote | Prefix::Quote)
+        }
+        _ => false,
+      };
+
+    Self::check(&children, depth, quotes, literal, depths)
   }
 
   fn match_datum(
@@ -259,6 +289,14 @@ impl Rule {
     Self::match_items(&self.pattern, items, &mut fragments).then_some(fragments)
   }
 
+  fn mentions(datum: &Datum, f: &impl Fn(&Name) -> bool) -> bool {
+    datum.name().is_some_and(f)
+      || datum
+        .children()
+        .into_iter()
+        .any(|child| Self::mentions(child, f))
+  }
+
   pub(crate) fn names(pattern: &[Datum]) -> Vec<Name> {
     let mut depths = BTreeMap::new();
 
@@ -272,7 +310,13 @@ impl Rule {
 
     Self::bind(&pattern.iter().collect::<Vec<&Datum>>(), 0, &mut depths)?;
 
-    Self::check(&template.iter().collect::<Vec<&Datum>>(), 0, 0, &depths)?;
+    Self::check(
+      &template.iter().collect::<Vec<&Datum>>(),
+      0,
+      0,
+      false,
+      &depths,
+    )?;
 
     Ok(Self {
       pattern: pattern.to_vec(),
