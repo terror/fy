@@ -436,7 +436,7 @@ impl<E: Environment> Analyzer<'_, E> {
             key: Key::Symbol(name),
             label,
             ..
-          } => names.push((name.as_str().into(), *label)),
+          } => names.push((name.clone(), *label)),
           _ => Self::names(datum, &mut names)?,
         }
       }
@@ -460,8 +460,7 @@ impl<E: Environment> Analyzer<'_, E> {
           } => {
             let default = value.as_deref().map(|value| this.expression(value));
 
-            let variable =
-              this.scopes.last().unwrap()[&name.as_str().into()].clone();
+            let variable = this.scopes.last().unwrap()[name].clone();
 
             variable.defined.set(true);
 
@@ -471,7 +470,7 @@ impl<E: Environment> Analyzer<'_, E> {
 
             labels.push(LabelParameter {
               default,
-              name: this.environment.intern(name),
+              name: this.environment.intern(&name.text),
               variable,
             });
           }

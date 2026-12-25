@@ -945,7 +945,7 @@ mod tests {
         let key = match key {
           Key::Integer(key) => key.to_string(),
           Key::String(key) => format!("{key:?}"),
-          Key::Symbol(key) => key.clone(),
+          Key::Symbol(key) => key.to_string(),
         };
 
         match value {

@@ -39,12 +39,15 @@ impl Expander<'_> {
       DatumKind::List(items) => DatumKind::List(self.items(items, fragments)?),
       DatumKind::Map(items) => DatumKind::Map(self.items(items, fragments)?),
       DatumKind::Pair { key, value, .. } => DatumKind::Pair {
-        key: key.clone(),
+        key: match key {
+          Key::Integer(_) | Key::String(_) => key.clone(),
+          Key::Symbol(name) => Key::Symbol(name.mark(self.mark)),
+        },
         label: self.span,
         value: match (key, value) {
           (_, Some(value)) => Some(self.datum(value, fragments)?.into()),
-          (Key::Symbol(key), None) => {
-            Some(self.symbol(&key.as_str().into(), fragments)?.into())
+          (Key::Symbol(name), None) if fragments.contains_key(name) => {
+            Some(self.symbol(name, fragments)?.into())
           }
           _ => None,
         },
@@ -179,7 +182,7 @@ impl Expander<'_> {
       DatumKind::Pair { key, value, .. } => match (key, value) {
         (_, Some(value)) => Self::names(value, names),
         (Key::Symbol(key), None) => {
-          names.insert(key.as_str().into());
+          names.insert(key.clone());
         }
         _ => {}
       },
@@ -201,12 +204,12 @@ impl Expander<'_> {
 
   fn notation(span: Span, items: Vec<Datum>) -> DatumKind {
     let symbol = |datum: &Datum| match &datum.kind {
-      DatumKind::Symbol(name) => Some(name.text.clone()),
+      DatumKind::Symbol(name) => Some(name.clone()),
       _ => None,
     };
 
     match items.as_slice() {
-      [head, key, value] if symbol(head).as_deref() == Some(":") => {
+      [head, key, value] if head.is_keyword(":") => {
         let key = match &key.kind {
           DatumKind::Integer(key) => Some(Key::Integer(*key)),
           DatumKind::String(segments) => match segments.as_slice() {
@@ -225,10 +228,12 @@ impl Expander<'_> {
         }
       }
       [head, object, fields @ ..]
-        if symbol(head).as_deref() == Some(".") && !fields.is_empty() =>
+        if head.is_keyword(".") && !fields.is_empty() =>
       {
-        if let Some(fields) =
-          fields.iter().map(symbol).collect::<Option<Vec<String>>>()
+        if let Some(fields) = fields
+          .iter()
+          .map(|field| Some(symbol(field)?.text))
+          .collect::<Option<Vec<String>>>()
         {
           return DatumKind::Path {
             fields,

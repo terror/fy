@@ -1359,6 +1359,17 @@ mod tests {
       "(macro (f a) (try a (catch b => [b]) (finally 1))) (f (raise 2))",
       "[2]",
     );
+    case(
+      "(macro (f a) (fn (b: 1) [a b])) (define b 2) [((f b)) ((f b) b: 3)]",
+      "[[2 1] [2 3]]",
+    );
+    case("(macro (f) (fn (a:) a)) ((f) a: 1)", "1");
+    case("(macro (f a) (fn ((: a 1)) a)) ((f b))", "1");
+    case("(macro (f) (struct Foo a:)) (f) 1", "1");
+    case(
+      "(macro (f a) (macro (a {b: c}) {b: c})) (f g) (g {b: 1})",
+      "{b: 1}",
+    );
     case("(macro (f) 1) (define (g f) (f)) (g (fn () 2))", "2");
     case("(macro (f) 1) (define (g) (define (f) 2) (f)) (g)", "2");
 

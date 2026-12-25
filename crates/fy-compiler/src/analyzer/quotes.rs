@@ -4,7 +4,8 @@ impl<E: Environment> Analyzer<'_, E> {
   pub(super) fn key(key: &Key) -> Literal {
     match key {
       Key::Integer(key) => Literal::Integer(*key),
-      Key::String(key) | Key::Symbol(key) => Literal::String(key.clone()),
+      Key::String(key) => Literal::String(key.clone()),
+      Key::Symbol(key) => Literal::String(key.text.clone()),
     }
   }
 
@@ -85,7 +86,7 @@ impl<E: Environment> Analyzer<'_, E> {
         let key = match key {
           Key::Integer(key) => Literal::Integer(*key),
           Key::String(key) => Literal::String(key.clone()),
-          Key::Symbol(key) => symbol(key),
+          Key::Symbol(key) => symbol(&key.text),
         };
 
         let value = value

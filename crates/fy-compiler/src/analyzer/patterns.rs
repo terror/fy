@@ -135,17 +135,17 @@ impl<E: Environment> Analyzer<'_, E> {
           return Self::fail(CompileErrorKind::Pattern, item.span);
         };
 
-        let field = self.environment.intern(name);
+        let field = self.environment.intern(&name.text);
 
         let Some(field) =
           structure.fields.position(|candidate| *candidate == field)
         else {
           return Self::fail(
             CompileErrorKind::UndefinedField {
-              field: name.clone(),
+              field: name.to_string(),
               name: structure.name,
               suggestion: Suggestion::closest(
-                name,
+                &name.text,
                 structure
                   .fields
                   .iter()
@@ -204,7 +204,7 @@ impl<E: Environment> Analyzer<'_, E> {
       DatumKind::Pair { key, label, value } => match (key, value) {
         (_, Some(value)) => Self::names(value, names),
         (Key::Symbol(name), None) => {
-          names.push((name.as_str().into(), *label));
+          names.push((name.clone(), *label));
           Ok(())
         }
         _ => Ok(()),
@@ -239,11 +239,9 @@ impl<E: Environment> Analyzer<'_, E> {
     match (key, value) {
       (_, Some(value)) => self.pattern(value),
       (Key::Symbol(name), None) => {
-        let name = Name::from(name.as_str());
+        self.occurrence(name, label, true);
 
-        self.occurrence(&name, label, true);
-
-        Ok(self.variable_pattern(&name))
+        Ok(self.variable_pattern(name))
       }
       _ => unreachable!("only names can stand for their own values"),
     }

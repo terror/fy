@@ -308,7 +308,7 @@ impl<E: Environment> Analyzer<'_, E> {
           key: Key::Symbol(key),
           value: Some(value),
           ..
-        } => match (key.as_str(), &value.kind) {
+        } => match (key.text.as_str(), &value.kind) {
           ("as", DatumKind::Symbol(alias)) => name.clone_from(alias),
           ("only", DatumKind::List(names)) => only = Some(names),
           _ => return Err(malformed(option.span)),
@@ -485,7 +485,7 @@ impl<E: Environment> Analyzer<'_, E> {
           key: Key::Symbol(field),
           label,
           ..
-        } => (field, *label),
+        } => (&field.text, *label),
         DatumKind::Symbol(field) if positional == fields.len() => {
           positional += 1;
           (&field.text, item.span)

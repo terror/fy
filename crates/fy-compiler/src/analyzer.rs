@@ -165,7 +165,9 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
           let value = self.label_value(name, *label, value.as_deref())?;
 
-          Ok((Argument::Label(self.environment.intern(name)), value))
+          let name = self.environment.intern(&name.text);
+
+          Ok((Argument::Label(name), value))
         }
         DatumKind::Spread(datum) => {
           Ok((Argument::Spread, self.expression(datum)))
@@ -471,19 +473,17 @@ impl<'a, E: Environment> Analyzer<'a, E> {
 
   fn label_value(
     &mut self,
-    name: &str,
+    name: &Name,
     label: Span,
     value: Option<&Datum>,
   ) -> Result<Expression> {
     if let Some(value) = value {
       Ok(self.expression(value))
     } else {
-      let name = Name::from(name);
-
-      self.occurrence(&name, label, true);
+      self.occurrence(name, label, true);
 
       Ok(Expression {
-        kind: self.symbol(&name, label)?,
+        kind: self.symbol(name, label)?,
         span: label,
       })
     }

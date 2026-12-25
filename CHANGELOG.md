@@ -85,6 +85,8 @@
 - A default or a `when` pattern that uses a name before it has a value is now an
   error, where it used to crash the program
 - `cond` with `else`, and `try` with `catch` or `finally`, work inside a macro
+- A label a macro makes up, such as in `(fn (count: 0) ...)`, is its own and no
+  longer clashes with a variable of yours
 
 ## [0.1.0](https://github.com/terror/fy/releases/tag/0.1.0) - 2026-12-24
 

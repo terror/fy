@@ -91,7 +91,7 @@ impl Rule {
       | DatumKind::Map(items) => Self::bind(items, depth, depths),
       DatumKind::Pair { key, value, .. } => match (key, value) {
         (_, Some(value)) => Self::bind_datum(value, depth, depths),
-        (Key::Symbol(key), None) => name(key.as_str().into()),
+        (Key::Symbol(key), None) => name(key.clone()),
         _ => Ok(()),
       },
       DatumKind::Path { object: datum, .. }
@@ -165,7 +165,7 @@ impl Rule {
       | DatumKind::Map(items) => Self::check(items, depth, quotes, depths),
       DatumKind::Pair { key, value, .. } => match (key, value) {
         (_, Some(value)) => Self::check_datum(value, depth, quotes, depths),
-        (Key::Symbol(key), None) => name(&key.as_str().into()),
+        (Key::Symbol(key), None) => name(key),
         _ => Ok(()),
       },
       DatumKind::Path { object: datum, .. } | DatumKind::Spread(datum) => {
@@ -236,7 +236,7 @@ impl Rule {
           value: other_value,
         },
       ) => {
-        key == other
+        key.normalize() == other.normalize()
           && match (
             Self::value(key, *label, value.as_deref()),
             Self::value(other, *other_label, other_value.as_deref()),
@@ -375,7 +375,7 @@ impl Rule {
     match (key, value) {
       (_, Some(value)) => Some(value.clone()),
       (Key::Symbol(key), None) => Some(Datum {
-        kind: DatumKind::Symbol(key.as_str().into()),
+        kind: DatumKind::Symbol(key.clone()),
         span,
       }),
       _ => None,

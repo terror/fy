@@ -84,7 +84,7 @@ impl Lowerer {
           })
           .collect(),
       ),
-      DatumKind::Symbol(name) => Key::Symbol(name.text),
+      DatumKind::Symbol(name) => Key::Symbol(name),
       kind => unreachable!("invalid label {kind:?}"),
     }
   }

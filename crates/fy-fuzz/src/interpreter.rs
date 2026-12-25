@@ -128,7 +128,7 @@ impl Interpreter {
         ..
       } = &argument.kind
       {
-        labels.insert(name.clone(), self.evaluate(value, frame)?);
+        labels.insert(name.text.clone(), self.evaluate(value, frame)?);
       } else {
         positional.push(self.evaluate(argument, frame)?);
       }
@@ -153,12 +153,12 @@ impl Interpreter {
 
       let frame = self.enter(closure, positional)?;
 
-      let value = match labels.remove(name) {
+      let value = match labels.remove(&name.text) {
         Some(value) => value,
         None => self.evaluate(default, &frame)?,
       };
 
-      frame.define(name, value);
+      frame.define(&name.text, value);
 
       return self.body(&closure.body, &frame);
     }
@@ -558,7 +558,7 @@ impl Interpreter {
           value: Some(value),
           ..
         } => entries.push((
-          Some(Value::String(name.clone())),
+          Some(Value::String(name.text.clone())),
           self.evaluate(value, frame)?,
         )),
         DatumKind::Spread(datum) => {
