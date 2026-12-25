@@ -47,6 +47,8 @@ The file holds your program, the input it read, and what `sleep` and other funct
 
 Every move runs the program again from the start, so moving through a long run takes about as long as the run did.
 
+Your own program can record too. [Recording](../embedding/recording.md) shows how.
+
 ## Format
 
 `fy fmt program.fy` rewrites a file in the one true style. It has no options. Add `--check` to only say whether a file needs it, which is handy in CI.

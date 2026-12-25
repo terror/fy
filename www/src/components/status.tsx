@@ -31,7 +31,7 @@ const GROUPS = [
       },
       {
         name: 'Time travel',
-        page: 'reference/tools',
+        page: 'embedding/recording',
         text: 'Record a run and step backwards from a bug.',
       },
       {

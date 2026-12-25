@@ -22,6 +22,7 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 - [Lending](embedding/lending.md): Let a script work on your own structs.
 - [Limits](embedding/limits.md): Decide what a script may do, and for how long.
 - [Live repair](embedding/live.md): Change a program while it runs, and carry on after an error.
+- [Recording](embedding/recording.md): Step backwards through a run of your own program.
 
 ## Reference
 

@@ -12,8 +12,8 @@
   bug
 - Changing a macro in the REPL updates the functions that use it
 - Ctrl-C stops code in the REPL without leaving it
-- `Vm::record` and `Scope::replay`, to do the same from Rust, for scripts that
-  don't borrow your structs
+- `fy::live::record`, to do the same with a script inside your own program,
+  including the structs you lend it
 - `Vm::attach` and `Monitor`, to build your own debugger
 - `Scope::interruptible`, to stop a script from another thread
 
