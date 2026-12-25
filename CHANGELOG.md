@@ -34,6 +34,8 @@
 - Variables shared by two functions stay shared after a full garbage collection
 - A Rust function that calls back into a busy script no longer panics when the
   `jit` feature is on
+- Compiling a long function no longer takes seconds and gigabytes of memory, and
+  a very long one stays interpreted
 - Deeply nested code no longer overflows the stack of a small thread
 - A Rust function that panics leaves the `Vm` usable, if you catch the panic
 - A tight limit on fuel or memory no longer stops the first script with a panic

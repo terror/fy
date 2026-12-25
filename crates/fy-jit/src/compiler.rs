@@ -12,6 +12,7 @@ pub(crate) struct Compiler<'a> {
   constants: &'a [u64],
   context: Value,
   departures: Vec<Departure>,
+  exit: Block,
   floats: HashMap<Value, Value>,
   height: usize,
   heights: &'a BTreeMap<Address, usize>,
@@ -26,6 +27,8 @@ pub(crate) struct Compiler<'a> {
   resumes: BTreeSet<Address>,
   saved: HashMap<usize, Value>,
   signature: SigRef,
+  size: usize,
+  storage: Storage,
   stubs: BTreeMap<Address, Block>,
   targets: BTreeSet<Address>,
   variables: Vec<Variable>,
@@ -105,7 +108,7 @@ impl<'a> Compiler<'a> {
     self.builder.seal_all_blocks();
     self.builder.finalize(target);
 
-    (self.resumes, self.variables.len())
+    (self.resumes, self.size)
   }
 
   fn continue_in(&mut self, block: Block) {
@@ -136,7 +139,7 @@ impl<'a> Compiler<'a> {
 
     let id = self.word(self.id.index());
 
-    self.leave(self.base, self.resume, id, None);
+    self.leave(self.base, self.resume, id);
 
     for (address, stub) in self.stubs.clone() {
       self.builder.seal_block(stub);
@@ -147,6 +150,22 @@ impl<'a> Compiler<'a> {
         self.builder.ins().jump(block, &[]);
       }
     }
+  }
+
+  fn exit(&mut self) {
+    self.builder.switch_to_block(self.exit);
+
+    let parameters = self.builder.block_params(self.exit).to_vec();
+
+    let index = self.index(self.base);
+
+    let length = self.builder.ins().iadd(index, parameters[1]);
+
+    self.set_field(offset_of!(Context, roots_length), length);
+
+    let id = self.word(self.id.index());
+
+    self.leave(self.base, parameters[0], id);
   }
 
   fn exits(&mut self) {
@@ -164,6 +183,8 @@ impl<'a> Compiler<'a> {
       self.continue_in(block);
       self.step();
     }
+
+    self.exit();
   }
 
   fn forget(&mut self) {
@@ -185,7 +206,10 @@ impl<'a> Compiler<'a> {
           address: self.address,
           block,
           height: self.heights[&self.address],
-          saved: self.saved.clone(),
+          saved: match self.storage {
+            Storage::Memory => HashMap::new(),
+            Storage::Registers => self.saved.clone(),
+          },
         });
 
         block
@@ -482,27 +506,12 @@ impl<'a> Compiler<'a> {
     }
   }
 
-  fn leave(
-    &mut self,
-    base: Value,
-    position: Value,
-    prototype: Value,
-    height: Option<usize>,
-  ) {
+  fn leave(&mut self, base: Value, position: Value, prototype: Value) {
     let index = self.index(base);
 
     self.set_field(offset_of!(Context, base), index);
     self.set_field(offset_of!(Context, position), position);
     self.set_field(offset_of!(Context, prototype), prototype);
-
-    if let Some(height) = height {
-      let length = self.builder.ins().iadd_imm_s(
-        index,
-        i64::try_from(self.prototype.locals + height).unwrap(),
-      );
-
-      self.set_field(offset_of!(Context, roots_length), length);
-    }
 
     let status = self.immediate(Jit::STEP);
 
@@ -536,11 +545,24 @@ impl<'a> Compiler<'a> {
 
     let parameters = builder.block_params(entry).to_vec();
 
+    let exit = builder.create_block();
+
+    builder.append_block_param(exit, I64);
+    builder.append_block_param(exit, I64);
+    builder.set_cold_block(exit);
+
     let height = heights.values().max().copied().unwrap_or_default() + 2;
 
-    let variables = (0..prototype.locals + height)
-      .map(|_| builder.declare_var(I64))
-      .collect();
+    let size = prototype.locals + height;
+
+    let storage = Storage::new(prototype, size);
+
+    let variables = match storage {
+      Storage::Memory => Vec::new(),
+      Storage::Registers => {
+        (0..size).map(|_| builder.declare_var(I64)).collect()
+      }
+    };
 
     Self {
       address: Address::FIRST,
@@ -550,6 +572,7 @@ impl<'a> Compiler<'a> {
       constants,
       context: parameters[0],
       departures: Vec::new(),
+      exit,
       floats: HashMap::new(),
       height: 0,
       heights,
@@ -564,6 +587,8 @@ impl<'a> Compiler<'a> {
       resumes: BTreeSet::from([Address::FIRST]),
       saved: HashMap::new(),
       signature,
+      size,
+      storage,
       stubs: BTreeMap::new(),
       targets: BTreeSet::new(),
       variables,
@@ -571,7 +596,9 @@ impl<'a> Compiler<'a> {
   }
 
   fn restore(&mut self, address: Address) {
-    let live = if address == Address::FIRST {
+    let first = address == Address::FIRST;
+
+    let live = if first {
       self.prototype.positional
         + usize::from(self.prototype.rest)
         + self.prototype.labels.len()
@@ -579,16 +606,28 @@ impl<'a> Compiler<'a> {
       self.prototype.locals + self.heights[&address]
     };
 
-    for index in 0..self.variables.len() {
-      let value = if index < live {
-        let value = self.load(self.base, index);
-        self.saved.insert(index, value);
-        value
-      } else {
-        self.immediate(self.layout.nil)
-      };
+    match self.storage {
+      Storage::Memory if first => {
+        let nil = self.immediate(self.layout.nil);
 
-      self.builder.def_var(self.variables[index], value);
+        for index in live..self.prototype.locals {
+          self.set(index, nil);
+        }
+      }
+      Storage::Memory => {}
+      Storage::Registers => {
+        for index in 0..self.size {
+          let value = if index < live {
+            let value = self.load(self.base, index);
+            self.saved.insert(index, value);
+            value
+          } else {
+            self.immediate(self.layout.nil)
+          };
+
+          self.set(index, value);
+        }
+      }
     }
   }
 
@@ -637,9 +676,12 @@ impl<'a> Compiler<'a> {
     self.flush();
 
     let position = self.word(self.address.index());
-    let prototype = self.word(self.id.index());
+    let length = self.word(self.prototype.locals + self.height);
 
-    self.leave(self.base, position, prototype, Some(self.height));
+    self
+      .builder
+      .ins()
+      .jump(self.exit, &[position.into(), length.into()]);
   }
 
   fn unless(&mut self, condition: Value, target: Address) {

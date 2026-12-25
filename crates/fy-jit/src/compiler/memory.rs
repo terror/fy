@@ -98,13 +98,30 @@ impl Compiler<'_> {
   }
 
   pub(super) fn flush(&mut self) {
-    for index in 0..self.prototype.locals + self.height {
-      let value = self.builder.use_var(self.variables[index]);
+    if self.storage == Storage::Memory {
+      return;
+    }
 
-      if self.saved.get(&index) != Some(&value) {
-        self.store(value, self.base, index);
+    for index in 0..self.prototype.locals + self.height {
+      let value = self.get(index);
+      self.save(index, value);
+    }
+  }
+
+  pub(super) fn get(&mut self, index: usize) -> Value {
+    match self.storage {
+      Storage::Memory => {
+        if let Some(value) = self.saved.get(&index) {
+          return *value;
+        }
+
+        let value = self.load(self.base, index);
+
         self.saved.insert(index, value);
+
+        value
       }
+      Storage::Registers => self.builder.use_var(self.variables[index]),
     }
   }
 
@@ -189,21 +206,33 @@ impl Compiler<'_> {
   pub(super) fn pop(&mut self) -> Value {
     self.height -= 1;
 
-    let index = self.prototype.locals + self.height;
-
-    self.builder.use_var(self.variables[index])
+    self.get(self.prototype.locals + self.height)
   }
 
   pub(super) fn push(&mut self, value: Value) {
-    let index = self.prototype.locals + self.height;
-
-    self.builder.def_var(self.variables[index], value);
+    self.set(self.prototype.locals + self.height, value);
 
     self.height += 1;
   }
 
   pub(super) fn read(&mut self, slot: Slot) -> Value {
-    self.builder.use_var(self.variables[slot.index()])
+    self.get(slot.index())
+  }
+
+  fn save(&mut self, index: usize, value: Value) {
+    if self.saved.get(&index) != Some(&value) {
+      self.store(value, self.base, index);
+      self.saved.insert(index, value);
+    }
+  }
+
+  pub(super) fn set(&mut self, index: usize, value: Value) {
+    match self.storage {
+      Storage::Memory => self.save(index, value),
+      Storage::Registers => {
+        self.builder.def_var(self.variables[index], value);
+      }
+    }
   }
 
   pub(super) fn set_field(&mut self, offset: usize, value: Value) {
@@ -255,6 +284,6 @@ impl Compiler<'_> {
   }
 
   pub(super) fn write(&mut self, slot: Slot, value: Value) {
-    self.builder.def_var(self.variables[slot.index()], value);
+    self.set(slot.index(), value);
   }
 }

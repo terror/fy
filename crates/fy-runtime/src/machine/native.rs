@@ -58,14 +58,16 @@ impl Vm {
     if self.tier.heat::<Native>(id, Value::LAYOUT) {
       let prototype = self.prototypes[id].clone();
 
-      let heights = fy_compiler::heights(self, &prototype).unwrap();
+      if self.tier.accepts(&prototype) {
+        let heights = fy_compiler::heights(self, &prototype).unwrap();
 
-      self.tier.compile(
-        id,
-        &prototype,
-        &heights,
-        self.constants.iter().as_slice(),
-      );
+        self.tier.compile(
+          id,
+          &prototype,
+          &heights,
+          self.constants.iter().as_slice(),
+        );
+      }
     }
 
     self.tier.is_entry(frame)
@@ -266,6 +268,39 @@ mod tests {
 
       assert_eq!(scope.extract::<i64>(value).unwrap(), 1);
     });
+  }
+
+  #[test]
+  fn large_functions_are_interpreted() {
+    #[track_caller]
+    fn case(count: usize, expected: bool) {
+      let mut vm = Vm::new();
+
+      let body = "(set! b (+ b (first [(bar a)]))) ".repeat(count);
+
+      let source = format!(
+        "(define (bar a) (+ a 1)) (define (foo a) (define b 0) {body} b) (foo 1)"
+      );
+
+      let value = vm.scope(|scope| {
+        let value = scope.run("foo", &source).unwrap();
+
+        scope.extract::<usize>(value).unwrap()
+      });
+
+      assert_eq!(value, 2 * count);
+
+      let foo = vm
+        .prototypes
+        .position(|prototype| prototype.name == "foo")
+        .unwrap();
+
+      assert_eq!(vm.tier.jit().is_compiled(foo), expected);
+    }
+
+    case(1, true);
+    case(50, true);
+    case(500, false);
   }
 
   #[test]

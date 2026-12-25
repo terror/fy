@@ -17,6 +17,7 @@ impl Jit {
   pub const CAPACITY: usize = 1 << 26;
   pub(crate) const FAILED: u64 = u64::MAX;
   pub(crate) const FINISHED: u64 = 1;
+  const MAX_COST: usize = 1 << 9;
   pub(crate) const STEP: u64 = 0;
 
   pub fn compile<T: Pod>(
@@ -45,6 +46,17 @@ impl Jit {
         self.resumes.insert(id, resumes);
       }
     }
+  }
+
+  fn cost(prototype: &Prototype) -> usize {
+    prototype
+      .code
+      .iter()
+      .map(|instruction| match instruction {
+        Instruction::Binary { .. } | Instruction::JumpUnless { .. } => 2,
+        _ => 1,
+      })
+      .sum()
   }
 
   fn define(
@@ -99,6 +111,10 @@ impl Jit {
 
     (registers.heap.as_ptr() as usize)
       .wrapping_sub(base.wrapping_mul(size_of::<u64>()))
+  }
+
+  pub fn is_accepted(&self, prototype: &Prototype) -> bool {
+    !self.full && Self::cost(prototype) <= Self::MAX_COST
   }
 
   pub fn is_compiled(&self, prototype: PrototypeId) -> bool {

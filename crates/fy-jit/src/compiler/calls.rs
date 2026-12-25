@@ -50,7 +50,7 @@ impl Compiler<'_> {
   fn callee(&mut self, count: usize) -> Value {
     let index = self.prototype.locals + self.height - count - 1;
 
-    let function = self.builder.use_var(self.variables[index]);
+    let function = self.get(index);
 
     let object = self.is_tagged(function, self.layout.object);
 
@@ -211,7 +211,7 @@ impl Compiler<'_> {
 
     self.continue_in(interpreted);
 
-    self.leave(base, position, prototype, None);
+    self.leave(base, position, prototype);
 
     self.continue_in(compiled);
 
@@ -226,7 +226,7 @@ impl Compiler<'_> {
     let first = self.prototype.locals + self.height - count - 1;
 
     let values = (first..=first + count)
-      .map(|index| self.builder.use_var(self.variables[index]))
+      .map(|index| self.get(index))
       .collect::<Vec<Value>>();
 
     for (index, value) in values.into_iter().enumerate() {

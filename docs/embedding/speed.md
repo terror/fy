@@ -13,7 +13,7 @@ There's nothing else to do. A function starts out interpreted, and is compiled o
 The feature is off unless you ask for it, because it has a price:
 
 - Your program takes longer to build and grows by a few megabytes.
-- Compiling happens on the thread that runs the script. A small function takes well under a millisecond, a long one takes more.
+- Compiling happens on the thread that runs the script. A small function takes about a millisecond at most, a long one up to about ten. Longer ones stay interpreted, so move a busy loop out of a very long function or script.
 - A script that finishes in a millisecond or two gains nothing, and can be a few percent slower.
 - The system has to allow a program to create machine code while it runs. Where it doesn't, scripts are interpreted as before.
 

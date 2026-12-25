@@ -8,6 +8,13 @@ pub(crate) struct Tier {
 }
 
 impl Tier {
+  pub(crate) fn accepts(&self, prototype: &Prototype) -> bool {
+    self
+      .jit
+      .as_ref()
+      .is_some_and(|jit| jit.is_accepted(prototype))
+  }
+
   pub(crate) fn compile(
     &mut self,
     id: PrototypeId,
@@ -51,7 +58,7 @@ impl Tier {
       self.threshold = None;
     }
 
-    self.jit.as_ref().is_some_and(|jit| !jit.is_full())
+    self.jit.is_some()
   }
 
   pub(crate) fn is_enabled(&self) -> bool {

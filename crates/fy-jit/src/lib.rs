@@ -42,6 +42,7 @@ use {
     panic::{self, AssertUnwindSafe},
     ptr, slice,
   },
+  storage::Storage,
 };
 
 pub use {
@@ -62,3 +63,4 @@ mod leaf;
 mod limited_memory;
 mod registers;
 mod source;
+mod storage;
