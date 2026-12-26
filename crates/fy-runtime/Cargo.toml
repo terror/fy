@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
+fy-bytecode = { version = "0.1.0", path = "../fy-bytecode" }
 fy-compiler = { version = "0.1.0", path = "../fy-compiler" }
 fy-jit = { version = "0.1.0", path = "../fy-jit", optional = true }
 fy-syntax = { version = "0.1.0", path = "../fy-syntax" }

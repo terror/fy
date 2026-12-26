@@ -156,7 +156,7 @@ impl Environment for Vm {
     self.store.structures[structure].constructor = Some(prototype);
   }
 
-  fn structure(&self, structure: StructureId) -> &Structure {
-    &self.store.structures[structure]
+  fn structures(&self) -> &Table<StructureId, Structure> {
+    &self.store.structures
   }
 }

@@ -2,18 +2,18 @@ use super::*;
 
 type Result<T = (), E = VerifyError> = std::result::Result<T, E>;
 
-pub(crate) struct Verifier<'a, E> {
+pub struct Verifier<'a> {
   address: Address,
-  environment: &'a E,
   heights: BTreeMap<Address, usize>,
   pending: Vec<Address>,
   prototype: &'a Prototype,
   state: VerifierState,
   states: BTreeMap<Address, VerifierState>,
+  structures: &'a Table<StructureId, Structure>,
   targets: BTreeSet<Address>,
 }
 
-impl<'a, E: Environment> Verifier<'a, E> {
+impl<'a> Verifier<'a> {
   fn call(&mut self, shape: CallId, extra: usize) -> Result {
     let shape =
       self
@@ -85,8 +85,8 @@ impl<'a, E: Environment> Verifier<'a, E> {
     self.replace(entries.len() + extra)
   }
 
-  pub(crate) fn heights(
-    environment: &'a E,
+  pub fn heights(
+    structures: &'a Table<StructureId, Structure>,
     prototype: &'a Prototype,
   ) -> Result<BTreeMap<Address, usize>> {
     let parameters = prototype.positional
@@ -103,12 +103,12 @@ impl<'a, E: Environment> Verifier<'a, E> {
 
     let mut verifier = Self {
       address: Address::FIRST,
-      environment,
       heights: BTreeMap::new(),
       pending: Vec::new(),
       prototype,
       state: state.clone(),
       states: BTreeMap::new(),
+      structures,
       targets: prototype
         .code
         .iter()
@@ -240,7 +240,7 @@ impl<'a, E: Environment> Verifier<'a, E> {
         self.state.handlers += 1;
       }
       Instruction::Instance(structure) => {
-        self.replace(self.environment.structure(structure).fields.len())?;
+        self.replace(self.structures[structure].fields.len())?;
       }
       Instruction::Interpolate(count) | Instruction::List(count) => {
         self.replace(count)?;
@@ -355,8 +355,11 @@ impl<'a, E: Environment> Verifier<'a, E> {
     }
   }
 
-  pub(crate) fn verify(environment: &'a E, prototype: &'a Prototype) -> Result {
-    Self::heights(environment, prototype).map(|_| ())
+  pub fn verify(
+    structures: &'a Table<StructureId, Structure>,
+    prototype: &'a Prototype,
+  ) -> Result {
+    Self::heights(structures, prototype).map(|_| ())
   }
 
   fn walk(&mut self, start: Address) -> Result {
@@ -426,10 +429,7 @@ mod tests {
         variables: Vec::new(),
       };
 
-      assert_eq!(
-        Verifier::verify(&TestEnvironment::default(), &prototype),
-        expected
-      );
+      assert_eq!(Verifier::verify(&Table::default(), &prototype), expected);
     }
 
     let address = Address::new;

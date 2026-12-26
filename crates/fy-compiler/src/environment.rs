@@ -35,5 +35,5 @@ pub trait Environment {
 
   fn set_constructor(&mut self, structure: StructureId, prototype: PrototypeId);
 
-  fn structure(&self, structure: StructureId) -> &Structure;
+  fn structures(&self) -> &Table<StructureId, Structure>;
 }

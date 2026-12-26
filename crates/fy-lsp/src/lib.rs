@@ -1,10 +1,13 @@
 use {
   builtin::Builtin,
   document::Document,
+  fy_bytecode::{
+    ConstantId, GlobalId, Id, Literal, NameId, Origin, Prototype, PrototypeId,
+    Structure, StructureId, Table,
+  },
   fy_compiler::{
-    Analysis, Binding, CompileErrorKind, ConstantId, Environment, GlobalId, Id,
-    Index, Literal, NameId, Namespace, Origin, Prototype, PrototypeId,
-    Referent, Structure, StructureId, Symbol, SymbolId, SymbolKind, Table,
+    Analysis, Binding, CompileErrorKind, Environment, Index, Namespace,
+    Referent, Symbol, SymbolId, SymbolKind,
   },
   fy_syntax::{
     Bracket, Datum, DatumKind, Diagnostic, Edit, LineIndex, Mark, Module, Note,

@@ -1086,7 +1086,8 @@ impl Vm {
       let prototype = self.store.prototypes[id].clone();
 
       if self.tier.accepts(&prototype) {
-        let heights = fy_compiler::heights(self, &prototype).unwrap();
+        let heights =
+          Verifier::heights(&self.store.structures, &prototype).unwrap();
 
         self.tier.compile(
           id,

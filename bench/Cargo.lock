@@ -643,9 +643,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fy-bytecode"
+version = "0.1.0"
+dependencies = [
+ "fy-syntax",
+ "snafu",
+]
+
+[[package]]
 name = "fy-compiler"
 version = "0.1.0"
 dependencies = [
+ "fy-bytecode",
  "fy-syntax",
  "snafu",
  "stacker",
@@ -661,7 +670,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
- "fy-compiler",
+ "fy-bytecode",
 ]
 
 [[package]]
@@ -669,6 +678,7 @@ name = "fy-runtime"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "fy-bytecode",
  "fy-compiler",
  "fy-jit",
  "fy-syntax",

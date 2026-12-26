@@ -26,7 +26,7 @@ use {
   departure::Departure,
   entry::Entry,
   flow::Flow,
-  fy_compiler::{
+  fy_bytecode::{
     Address, CaptureId, ConstantId, Frame, Id, Instruction, Intrinsic, Operand,
     Operator, Prototype, PrototypeId, Slot, Target,
   },

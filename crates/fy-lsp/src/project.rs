@@ -189,7 +189,7 @@ impl Environment for Project<'_> {
   ) {
   }
 
-  fn structure(&self, structure: StructureId) -> &Structure {
-    &self.structures[structure]
+  fn structures(&self) -> &Table<StructureId, Structure> {
+    &self.structures
   }
 }

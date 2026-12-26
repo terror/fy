@@ -1494,7 +1494,10 @@ impl<'a, E: Environment> Generator<'a, E> {
     prototype.spans = spans;
     prototype.variables = variables;
 
-    debug_assert_eq!(Verifier::verify(&*environment, &prototype), Ok(()));
+    debug_assert_eq!(
+      Verifier::verify(environment.structures(), &prototype),
+      Ok(())
+    );
 
     environment.prototype(prototype)
   }

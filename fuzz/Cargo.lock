@@ -289,9 +289,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "fy-bytecode"
+version = "0.1.0"
+dependencies = [
+ "fy-syntax",
+ "snafu",
+]
+
+[[package]]
 name = "fy-compiler"
 version = "0.1.0"
 dependencies = [
+ "fy-bytecode",
  "fy-syntax",
  "snafu",
  "stacker",
@@ -325,7 +334,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
- "fy-compiler",
+ "fy-bytecode",
 ]
 
 [[package]]
@@ -333,6 +342,7 @@ name = "fy-runtime"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "fy-bytecode",
  "fy-compiler",
  "fy-jit",
  "fy-syntax",

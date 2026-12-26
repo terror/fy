@@ -17,4 +17,4 @@ cranelift-frontend = "0.139.1"
 cranelift-jit = "0.139.1"
 cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"
-fy-compiler = { version = "0.1.0", path = "../fy-compiler" }
+fy-bytecode = { version = "0.1.0", path = "../fy-bytecode" }

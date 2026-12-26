@@ -9,7 +9,6 @@ id!(NameId);
 id!(PrototypeId);
 id!(Slot);
 id!(StructureId);
-id!(SymbolId);
 
 impl Address {
   pub const UNPATCHED: Self = Self(u32::MAX);
@@ -28,7 +27,8 @@ impl Address {
 }
 
 impl Slot {
-  pub(crate) fn next(self) -> Self {
+  #[must_use]
+  pub fn next(self) -> Self {
     Self(self.0 + 1)
   }
 }

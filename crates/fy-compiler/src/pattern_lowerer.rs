@@ -25,7 +25,8 @@ impl<'r, 'a, E: Environment> PatternLowerer<'r, 'a, E> {
     items: &[Datum],
     span: Span,
   ) -> Result<Pattern> {
-    let structure = self.lowerer.resolver.environment.structure(index).clone();
+    let structure =
+      self.lowerer.resolver.environment.structures()[index].clone();
 
     let mut fields = Vec::new();
 
@@ -178,7 +179,7 @@ impl<'r, 'a, E: Environment> PatternLowerer<'r, 'a, E> {
       DatumKind::Path { .. } | DatumKind::Symbol(_) => {
         let index = self.lowerer.resolver.structure(datum)?;
 
-        let structure = self.lowerer.resolver.environment.structure(index);
+        let structure = &self.lowerer.resolver.environment.structures()[index];
 
         if !structure.fields.is_empty() {
           return Err(CompileError::new(

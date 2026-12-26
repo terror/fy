@@ -6,12 +6,14 @@ use {
   count::Count,
   digest::Digest,
   function_id::FunctionId,
+  fy_bytecode::{
+    Address, Argument, CallShape, Capture, CaptureId, ConstantId, Frame,
+    GlobalId, Id, Instruction, Intrinsic, Literal, Local, MapEntry, NameId,
+    Operand, Operator, Origin, Prototype, PrototypeId, Script, Structure,
+    StructureId, Table, Target, id,
+  },
   fy_compiler::{
-    Address, Argument, Binding, CallShape, Capture, CaptureId, ConstantId,
-    Definition, Environment, Failure, Frame, GlobalId, Id, Instruction,
-    Intrinsic, Literal, Local, MapEntry, NameId, Namespace, Operand, Operator,
-    Origin, Program, Prototype, PrototypeId, Script, Structure, StructureId,
-    Table, Target, Transformer, id,
+    Binding, Definition, Environment, Failure, Namespace, Program, Transformer,
   },
   fy_syntax::{DatumKind, Key, Mark, Module},
   guard::Guard,
@@ -70,6 +72,7 @@ use {
 #[cfg(feature = "jit")]
 use {
   bridge::Bridge,
+  fy_bytecode::Verifier,
   fy_jit::{Exit, Host, Jit, Layout, Registers},
   tier::Tier,
 };

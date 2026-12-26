@@ -35,7 +35,7 @@ impl Operator {
       .find(|operator| operator.name() == name)
   }
 
-  pub(crate) fn is_variadic(self) -> bool {
+  pub fn is_variadic(self) -> bool {
     match self {
       Self::Add | Self::Divide | Self::Multiply | Self::Subtract => true,
       Self::Equal

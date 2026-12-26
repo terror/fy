@@ -138,13 +138,6 @@ pub(crate) fn grow<T>(f: impl FnOnce() -> T) -> T {
   stacker::maybe_grow(NEEDED, SIZE, f)
 }
 
-pub fn heights<E: Environment>(
-  environment: &E,
-  prototype: &Prototype,
-) -> Result<BTreeMap<Address, usize>, VerifyError> {
-  Verifier::heights(environment, prototype)
-}
-
 pub(crate) fn is_capitalized(name: &str) -> bool {
   name.starts_with(|c: char| c.is_ascii_uppercase())
 }

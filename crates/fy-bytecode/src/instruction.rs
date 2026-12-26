@@ -85,7 +85,7 @@ impl Instruction {
     self.target_mut().copied()
   }
 
-  pub(crate) fn target_mut(&mut self) -> Option<&mut Address> {
+  pub fn target_mut(&mut self) -> Option<&mut Address> {
     match self {
       Self::Find(target)
       | Self::Handler(target)
