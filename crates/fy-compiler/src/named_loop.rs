@@ -2,9 +2,9 @@ use super::*;
 
 #[derive(Debug)]
 pub struct NamedLoop {
-  pub(crate) arguments: Vec<Expression>,
+  pub arguments: Vec<Expression>,
   inline: OnceCell<bool>,
-  pub(crate) lambda: Lambda,
+  pub lambda: Lambda,
   pub(crate) variable: Rc<Variable>,
 }
 

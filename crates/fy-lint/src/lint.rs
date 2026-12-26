@@ -11,7 +11,11 @@ pub(crate) use {
 };
 
 pub(crate) trait Lint: Sync {
+  fn is_unnecessary(&self) -> bool {
+    false
+  }
+
   fn name(&self) -> &'static str;
 
-  fn run(&self, context: &LintContext) -> Vec<(Span, String)>;
+  fn run(&self, context: &LintContext) -> Vec<Finding>;
 }

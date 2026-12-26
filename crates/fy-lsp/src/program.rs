@@ -201,7 +201,10 @@ impl Program {
     });
 
     let warnings = warnings.into_iter().map(|warning| Problem {
-      kind: ProblemKind::Lint(warning.lint),
+      kind: ProblemKind::Lint {
+        name: warning.lint,
+        unnecessary: warning.unnecessary,
+      },
       message: warning.message,
       span: warning.span,
     });
@@ -324,7 +327,7 @@ impl Program {
       program
         .problems
         .iter()
-        .filter(|problem| !matches!(&problem.kind, ProblemKind::Lint(_)))
+        .filter(|problem| !matches!(&problem.kind, ProblemKind::Lint { .. }))
         .count()
     };
 

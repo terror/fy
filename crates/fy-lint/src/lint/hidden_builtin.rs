@@ -7,7 +7,7 @@ impl Lint for HiddenBuiltin {
     "hidden-builtin"
   }
 
-  fn run(&self, context: &LintContext) -> Vec<(Span, String)> {
+  fn run(&self, context: &LintContext) -> Vec<Finding> {
     context
       .index
       .symbols
@@ -22,7 +22,7 @@ impl Lint for HiddenBuiltin {
           && context.is_builtin(&symbol.name)
       })
       .map(|symbol| {
-        (
+        Finding::new(
           symbol.definition,
           format!("`{}` hides the built-in function", symbol.name),
         )

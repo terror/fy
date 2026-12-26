@@ -1,5 +1,6 @@
 use super::*;
 
+#[track_caller]
 pub(crate) fn case(lint: &str, source: &str, expected: &[(&str, &str)]) {
   let warnings = warnings(source)
     .into_iter()

@@ -20,7 +20,7 @@ pub fn check(path: &str, source: &str, levels: &Levels) -> Vec<Diagnostic> {
     .filter_map(|problem| {
       let severity = match problem.kind {
         ProblemKind::Error | ProblemKind::Undefined => Severity::Error,
-        ProblemKind::Lint(name) => match levels.get(name) {
+        ProblemKind::Lint { name, .. } => match levels.get(name) {
           Level::Error => Severity::Error,
           Level::Off => return None,
           Level::Warning => Severity::Warning,
@@ -32,7 +32,7 @@ pub fn check(path: &str, source: &str, levels: &Levels) -> Vec<Diagnostic> {
           .severity(severity);
 
       Some(match problem.kind {
-        ProblemKind::Lint(name) => diagnostic.lint(name),
+        ProblemKind::Lint { name, .. } => diagnostic.lint(name),
         ProblemKind::Error | ProblemKind::Undefined => diagnostic,
       })
     })

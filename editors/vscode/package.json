@@ -73,7 +73,7 @@
                 "warning",
                 "error"
               ],
-              "description": "An arm after one that matches everything, or code after `raise`."
+              "description": "An arm whose cases an earlier arm already takes, or code after something that always raises."
             },
             "unused-import": {
               "type": "string",

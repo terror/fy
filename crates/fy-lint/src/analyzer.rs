@@ -14,14 +14,14 @@ impl Analyzer {
     let mut warnings = Self::LINTS
       .iter()
       .flat_map(|lint| {
-        lint
-          .run(context)
-          .into_iter()
-          .map(|(span, message)| Warning {
-            lint: lint.name(),
-            message,
-            span,
-          })
+        let unnecessary = lint.is_unnecessary();
+
+        lint.run(context).into_iter().map(move |finding| Warning {
+          lint: lint.name(),
+          message: finding.message,
+          span: finding.span,
+          unnecessary,
+        })
       })
       .collect::<Vec<Warning>>();
 

@@ -1,14 +1,19 @@
 use {
   analyzer::Analyzer,
+  divergence::Divergence,
+  finding::Finding,
   fy_compiler::{
     Analysis, CompileErrorKind, Environment, Expression, ExpressionKind, Index,
-    Occurrence, Pattern, Referent, Symbol, SymbolKind,
+    Pattern, Referent, Symbol, SymbolKind,
   },
   fy_syntax::Span,
   lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
   lint_context::LintContext,
   serde::Deserialize,
-  std::collections::{BTreeMap, BTreeSet},
+  std::{
+    collections::{BTreeMap, BTreeSet},
+    ptr,
+  },
 };
 
 #[cfg(test)]
@@ -22,6 +27,8 @@ pub use {
 };
 
 mod analyzer;
+mod divergence;
+mod finding;
 mod functions;
 mod level;
 mod levels;

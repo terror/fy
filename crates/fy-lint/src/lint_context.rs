@@ -1,41 +1,24 @@
 use super::*;
 
 pub(crate) struct LintContext<'a> {
-  body: &'a Expression,
+  divergence: Divergence,
+  expressions: Vec<&'a Expression>,
   pub(crate) index: &'a Index,
   is_builtin: &'a dyn Fn(&str) -> bool,
-  raises: BTreeSet<(usize, usize)>,
   used: BTreeSet<(usize, usize)>,
 }
 
 impl<'a> LintContext<'a> {
-  pub(crate) fn expressions(&self) -> Vec<&'a Expression> {
-    let mut expressions = Vec::new();
+  pub(crate) fn diverges(&self, expression: &Expression) -> bool {
+    self.divergence.contains(expression)
+  }
 
-    let mut stack = vec![self.body];
-
-    while let Some(expression) = stack.pop() {
-      expressions.push(expression);
-      stack.extend(expression.children());
-    }
-
-    expressions
+  pub(crate) fn expressions(&self) -> &[&'a Expression] {
+    &self.expressions
   }
 
   pub(crate) fn is_builtin(&self, name: &str) -> bool {
     (self.is_builtin)(name)
-  }
-
-  pub(crate) fn is_raise(&self, expression: &Expression) -> bool {
-    matches!(
-      &expression.kind,
-      ExpressionKind::Call { function, .. }
-        if self.raises.contains(&Self::key(function.span))
-    )
-  }
-
-  fn key(span: Span) -> (usize, usize) {
-    (span.start, span.end)
   }
 
   pub(crate) fn new(
@@ -43,31 +26,35 @@ impl<'a> LintContext<'a> {
     index: &'a Index,
     is_builtin: &'a dyn Fn(&str) -> bool,
   ) -> Self {
-    let mut raises = BTreeSet::new();
+    let mut expressions = Vec::new();
 
-    let mut used = BTreeSet::new();
+    let mut stack = vec![body];
 
-    for Occurrence { referent, span, .. } in &index.occurrences {
-      match referent {
-        Referent::Builtin(name) if name == "raise" => {
-          raises.insert(Self::key(*span));
-        }
-        Referent::Builtin(_) | Referent::Member { .. } => {}
-        Referent::Symbol(symbol) => {
-          let definition = index.symbols[*symbol].definition;
-
-          if *span != definition {
-            used.insert(Self::key(definition));
-          }
-        }
-      }
+    while let Some(expression) = stack.pop() {
+      expressions.push(expression);
+      stack.extend(expression.children());
     }
 
+    let used = index
+      .occurrences
+      .iter()
+      .filter_map(|occurrence| {
+        let Referent::Symbol(symbol) = &occurrence.referent else {
+          return None;
+        };
+
+        let definition = index.symbols[*symbol].definition;
+
+        (occurrence.span != definition)
+          .then_some((definition.start, definition.end))
+      })
+      .collect();
+
     Self {
-      body,
+      divergence: Divergence::new(&expressions, index),
+      expressions,
       index,
       is_builtin,
-      raises,
       used,
     }
   }
@@ -75,18 +62,20 @@ impl<'a> LintContext<'a> {
   pub(crate) fn unused(
     &self,
     filter: impl Fn(&Symbol) -> bool,
-  ) -> Vec<(Span, String)> {
+  ) -> Vec<Finding> {
     self
       .index
       .symbols
       .iter()
       .filter(|symbol| {
+        let Span { end, start } = symbol.definition;
+
         filter(symbol)
           && !symbol.name.starts_with('_')
-          && !self.used.contains(&Self::key(symbol.definition))
+          && !self.used.contains(&(start, end))
       })
       .map(|symbol| {
-        (
+        Finding::new(
           symbol.definition,
           format!("`{}` is never used", symbol.name),
         )

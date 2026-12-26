@@ -171,7 +171,7 @@ impl Document {
               ProblemKind::Error => {
                 (None, lsp::DiagnosticSeverity::ERROR, None)
               }
-              ProblemKind::Lint(name) => {
+              ProblemKind::Lint { name, unnecessary } => {
                 let severity = match levels.get(name) {
                   Level::Error => lsp::DiagnosticSeverity::ERROR,
                   Level::Off => return None,
@@ -181,11 +181,7 @@ impl Document {
                 (
                   Some(lsp::NumberOrString::String((*name).into())),
                   severity,
-                  matches!(
-                    *name,
-                    "unused-import" | "unused-variable" | "unreachable-code"
-                  )
-                  .then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
+                  unnecessary.then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
                 )
               }
               ProblemKind::Undefined => {

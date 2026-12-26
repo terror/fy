@@ -3,11 +3,15 @@ use super::*;
 pub(crate) struct UnusedVariable;
 
 impl Lint for UnusedVariable {
+  fn is_unnecessary(&self) -> bool {
+    true
+  }
+
   fn name(&self) -> &'static str {
     "unused-variable"
   }
 
-  fn run(&self, context: &LintContext) -> Vec<(Span, String)> {
+  fn run(&self, context: &LintContext) -> Vec<Finding> {
     context.unused(|symbol| {
       symbol.scope.is_some()
         && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable)

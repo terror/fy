@@ -1,5 +1,8 @@
 pub(crate) enum ProblemKind {
   Error,
-  Lint(&'static str),
+  Lint {
+    name: &'static str,
+    unnecessary: bool,
+  },
   Undefined,
 }

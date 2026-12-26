@@ -3,11 +3,15 @@ use super::*;
 pub(crate) struct UnusedImport;
 
 impl Lint for UnusedImport {
+  fn is_unnecessary(&self) -> bool {
+    true
+  }
+
   fn name(&self) -> &'static str {
     "unused-import"
   }
 
-  fn run(&self, context: &LintContext) -> Vec<(Span, String)> {
+  fn run(&self, context: &LintContext) -> Vec<Finding> {
     context.unused(|symbol| {
       !symbol.exported
         && matches!(
