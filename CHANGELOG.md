@@ -23,6 +23,8 @@
   editor for unused names, unused imports, hidden built-in functions and code that
   never runs. `--allow` and `--deny`, or `fy.lints` in the editor, choose which
   ones matter, and `#;(allow unused-variable)` turns one off in a single place
+- Quick fixes in the editor: remove an unused import, start an unused name with
+  `_`, or allow a warning where it is
 
 ### Changed
 
@@ -30,6 +32,8 @@
   of data pauses far less often
 - Arithmetic with three or more arguments, such as `(* 2 x y)`, is as fast as
   writing it out in pairs
+- Changing large maps, putting values into text, calling built-in functions and
+  matching on `[]`, `nil` or a symbol take less time
 
 ### Fixed
 

@@ -11,9 +11,9 @@ use {
   },
   fy_lint::{Level, Levels},
   fy_syntax::{
-    Bracket, Datum, DatumKind, Diagnostic, Edit, LineIndex, Mark, Module, Note,
-    Parse, Severity, Span, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken,
-    format,
+    Bracket, Datum, DatumKind, Diagnostic, Edit, Key, LineIndex, Mark, Module,
+    Note, Parse, Severity, Span, SyntaxElement, SyntaxKind, SyntaxNode,
+    SyntaxToken, format,
   },
   lsp_types as lsp,
   module_file::ModuleFile,
@@ -23,6 +23,7 @@ use {
   problem_kind::ProblemKind,
   program::Program,
   project::Project,
+  quick_fix::QuickFix,
   serde::Deserialize,
   server::Server,
   std::{
@@ -45,6 +46,7 @@ mod problem;
 mod problem_kind;
 mod program;
 mod project;
+mod quick_fix;
 mod server;
 mod text;
 mod workspace;

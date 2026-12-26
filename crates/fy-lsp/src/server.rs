@@ -17,6 +17,12 @@ pub(crate) struct Server {
 impl Server {
   fn capabilities() -> lsp::ServerCapabilities {
     lsp::ServerCapabilities {
+      code_action_provider: Some(lsp::CodeActionProviderCapability::Options(
+        lsp::CodeActionOptions {
+          code_action_kinds: Some(vec![lsp::CodeActionKind::QUICKFIX]),
+          ..lsp::CodeActionOptions::default()
+        },
+      )),
       completion_provider: Some(lsp::CompletionOptions {
         trigger_characters: Some(vec!["(".into(), ".".into()]),
         ..lsp::CompletionOptions::default()
@@ -81,6 +87,18 @@ impl Server {
     let lsp_server::Request { id, method, params } = request;
 
     let result = match method.as_str() {
+      request::CodeActionRequest::METHOD => {
+        self.read(params, |document, params: lsp::CodeActionParams| {
+          let path = functions::path(params.text_document.uri.as_str());
+
+          document.code_actions(
+            params,
+            &self.levels,
+            path.as_deref(),
+            &self.workspace,
+          )
+        })
+      }
       request::Completion::METHOD => {
         self.read(params, |document, params: lsp::CompletionParams| {
           document.completions(params.text_document_position.position)
@@ -821,6 +839,99 @@ mod tests {
     );
 
     client.finish();
+  }
+
+  #[test]
+  fn code_actions() {
+    let mut client = Client::new();
+
+    let source = "(fn () (let (foo 1) 2))";
+
+    client.open(source);
+
+    let diagnostic = json!({
+      "code": "unused-variable",
+      "message": "`foo` is never used",
+      "range": range((0, 13), (0, 16)),
+      "severity": 2,
+      "source": "fy",
+      "tags": [1],
+    });
+
+    let params = json!({
+      "context": { "diagnostics": [] },
+      "range": range((0, 13), (0, 16)),
+      "textDocument": { "uri": "file:///foo.fy" },
+    });
+
+    assert_eq!(
+      client.result("textDocument/codeAction", &params),
+      json!([
+        {
+          "diagnostics": [diagnostic],
+          "edit": {
+            "changes": {
+              "file:///foo.fy": [{
+                "newText": "_foo",
+                "range": range((0, 13), (0, 16)),
+              }],
+            },
+          },
+          "isPreferred": true,
+          "kind": "quickfix",
+          "title": "Rename to `_foo`",
+        },
+        {
+          "diagnostics": [diagnostic],
+          "edit": {
+            "changes": {
+              "file:///foo.fy": [{
+                "newText": "#;(allow unused-variable)\n",
+                "range": range((0, 0), (0, 0)),
+              }],
+            },
+          },
+          "isPreferred": false,
+          "kind": "quickfix",
+          "title": "Allow `unused-variable` here",
+        },
+      ])
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn code_actions_can_be_left_out() {
+    #[track_caller]
+    fn case(options: serde_json::Value, context: serde_json::Value) {
+      let mut client = Client::with_options(options);
+
+      client.open("(fn (foo) 1)");
+
+      assert_eq!(
+        client.result(
+          "textDocument/codeAction",
+          &json!({
+            "context": context,
+            "range": range((0, 5), (0, 5)),
+            "textDocument": { "uri": "file:///foo.fy" },
+          }),
+        ),
+        json!([])
+      );
+
+      client.finish();
+    }
+
+    case(
+      json!({ "lints": { "unused-variable": "off" } }),
+      json!({ "diagnostics": [] }),
+    );
+    case(
+      json!({}),
+      json!({ "diagnostics": [], "only": ["refactor"] }),
+    );
   }
 
   #[test]

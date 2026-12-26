@@ -95,6 +95,78 @@ impl Document {
     }
   }
 
+  pub(crate) fn code_actions(
+    &self,
+    params: lsp::CodeActionParams,
+    levels: &Levels,
+    path: Option<&Path>,
+    workspace: &Workspace,
+  ) -> Vec<lsp::CodeActionOrCommand> {
+    let is_wanted = params.context.only.as_ref().is_none_or(|only| {
+      only.iter().any(|kind| {
+        let kind = kind.as_str();
+
+        kind.is_empty() || kind == "quickfix"
+      })
+    });
+
+    if !is_wanted {
+      return Vec::new();
+    }
+
+    let (Some(module), Some(program)) = (self.parse.module(), self.current())
+    else {
+      return Vec::new();
+    };
+
+    let start = self.offset(params.range.start);
+    let end = self.offset(params.range.end);
+
+    let mut actions = Vec::new();
+
+    for problem in program.problems() {
+      if !matches!(problem.kind, ProblemKind::Lint { .. })
+        || problem.span.start > end
+        || start > problem.span.end
+      {
+        continue;
+      }
+
+      let Some(diagnostic) = self.problem_diagnostic(problem, levels) else {
+        continue;
+      };
+
+      for fix in
+        QuickFix::new(problem, &module, program, self.source(), path, workspace)
+      {
+        let edits = fix
+          .edits
+          .into_iter()
+          .map(|edit| lsp::TextEdit {
+            new_text: edit.text,
+            range: self.range(edit.span),
+          })
+          .collect::<Vec<lsp::TextEdit>>();
+
+        actions.push(lsp::CodeActionOrCommand::CodeAction(lsp::CodeAction {
+          diagnostics: Some(vec![diagnostic.clone()]),
+          edit: Some(lsp::WorkspaceEdit {
+            changes: Some(
+              iter::once((params.text_document.uri.clone(), edits)).collect(),
+            ),
+            ..lsp::WorkspaceEdit::default()
+          }),
+          is_preferred: Some(fix.preferred),
+          kind: Some(lsp::CodeActionKind::QUICKFIX),
+          title: fix.title,
+          ..lsp::CodeAction::default()
+        }));
+      }
+    }
+
+    actions
+  }
+
   pub(crate) fn completions(
     &self,
     position: lsp::Position,
@@ -130,30 +202,32 @@ impl Document {
       .filter(|_| self.parse.errors.is_empty())
   }
 
-  pub(crate) fn diagnostics(&self, levels: &Levels) -> Vec<lsp::Diagnostic> {
-    let diagnostic =
-      |span: Span,
-       message: String,
-       severity: lsp::DiagnosticSeverity,
-       code: Option<lsp::NumberOrString>,
-       tags: Option<Vec<lsp::DiagnosticTag>>| {
-        lsp::Diagnostic {
-          code,
-          message,
-          range: self.range(span),
-          severity: Some(severity),
-          source: Some("fy".into()),
-          tags,
-          ..lsp::Diagnostic::default()
-        }
-      };
+  fn diagnostic(
+    &self,
+    span: Span,
+    message: String,
+    severity: lsp::DiagnosticSeverity,
+    code: Option<lsp::NumberOrString>,
+    tags: Option<Vec<lsp::DiagnosticTag>>,
+  ) -> lsp::Diagnostic {
+    lsp::Diagnostic {
+      code,
+      message,
+      range: self.range(span),
+      severity: Some(severity),
+      source: Some("fy".into()),
+      tags,
+      ..lsp::Diagnostic::default()
+    }
+  }
 
+  pub(crate) fn diagnostics(&self, levels: &Levels) -> Vec<lsp::Diagnostic> {
     self
       .parse
       .errors
       .iter()
       .map(|error| {
-        diagnostic(
+        self.diagnostic(
           error.span,
           error.kind.to_string(),
           lsp::DiagnosticSeverity::ERROR,
@@ -166,37 +240,7 @@ impl Document {
           .current()
           .into_iter()
           .flat_map(Program::problems)
-          .filter_map(|problem| {
-            let (code, severity, tags) = match &problem.kind {
-              ProblemKind::Error => {
-                (None, lsp::DiagnosticSeverity::ERROR, None)
-              }
-              ProblemKind::Lint { name, unnecessary } => {
-                let severity = match levels.get(name) {
-                  Level::Error => lsp::DiagnosticSeverity::ERROR,
-                  Level::Off => return None,
-                  Level::Warning => lsp::DiagnosticSeverity::WARNING,
-                };
-
-                (
-                  Some(lsp::NumberOrString::String((*name).into())),
-                  severity,
-                  unnecessary.then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
-                )
-              }
-              ProblemKind::Undefined => {
-                (None, lsp::DiagnosticSeverity::WARNING, None)
-              }
-            };
-
-            Some(diagnostic(
-              problem.span,
-              problem.message.clone(),
-              severity,
-              code,
-              tags,
-            ))
-          }),
+          .filter_map(|problem| self.problem_diagnostic(problem, levels)),
       )
       .collect()
   }
@@ -303,6 +347,38 @@ impl Document {
 
   pub(crate) fn offset(&self, position: lsp::Position) -> usize {
     self.text.offset(position)
+  }
+
+  fn problem_diagnostic(
+    &self,
+    problem: &Problem,
+    levels: &Levels,
+  ) -> Option<lsp::Diagnostic> {
+    let (code, severity, tags) = match &problem.kind {
+      ProblemKind::Error => (None, lsp::DiagnosticSeverity::ERROR, None),
+      ProblemKind::Lint { name, unnecessary } => {
+        let severity = match levels.get(name) {
+          Level::Error => lsp::DiagnosticSeverity::ERROR,
+          Level::Off => return None,
+          Level::Warning => lsp::DiagnosticSeverity::WARNING,
+        };
+
+        (
+          Some(lsp::NumberOrString::String((*name).into())),
+          severity,
+          unnecessary.then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
+        )
+      }
+      ProblemKind::Undefined => (None, lsp::DiagnosticSeverity::WARNING, None),
+    };
+
+    Some(self.diagnostic(
+      problem.span,
+      problem.message.clone(),
+      severity,
+      code,
+      tags,
+    ))
   }
 
   pub(crate) fn range(&self, span: Span) -> lsp::Range {

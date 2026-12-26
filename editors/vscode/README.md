@@ -7,6 +7,7 @@ Rust programs.
 - Errors as you type, and warnings for code that is probably wrong
 - Completion, with the parameters of each function
 - Go to definition, find every use, and rename
+- Quick fixes for warnings
 - Formatting
 - A Run button for the open file
 

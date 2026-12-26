@@ -94,6 +94,7 @@ It covers the next expression and everything inside it, and wins over `--deny`.
 - the parameters of a function as you call it, and its comment when you hover
 - go to definition across files, and every use of a name in the files you have open
 - renaming inside a file, which refuses when the new name would clash
+- fixes for warnings: remove an unused import, start an unused name with `_`, or allow the warning there
 - formatting
 - colors that know a function from a variable
 - an outline of the file
