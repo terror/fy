@@ -679,7 +679,10 @@ impl Interpreter {
         Value::String(text)
       }
       DatumKind::Symbol(name) => match frame.get(&name.text) {
-        Some(value) => value,
+        Some(value) => {
+          self.charge(value.size() / 8)?;
+          value
+        }
         None if Self::BUILTINS.contains(&name.text.as_str()) => {
           Value::Builtin(name.to_string())
         }
@@ -1380,6 +1383,16 @@ impl Interpreter {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn copying_large_values_is_given_up() {
+    let source = "(define foo [0]) (for (_ (range 0 64)) (set! foo [foo foo]))";
+
+    assert!(
+      Interpreter::run(&fy_syntax::parse("foo", source).unwrap().data)
+        .is_none()
+    );
+  }
 
   #[test]
   fn endless_recursion_is_given_up() {

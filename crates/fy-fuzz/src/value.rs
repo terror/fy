@@ -133,6 +133,29 @@ impl Value {
     }
   }
 
+  pub(crate) fn size(&self) -> usize {
+    match self {
+      Self::Boolean(_)
+      | Self::Builtin(_)
+      | Self::Constructor(_)
+      | Self::Float(_)
+      | Self::Function(_)
+      | Self::Integer(_)
+      | Self::Nil
+      | Self::Predicate(_) => 1,
+      Self::Instance(_, values) | Self::List(values) => {
+        1 + values.iter().map(Self::size).sum::<usize>()
+      }
+      Self::Map(entries) => {
+        1 + entries
+          .iter()
+          .map(|(key, value)| key.size() + value.size())
+          .sum::<usize>()
+      }
+      Self::String(text) => 1 + text.len(),
+    }
+  }
+
   pub(crate) fn text(&self) -> String {
     match self {
       Self::String(text) => text.clone(),
