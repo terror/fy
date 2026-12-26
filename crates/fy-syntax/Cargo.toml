@@ -1,6 +1,6 @@
 [package]
 name = "fy-syntax"
-version = "0.1.0"
+version = "0.2.0"
 description = "Parser and formatter for the fy language"
 authors.workspace = true
 edition.workspace = true

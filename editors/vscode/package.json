@@ -2,7 +2,7 @@
   "name": "fy",
   "displayName": "fy",
   "description": "Highlighting, errors, completion and formatting for the fy language",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "terror",
   "license": "CC0-1.0",
   "repository": {

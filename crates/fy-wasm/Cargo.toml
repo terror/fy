@@ -1,6 +1,6 @@
 [package]
 name = "fy-wasm"
-version = "0.1.0"
+version = "0.2.0"
 description = "The fy playground and website exhibits"
 authors.workspace = true
 edition.workspace = true
@@ -15,8 +15,8 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-fy-runtime = { version = "0.1.0", path = "../fy-runtime" }
-fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
+fy-runtime = { version = "0.2.0", path = "../fy-runtime" }
+fy-syntax = { version = "0.2.0", path = "../fy-syntax" }
 js-sys = "0.3.107"
 serde = { version = "1.0.230", features = ["derive"] }
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }

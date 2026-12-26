@@ -290,7 +290,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fy-bytecode"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fy-syntax",
  "snafu",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "fy-compiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fy-bytecode",
  "fy-syntax",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "fy-jit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "cranelift-codegen",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "fy-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "fy-bytecode",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "fy-syntax"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rowan",
  "snafu",

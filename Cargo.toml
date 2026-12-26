@@ -1,6 +1,6 @@
 [package]
 name = "fy"
-version = "0.1.0"
+version = "0.2.0"
 description = "A lisp that lives inside your Rust programs"
 authors.workspace = true
 edition.workspace = true
@@ -41,8 +41,8 @@ codegen-units = 1
 lto = true
 
 [dependencies]
-fy-live = { version = "0.1.0", path = "crates/fy-live", optional = true }
-fy-runtime = { version = "0.1.0", path = "crates/fy-runtime" }
+fy-live = { version = "0.2.0", path = "crates/fy-live", optional = true }
+fy-runtime = { version = "0.2.0", path = "crates/fy-runtime" }
 
 [features]
 jit = ["fy-runtime/jit"]

@@ -1,6 +1,6 @@
 [package]
 name = "fy-bytecode"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bytecode for the fy language"
 authors.workspace = true
 edition.workspace = true
@@ -11,5 +11,5 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
+fy-syntax = { version = "0.2.0", path = "../fy-syntax" }
 snafu = "0.9.2"
