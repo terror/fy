@@ -14,10 +14,12 @@ use {
   lsp_types as lsp,
   module_file::ModuleFile,
   module_state::ModuleState,
+  options::Options,
   problem::Problem,
   problem_kind::ProblemKind,
   program::Program,
   project::Project,
+  serde::Deserialize,
   server::Server,
   std::{
     collections::BTreeMap,
@@ -32,8 +34,11 @@ use {
 mod builtin;
 mod document;
 mod functions;
+mod level;
+mod levels;
 mod module_file;
 mod module_state;
+mod options;
 mod problem;
 mod problem_kind;
 mod program;
@@ -42,7 +47,7 @@ mod server;
 mod text;
 mod workspace;
 
-pub use functions::check;
+pub use {functions::check, fy_compiler::lints, level::Level, levels::Levels};
 
 pub type Result<T = (), E = Box<dyn std::error::Error + Send + Sync>> =
   std::result::Result<T, E>;

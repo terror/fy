@@ -10,6 +10,7 @@ use {
 
 pub(crate) struct Server {
   connection: Connection,
+  levels: Levels,
   workspace: Workspace,
 }
 
@@ -292,7 +293,8 @@ impl Server {
     let document = self.workspace.documents.get(uri.as_str());
 
     let params = lsp::PublishDiagnosticsParams {
-      diagnostics: document.map_or_default(Document::diagnostics),
+      diagnostics: document
+        .map_or_default(|document| document.diagnostics(&self.levels)),
       uri,
       version: document.map(Document::version),
     };
@@ -397,8 +399,29 @@ impl Server {
     let params =
       connection.initialize(serde_json::to_value(Self::capabilities())?)?;
 
+    let options = match Options::read(&params) {
+      Ok(options) => options,
+      Err(error) => {
+        connection.sender.send(
+          lsp_server::Notification::new(
+            notification::ShowMessage::METHOD.into(),
+            lsp::ShowMessageParams {
+              message: format!(
+                "`initializationOptions` can't be read: {error}"
+              ),
+              typ: lsp::MessageType::WARNING,
+            },
+          )
+          .into(),
+        )?;
+
+        Options::default()
+      }
+    };
+
     let mut server = Self {
       connection,
+      levels: options.lints,
       workspace: Workspace {
         documents: BTreeMap::new(),
         roots: Self::roots(&params),
@@ -479,19 +502,7 @@ mod tests {
     }
 
     fn new() -> Self {
-      let (server, connection) = Connection::memory();
-
-      let mut client = Self {
-        connection,
-        id: 0,
-        thread: std::thread::spawn(|| Server::serve(server)),
-      };
-
-      client.request("initialize", json!({ "capabilities": {} }));
-
-      client.notify("initialized", json!({}));
-
-      client
+      Self::start(json!({ "capabilities": {} }))
     }
 
     fn notify(&self, method: &str, params: serde_json::Value) {
@@ -556,9 +567,7 @@ mod tests {
         message => panic!("unexpected message: {message:?}"),
       }
     }
-  }
 
-  impl Client {
     fn result(
       &mut self,
       method: &str,
@@ -568,6 +577,29 @@ mod tests {
         .request(method, params.clone())
         .response_result
         .unwrap()
+    }
+
+    fn start(params: serde_json::Value) -> Self {
+      let (server, connection) = Connection::memory();
+
+      let mut client = Self {
+        connection,
+        id: 0,
+        thread: std::thread::spawn(|| Server::serve(server)),
+      };
+
+      client.request("initialize", params);
+
+      client.notify("initialized", json!({}));
+
+      client
+    }
+
+    fn with_options(options: serde_json::Value) -> Self {
+      Self::start(json!({
+        "capabilities": {},
+        "initializationOptions": options,
+      }))
     }
   }
 
@@ -628,6 +660,66 @@ mod tests {
   #[test]
   fn warnings() {
     let client = Client::new();
+
+    assert_eq!(
+      client.open("(fn () (let (foo 1) 2))"),
+      json!({
+        "diagnostics": [{
+          "code": "unused-variable",
+          "message": "`foo` is never used",
+          "range": range((0, 13), (0, 16)),
+          "severity": 2,
+          "source": "fy",
+          "tags": [1],
+        }],
+        "uri": "file:///foo.fy",
+        "version": 1,
+      })
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn levels() {
+    let client = Client::with_options(json!({
+      "lints": {
+        "unreachable-code": "error",
+        "unused-variable": "off",
+      },
+    }));
+
+    assert_eq!(
+      client.open("(fn () (let (foo 1) 2) (match 1 _ => 1 2 => 2))"),
+      json!({
+        "diagnostics": [{
+          "code": "unreachable-code",
+          "message": "this never runs",
+          "range": range((0, 44), (0, 45)),
+          "severity": 1,
+          "source": "fy",
+          "tags": [1],
+        }],
+        "uri": "file:///foo.fy",
+        "version": 1,
+      })
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn invalid_options() {
+    let client =
+      Client::with_options(json!({ "lints": { "unused-variable": "foo" } }));
+
+    assert_eq!(
+      client.published(),
+      json!({
+        "message": "`initializationOptions` can't be read: unknown variant `foo`, expected one of `error`, `off`, `warning`",
+        "type": 2,
+      })
+    );
 
     assert_eq!(
       client.open("(fn () (let (foo 1) 2))"),

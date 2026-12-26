@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 pub struct Diagnostic {
+  pub lint: Option<String>,
   pub message: String,
   pub name: String,
   pub notes: Vec<Note>,
@@ -12,6 +13,14 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+  #[must_use]
+  pub fn lint(self, lint: impl Into<String>) -> Self {
+    Self {
+      lint: Some(lint.into()),
+      ..self
+    }
+  }
+
   pub fn new(
     name: &str,
     source: &Arc<str>,
@@ -19,6 +28,7 @@ impl Diagnostic {
     message: impl Display,
   ) -> Self {
     Self {
+      lint: None,
       message: message.to_string(),
       name: name.into(),
       notes: Vec::new(),

@@ -21,7 +21,8 @@
 - A VS Code extension, in `editors/vscode`
 - `fy check`, to look for mistakes without running a program, and warnings in the
   editor for unused names, unused imports, hidden built-in functions and code that
-  never runs
+  never runs. `--allow` and `--deny`, or `fy.lints` in the editor, choose which
+  ones matter
 
 ### Changed
 

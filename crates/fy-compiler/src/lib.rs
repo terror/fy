@@ -82,7 +82,7 @@ pub use {
   expansion::Expansion,
   failure::Failure,
   frame::Frame,
-  functions::{analyze, compile, forms, heights, usage},
+  functions::{analyze, compile, forms, heights, lints, usage},
   id::Id,
   ids::{
     Address, CallId, CaptureId, ConstantId, EntriesId, FieldId, GlobalId,

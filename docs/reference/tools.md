@@ -68,6 +68,12 @@ Start a name with `_` to say that you don't need it: `(fn (_key value) value)`. 
 
 Only errors make the command fail. Warnings never stop a program, here or when you run it.
 
+`--allow` turns a warning off, and `--deny` makes it an error, which is useful in CI. `all` stands for every warning, and one you name wins over `all`:
+
+```sh
+fy check --deny all --allow unused-variable program.fy
+```
+
 ## Editor
 
 `fy server` speaks the language server protocol over standard input and output. It gives you:
@@ -96,6 +102,12 @@ code --install-extension fy.vsix
 
 It uses the `fy` command. If that isn't on your `PATH`, set `fy.path` to where it is. The play button runs the open file.
 
+Set `fy.lints` to choose what is reported, with `off`, `warning` or `error`:
+
+```json
+"fy.lints": { "all": "error", "unused-variable": "off" }
+```
+
 ### Other editors
 
 Point your editor at `fy server` for files that end in `.fy`. In Neovim:
@@ -106,3 +118,5 @@ vim.filetype.add({ extension = { fy = 'fy' } })
 vim.lsp.config('fy', { cmd = { 'fy', 'server' }, filetypes = { 'fy' } })
 vim.lsp.enable('fy')
 ```
+
+To choose what is reported, pass `init_options = { lints = { ['unused-variable'] = 'off' } }` in the same table.

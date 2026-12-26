@@ -6,8 +6,11 @@ use {
   error::Error,
   functions::{print_error, report, use_color, vm},
   fy_live::{Call, Client, Event, Request},
+  fy_lsp::{Level, Levels},
   fy_runtime::Vm,
   fy_syntax::{Diagnostic, Parse, Severity, SyntaxError, SyntaxErrorKind},
+  lint_name::LintName,
+  lint_name_error::LintNameError,
   repl::Repl,
   rustyline::{
     Completer, Editor, ExternalPrinter, Helper, Highlighter, Hinter,
@@ -22,6 +25,7 @@ use {
     fmt::Write as _,
     fs::{self, File},
     io::{self, IsTerminal, Write},
+    iter,
     process::ExitCode,
     str::FromStr,
     sync::{
@@ -43,6 +47,8 @@ mod command;
 mod error;
 mod filesystem;
 mod functions;
+mod lint_name;
+mod lint_name_error;
 mod repl;
 mod subcommand;
 mod terminal;

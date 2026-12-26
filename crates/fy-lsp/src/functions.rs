@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn check(path: &str, source: &str) -> Vec<Diagnostic> {
+pub fn check(path: &str, source: &str, levels: &Levels) -> Vec<Diagnostic> {
   let module = match fy_syntax::parse(path, source) {
     Ok(module) => module,
     Err(diagnostics) => return diagnostics,
@@ -17,14 +17,24 @@ pub fn check(path: &str, source: &str) -> Vec<Diagnostic> {
 
   program
     .problems()
-    .map(|problem| {
+    .filter_map(|problem| {
       let severity = match problem.kind {
         ProblemKind::Error | ProblemKind::Undefined => Severity::Error,
-        ProblemKind::Lint(_) => Severity::Warning,
+        ProblemKind::Lint(name) => match levels.get(name) {
+          Level::Error => Severity::Error,
+          Level::Off => return None,
+          Level::Warning => Severity::Warning,
+        },
       };
 
-      Diagnostic::new(path, &source, problem.span, &problem.message)
-        .severity(severity)
+      let diagnostic =
+        Diagnostic::new(path, &source, problem.span, &problem.message)
+          .severity(severity);
+
+      Some(match problem.kind {
+        ProblemKind::Lint(name) => diagnostic.lint(name),
+        ProblemKind::Error | ProblemKind::Undefined => diagnostic,
+      })
     })
     .collect()
 }
@@ -159,8 +169,17 @@ mod tests {
   #[test]
   fn check() {
     #[track_caller]
-    fn case(source: &str, expected: &[(Severity, &str)]) {
-      let diagnostics = super::check("foo.fy", source);
+    fn case(
+      source: &str,
+      levels: &[(&str, Level)],
+      expected: &[(Severity, &str)],
+    ) {
+      let levels = levels
+        .iter()
+        .map(|(name, level)| ((*name).into(), *level))
+        .collect::<Levels>();
+
+      let diagnostics = super::check("foo.fy", source, &levels);
 
       let actual = diagnostics
         .iter()
@@ -172,11 +191,22 @@ mod tests {
 
     case(
       "(fn () (let (foo 1) 2))",
+      &[],
       &[(Severity::Warning, "`foo` is never used")],
     );
-    case("(foo)", &[(Severity::Error, "`foo` is not defined")]);
-    case("(print 1)", &[]);
-    case("(foo", &[(Severity::Error, "`(` is never closed")]);
+    case(
+      "(fn () (let (foo 1) 2))",
+      &[("unused-variable", Level::Off)],
+      &[],
+    );
+    case(
+      "(fn () (let (foo 1) 2))",
+      &[("unused-variable", Level::Error)],
+      &[(Severity::Error, "`foo` is never used")],
+    );
+    case("(foo)", &[], &[(Severity::Error, "`foo` is not defined")]);
+    case("(print 1)", &[], &[]);
+    case("(foo", &[], &[(Severity::Error, "`(` is never closed")]);
   }
 
   #[test]

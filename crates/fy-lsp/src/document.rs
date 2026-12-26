@@ -130,7 +130,7 @@ impl Document {
       .filter(|_| self.parse.errors.is_empty())
   }
 
-  pub(crate) fn diagnostics(&self) -> Vec<lsp::Diagnostic> {
+  pub(crate) fn diagnostics(&self, levels: &Levels) -> Vec<lsp::Diagnostic> {
     let diagnostic =
       |span: Span,
        message: String,
@@ -161,33 +161,47 @@ impl Document {
           None,
         )
       })
-      .chain(self.current().into_iter().flat_map(Program::problems).map(
-        |problem| {
-          let (code, severity, tags) = match &problem.kind {
-            ProblemKind::Error => (None, lsp::DiagnosticSeverity::ERROR, None),
-            ProblemKind::Lint(name) => (
-              Some(lsp::NumberOrString::String((*name).into())),
-              lsp::DiagnosticSeverity::WARNING,
-              matches!(
-                *name,
-                "unused-import" | "unused-variable" | "unreachable-code"
-              )
-              .then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
-            ),
-            ProblemKind::Undefined => {
-              (None, lsp::DiagnosticSeverity::WARNING, None)
-            }
-          };
+      .chain(
+        self
+          .current()
+          .into_iter()
+          .flat_map(Program::problems)
+          .filter_map(|problem| {
+            let (code, severity, tags) = match &problem.kind {
+              ProblemKind::Error => {
+                (None, lsp::DiagnosticSeverity::ERROR, None)
+              }
+              ProblemKind::Lint(name) => {
+                let severity = match levels.get(name) {
+                  Level::Error => lsp::DiagnosticSeverity::ERROR,
+                  Level::Off => return None,
+                  Level::Warning => lsp::DiagnosticSeverity::WARNING,
+                };
 
-          diagnostic(
-            problem.span,
-            problem.message.clone(),
-            severity,
-            code,
-            tags,
-          )
-        },
-      ))
+                (
+                  Some(lsp::NumberOrString::String((*name).into())),
+                  severity,
+                  matches!(
+                    *name,
+                    "unused-import" | "unused-variable" | "unreachable-code"
+                  )
+                  .then(|| vec![lsp::DiagnosticTag::UNNECESSARY]),
+                )
+              }
+              ProblemKind::Undefined => {
+                (None, lsp::DiagnosticSeverity::WARNING, None)
+              }
+            };
+
+            Some(diagnostic(
+              problem.span,
+              problem.message.clone(),
+              severity,
+              code,
+              tags,
+            ))
+          }),
+      )
       .collect()
   }
 

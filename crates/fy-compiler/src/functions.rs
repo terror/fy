@@ -160,6 +160,10 @@ pub(crate) fn is_function(target: &Datum) -> bool {
   )
 }
 
+pub fn lints() -> impl Iterator<Item = &'static str> {
+  Linter::LINTS.iter().map(|lint| lint.name())
+}
+
 pub(crate) fn pattern_names(datum: &Datum, names: &mut Names) -> Result {
   match &datum.kind {
     DatumKind::Form(items) => {

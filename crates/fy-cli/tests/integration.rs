@@ -270,7 +270,7 @@ fn check() {
     .argument("check")
     .argument("foo.fy")
     .stderr(indoc! {"
-      warning: `foo` is never used
+      warning: `foo` is never used [unused-variable]
          ╭─[ foo.fy:1:14 ]
          │
        1 │ (fn () (let (foo 1) 2))
@@ -292,6 +292,33 @@ fn check() {
       ───╯
     "})
     .failure();
+}
+
+#[test]
+fn check_lint_levels() {
+  Test::new()
+    .write("foo.fy", "(fn () (let (foo 1) 2))\n")
+    .argument("check")
+    .argument("--deny")
+    .argument("all")
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: `foo` is never used [unused-variable]
+         ╭─[ foo.fy:1:14 ]
+         │
+       1 │ (fn () (let (foo 1) 2))
+         │              ─┬─  
+         │               ╰─── `foo` is never used
+      ───╯
+    "})
+    .failure()
+    .argument("check")
+    .argument("--deny")
+    .argument("all")
+    .argument("--allow")
+    .argument("unused-variable")
+    .argument("foo.fy")
+    .success();
 }
 
 #[test]

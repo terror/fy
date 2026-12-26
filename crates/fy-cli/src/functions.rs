@@ -46,6 +46,7 @@ pub(crate) fn print_error(err: &Error) {
 
 pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
   let Diagnostic {
+    lint,
     message,
     name,
     notes,
@@ -70,6 +71,10 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
 
   let mut buffer = Vec::new();
 
+  let message = lint
+    .as_ref()
+    .map_or_else(|| message.clone(), |lint| format!("{message} [{lint}]"));
+
   let report = Report::build(kind, span.clone())
     .with_config(
       ariadne::Config::new()
@@ -80,7 +85,7 @@ pub(crate) fn report(diagnostic: &Diagnostic, color: bool) -> String {
     .with_label(
       Label::new(span)
         .with_color(label_color)
-        .with_message(message),
+        .with_message(diagnostic.message.clone()),
     );
 
   notes
