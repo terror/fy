@@ -1,16 +1,16 @@
 use super::*;
 
-pub(crate) struct PatternAnalyzer<'r, 'a, E: Environment> {
-  analyzer: &'r mut Analyzer<'a, E>,
+pub(crate) struct PatternLowerer<'r, 'a, E: Environment> {
+  lowerer: &'r mut Lowerer<'a, E>,
 }
 
-impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
+impl<'r, 'a, E: Environment> PatternLowerer<'r, 'a, E> {
   fn alternative(&mut self, datum: &Datum) -> Result<Pattern> {
     let mut names = Names::new();
 
     pattern_names(datum, &mut names)?;
 
-    let scope = self.analyzer.resolver.scopes.last();
+    let scope = self.lowerer.resolver.scopes.last();
 
     for (name, _) in &names {
       scope[name].defined.set(false);
@@ -25,7 +25,7 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
     items: &[Datum],
     span: Span,
   ) -> Result<Pattern> {
-    let structure = self.analyzer.resolver.environment.structure(index).clone();
+    let structure = self.lowerer.resolver.environment.structure(index).clone();
 
     let mut fields = Vec::new();
 
@@ -37,7 +37,7 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
           return Err(CompileError::new(CompileErrorKind::Pattern, item.span));
         };
 
-        let field = self.analyzer.resolver.environment.intern(&name.text);
+        let field = self.lowerer.resolver.environment.intern(&name.text);
 
         let Some(field) =
           structure.fields.position(|candidate| *candidate == field)
@@ -49,7 +49,7 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
               suggestion: Suggestion::closest(
                 &name.text,
                 structure.fields.iter().map(|field| {
-                  self.analyzer.resolver.environment.name(*field).into()
+                  self.lowerer.resolver.environment.name(*field).into()
                 }),
               ),
             },
@@ -107,10 +107,10 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
 
           Pattern::Guard {
             pattern: self.pattern(pattern)?.into(),
-            test: self.analyzer.expression(test).into(),
+            test: self.lowerer.expression(test).into(),
           }
         } else {
-          let structure = self.structure(head)?;
+          let structure = self.lowerer.resolver.structure(head)?;
 
           self.instance(structure, items, span)?
         }
@@ -160,7 +160,7 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
       DatumKind::Prefixed {
         datum,
         prefix: Prefix::Quote,
-      } => Pattern::Constant(Quoter::new(self.analyzer).quote(datum)?),
+      } => Pattern::Constant(Quoter::new(self.lowerer).quote(datum)?),
       DatumKind::String(segments) => match segments.as_slice() {
         [] => Pattern::Constant(Literal::String(String::new())),
         [Segment::Text(text)] => {
@@ -172,13 +172,13 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
       },
       DatumKind::Symbol(_) if datum.is_keyword("_") => Pattern::Any,
       DatumKind::Symbol(name) if !is_capitalized(&name.text) => {
-        self.analyzer.resolver.occurrence(name, span, false);
+        self.lowerer.resolver.occurrence(name, span, false);
         self.variable(name)
       }
       DatumKind::Path { .. } | DatumKind::Symbol(_) => {
-        let index = self.structure(datum)?;
+        let index = self.lowerer.resolver.structure(datum)?;
 
-        let structure = self.analyzer.resolver.environment.structure(index);
+        let structure = self.lowerer.resolver.environment.structure(index);
 
         if !structure.fields.is_empty() {
           return Err(CompileError::new(
@@ -202,8 +202,8 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
     })
   }
 
-  pub(crate) fn new(analyzer: &'r mut Analyzer<'a, E>) -> Self {
-    Self { analyzer }
+  pub(crate) fn new(lowerer: &'r mut Lowerer<'a, E>) -> Self {
+    Self { lowerer }
   }
 
   fn pair(
@@ -215,7 +215,7 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
     match (key, value) {
       (_, Some(value)) => self.pattern(value),
       (Key::Symbol(name), None) => {
-        self.analyzer.resolver.occurrence(name, label, true);
+        self.lowerer.resolver.occurrence(name, label, true);
 
         Ok(self.variable(name))
       }
@@ -251,59 +251,8 @@ impl<'r, 'a, E: Environment> PatternAnalyzer<'r, 'a, E> {
     }
   }
 
-  fn structure(&mut self, datum: &Datum) -> Result<StructureId> {
-    let binding = match &datum.kind {
-      DatumKind::Path { fields, object } => match &object.kind {
-        DatumKind::Symbol(name)
-          if fields.len() == 1
-            && let Some(Reference::Binding(Binding::Module(module))) =
-              self.analyzer.resolver.lookup(name) =>
-        {
-          self.analyzer.resolver.occurrence(name, object.span, false);
-          self
-            .analyzer
-            .resolver
-            .member(&module, &fields[0], object, datum.span);
-          self
-            .analyzer
-            .resolver
-            .exported(&module, &fields[0], datum.span)?
-        }
-        _ => {
-          return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
-        }
-      },
-      DatumKind::Symbol(name) => {
-        self.analyzer.resolver.occurrence(name, datum.span, false);
-        match self.analyzer.resolver.lookup(name) {
-          Some(Reference::Binding(binding)) => binding,
-          Some(Reference::Variable(_)) => {
-            return Err(CompileError::new(
-              CompileErrorKind::Pattern,
-              datum.span,
-            ));
-          }
-          None => {
-            return Err(CompileError::new(
-              self.analyzer.resolver.undefined(name),
-              datum.span,
-            ));
-          }
-        }
-      }
-      _ => {
-        return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
-      }
-    };
-
-    match binding {
-      Binding::Structure(index) => Ok(index),
-      _ => Err(CompileError::new(CompileErrorKind::Pattern, datum.span)),
-    }
-  }
-
   pub(crate) fn variable(&self, name: &Name) -> Pattern {
-    let variable = self.analyzer.resolver.scopes.last()[name].clone();
+    let variable = self.lowerer.resolver.scopes.last()[name].clone();
 
     variable.defined.set(true);
 

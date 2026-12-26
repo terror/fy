@@ -6,11 +6,11 @@ impl Form for BeginForm {
   const NAME: &'static str = "begin";
   const USAGE: &'static str = "(begin body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
-    Ok(analyzer.body(items, span)?.kind)
+    Ok(lowerer.body(items, span)?.kind)
   }
 }

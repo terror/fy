@@ -6,7 +6,7 @@ pub(crate) struct ImportForm;
 
 impl ImportForm {
   fn import<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<Vec<Import>> {
@@ -52,16 +52,16 @@ impl ImportForm {
 
       let binding = Binding::Global {
         assignable: false,
-        index: analyzer.resolver.environment.host(host),
+        index: lowerer.resolver.environment.host(host),
       };
 
       return Ok(vec![((name, *path_span), binding, SymbolKind::Variable)]);
     }
 
-    let namespace = match analyzer.resolver.environment.import(path) {
+    let namespace = match lowerer.resolver.environment.import(path) {
       Ok(namespace) => Some(namespace),
       Err(failure) => {
-        analyzer.failures.push((*path_span, failure));
+        lowerer.failures.push((*path_span, failure));
         None
       }
     };
@@ -74,11 +74,11 @@ impl ImportForm {
       )]);
     };
 
-    Self::names(analyzer, path, only, namespace.as_ref())
+    Self::names(lowerer, path, only, namespace.as_ref())
   }
 
   fn names<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     path: &str,
     names: &[Datum],
     namespace: Option<&Namespace>,
@@ -104,7 +104,7 @@ impl ImportForm {
           }
           None => Binding::Global {
             assignable: false,
-            index: analyzer.resolver.environment.global(&name.text),
+            index: lowerer.resolver.environment.global(&name.text),
           },
         };
 
@@ -125,8 +125,8 @@ impl Form for ImportForm {
   const PLACEMENT: Placement = Placement::Top;
   const USAGE: &'static str = "(import path/name as: name only: [name ...])";
 
-  fn analyze<E: Environment>(
-    _analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    _lowerer: &mut Lowerer<'_, E>,
     _items: &[Datum],
     _span: Span,
   ) -> Result<ExpressionKind> {
@@ -134,18 +134,18 @@ impl Form for ImportForm {
   }
 
   fn prepare<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    for ((name, span), binding, kind) in Self::import(analyzer, items, span)? {
+    for ((name, span), binding, kind) in Self::import(lowerer, items, span)? {
       match claim(declared, &name, span) {
         Ok(()) => {
-          analyzer.resolver.symbol_global(&name, span, kind, None);
-          analyzer.resolver.namespace.bindings.insert(name, binding);
+          lowerer.resolver.symbol_global(&name, span, kind, None);
+          lowerer.resolver.namespace.bindings.insert(name, binding);
         }
-        Err(error) => analyzer.report(error),
+        Err(error) => lowerer.report(error),
       }
     }
 

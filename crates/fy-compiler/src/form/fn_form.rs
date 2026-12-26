@@ -4,13 +4,13 @@ pub(crate) struct FnForm;
 
 impl FnForm {
   pub(crate) fn lambda<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     name: &str,
     parameters: &[Datum],
     body: &[Datum],
     span: Span,
   ) -> Result<Lambda> {
-    analyzer.isolate(analyzer.scope, |this| {
+    lowerer.isolate(lowerer.scope, |this| {
       this.resolver.functions.push(Vec::new());
 
       let mut names = Names::new();
@@ -60,10 +60,10 @@ impl FnForm {
             });
           }
           DatumKind::Spread(datum) if rest.is_none() && labels.is_empty() => {
-            rest = Some(PatternAnalyzer::new(this).pattern(datum)?);
+            rest = Some(PatternLowerer::new(this).pattern(datum)?);
           }
           _ if rest.is_none() && labels.is_empty() => {
-            positional.push(PatternAnalyzer::new(this).pattern(datum)?);
+            positional.push(PatternLowerer::new(this).pattern(datum)?);
           }
           _ => {
             return Err(CompileError::new(
@@ -93,8 +93,8 @@ impl Form for FnForm {
   const NAME: &'static str = "fn";
   const USAGE: &'static str = "(fn (parameter ...) body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -106,7 +106,7 @@ impl Form for FnForm {
         },
         body @ ..,
       ] => Ok(ExpressionKind::Lambda(Self::lambda(
-        analyzer, "", parameters, body, span,
+        lowerer, "", parameters, body, span,
       )?)),
       _ => Self::malformed(span),
     }

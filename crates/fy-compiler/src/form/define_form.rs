@@ -4,36 +4,36 @@ pub(crate) struct DefineForm;
 
 impl DefineForm {
   pub(crate) fn define<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     once: bool,
     span: Span,
   ) -> Result<ExpressionKind> {
-    let (target, value) = Self::definition(analyzer, items, span)?;
+    let (target, value) = Self::definition(lowerer, items, span)?;
 
     let names = target_names(target)?;
 
     let globals = names
       .iter()
-      .map(|(name, _)| {
-        match analyzer.resolver.namespace.bindings.get(name)? {
+      .map(
+        |(name, _)| match lowerer.resolver.namespace.bindings.get(name)? {
           Binding::Global { index, .. } => Some(*index),
           Binding::Host
           | Binding::Macro(_)
           | Binding::Module(_)
           | Binding::Structure(_) => None,
-        }
-      })
+        },
+      )
       .collect::<Option<Vec<GlobalId>>>();
 
     let Some(globals) = globals else {
       return Ok(ExpressionKind::Constant(Literal::Nil));
     };
 
-    analyzer.defined.extend(&globals);
+    lowerer.defined.extend(&globals);
 
     for (name, _) in &names {
-      analyzer.pending.remove(name);
+      lowerer.pending.remove(name);
     }
 
     if matches!(target.kind, DatumKind::Symbol(_)) || is_function(target) {
@@ -48,23 +48,23 @@ impl DefineForm {
       return DefineOnceForm::malformed(span);
     }
 
-    let symbols = analyzer.resolver.index.symbols.next();
+    let symbols = lowerer.resolver.index.symbols.next();
 
     let variables =
-      analyzer
+      lowerer
         .resolver
-        .create(names.clone(), false, analyzer.scope)?;
+        .create(names.clone(), false, lowerer.scope)?;
 
-    analyzer.resolver.index.symbols.truncate(symbols);
+    lowerer.resolver.index.symbols.truncate(symbols);
 
     for (name, variable) in &variables {
       variable
         .symbol
-        .set(analyzer.resolver.globals.get(name).copied());
+        .set(lowerer.resolver.globals.get(name).copied());
     }
 
-    let pattern = analyzer.scoped(variables.clone(), |this| {
-      PatternAnalyzer::new(this).pattern(target)
+    let pattern = lowerer.scoped(variables.clone(), |this| {
+      PatternLowerer::new(this).pattern(target)
     })?;
 
     let expressions = names
@@ -98,7 +98,7 @@ impl DefineForm {
   }
 
   fn definition<'d, E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &'d [Datum],
     span: Span,
   ) -> Result<(&'d Datum, Expression)> {
@@ -113,8 +113,7 @@ impl DefineForm {
         unreachable!("functions are named by symbols");
       };
 
-      let lambda =
-        FnForm::lambda(analyzer, &name.text, &head[1..], rest, span)?;
+      let lambda = FnForm::lambda(lowerer, &name.text, &head[1..], rest, span)?;
 
       return Ok((
         target,
@@ -129,7 +128,7 @@ impl DefineForm {
       return Self::malformed(span);
     };
 
-    let mut value = analyzer.expression(value);
+    let mut value = lowerer.expression(value);
 
     if let (DatumKind::Symbol(name), ExpressionKind::Lambda(lambda)) =
       (&target.kind, &mut value.kind)
@@ -141,17 +140,17 @@ impl DefineForm {
   }
 
   pub(crate) fn local<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<Expression> {
     let (target, value) =
-      analyzer.isolate(span, |this| Self::definition(this, items, span))?;
+      lowerer.isolate(span, |this| Self::definition(this, items, span))?;
 
     let pattern = if is_function(target) {
-      PatternAnalyzer::new(analyzer).variable(&target_names(target)?[0].0)
+      PatternLowerer::new(lowerer).variable(&target_names(target)?[0].0)
     } else {
-      PatternAnalyzer::new(analyzer).pattern(target)?
+      PatternLowerer::new(lowerer).pattern(target)?
     };
 
     Ok(Expression {
@@ -170,16 +169,8 @@ impl Form for DefineForm {
   const USAGE: &'static str =
     "(define name value)` or `(define (name parameter ...) body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind> {
-    Self::define(analyzer, items, false, span)
-  }
-
   fn declare<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     _span: Span,
     declared: &mut BTreeSet<Name>,
@@ -198,7 +189,7 @@ impl Form for DefineForm {
     for (name, span) in names {
       claim(declared, &name, span)?;
 
-      analyzer.resolver.symbol_global(
+      lowerer.resolver.symbol_global(
         &name,
         span,
         if signature.is_some() {
@@ -209,9 +200,17 @@ impl Form for DefineForm {
         signature,
       );
 
-      analyzer.declare_global(name);
+      lowerer.declare_global(name);
     }
 
     Ok(())
+  }
+
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<ExpressionKind> {
+    Self::define(lowerer, items, false, span)
   }
 }

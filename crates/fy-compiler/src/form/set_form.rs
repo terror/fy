@@ -4,14 +4,14 @@ pub(crate) struct SetForm;
 
 impl SetForm {
   pub(crate) fn assign<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     target: &Datum,
     value: Expression,
     usage: &'static str,
   ) -> Result<ExpressionKind> {
     match &target.kind {
       DatumKind::Path { fields, object } => {
-        let (object, fields) = analyzer.path(object, fields, target.span)?;
+        let (object, fields) = lowerer.path(object, fields, target.span)?;
 
         let Some((name, fields)) = fields.split_last() else {
           return Err(CompileError::new(
@@ -22,17 +22,17 @@ impl SetForm {
           ));
         };
 
-        let object = analyzer.accesses(object, fields, target.span);
+        let object = lowerer.accesses(object, fields, target.span);
 
         Ok(ExpressionKind::AssignField {
-          name: analyzer.resolver.environment.intern(name),
+          name: lowerer.resolver.environment.intern(name),
           object: object.into(),
           value: value.into(),
         })
       }
       DatumKind::Symbol(name) => {
-        analyzer.resolver.occurrence(name, target.span, false);
-        match analyzer.resolver.lookup(name) {
+        lowerer.resolver.occurrence(name, target.span, false);
+        match lowerer.resolver.lookup(name) {
           Some(Reference::Binding(Binding::Global {
             assignable: true,
             index,
@@ -47,7 +47,7 @@ impl SetForm {
             target.span,
           )),
           Some(Reference::Variable(variable)) => {
-            analyzer.resolver.capture(&variable, target.span)?;
+            lowerer.resolver.capture(&variable, target.span)?;
 
             variable.assigned.set(true);
 
@@ -57,7 +57,7 @@ impl SetForm {
             })
           }
           None => Err(CompileError::new(
-            analyzer.resolver.undefined(name),
+            lowerer.resolver.undefined(name),
             target.span,
           )),
         }
@@ -84,8 +84,8 @@ impl Form for SetForm {
   const NAME: &'static str = "set!";
   const USAGE: &'static str = "(set! name value)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -93,8 +93,8 @@ impl Form for SetForm {
       return Self::malformed(span);
     };
 
-    let value = analyzer.expression(value);
+    let value = lowerer.expression(value);
 
-    Self::assign(analyzer, target, value, Self::USAGE)
+    Self::assign(lowerer, target, value, Self::USAGE)
   }
 }

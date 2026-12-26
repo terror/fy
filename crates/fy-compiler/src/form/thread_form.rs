@@ -6,8 +6,8 @@ impl Form for ThreadForm {
   const NAME: &'static str = "->";
   const USAGE: &'static str = "(-> value step ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -15,7 +15,7 @@ impl Form for ThreadForm {
       return Self::malformed(span);
     };
 
-    if steps.len() > Analyzer::<'_, E>::MAX_DEPTH {
+    if steps.len() > Lowerer::<'_, E>::MAX_DEPTH {
       return Err(CompileError::new(CompileErrorKind::Nested, span));
     }
 
@@ -35,6 +35,6 @@ impl Form for ThreadForm {
       }
     });
 
-    Ok(analyzer.expression(&datum).kind)
+    Ok(lowerer.expression(&datum).kind)
   }
 }

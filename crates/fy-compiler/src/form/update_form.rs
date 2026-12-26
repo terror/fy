@@ -6,8 +6,8 @@ impl Form for UpdateForm {
   const NAME: &'static str = "update!";
   const USAGE: &'static str = "(update! name function argument ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -32,8 +32,8 @@ impl Form for UpdateForm {
       span,
     };
 
-    let value = analyzer.expression(&value);
+    let value = lowerer.expression(&value);
 
-    SetForm::assign(analyzer, target, value, Self::USAGE)
+    SetForm::assign(lowerer, target, value, Self::USAGE)
   }
 }

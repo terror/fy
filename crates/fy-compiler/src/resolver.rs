@@ -248,6 +248,48 @@ impl<'a, E: Environment> Resolver<'a, E> {
     });
   }
 
+  pub(crate) fn structure(&mut self, datum: &Datum) -> Result<StructureId> {
+    let binding = match &datum.kind {
+      DatumKind::Path { fields, object } => match &object.kind {
+        DatumKind::Symbol(name)
+          if fields.len() == 1
+            && let Some(Reference::Binding(Binding::Module(module))) =
+              self.lookup(name) =>
+        {
+          self.occurrence(name, object.span, false);
+          self.member(&module, &fields[0], object, datum.span);
+          self.exported(&module, &fields[0], datum.span)?
+        }
+        _ => {
+          return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
+        }
+      },
+      DatumKind::Symbol(name) => {
+        self.occurrence(name, datum.span, false);
+        match self.lookup(name) {
+          Some(Reference::Binding(binding)) => binding,
+          Some(Reference::Variable(_)) => {
+            return Err(CompileError::new(
+              CompileErrorKind::Pattern,
+              datum.span,
+            ));
+          }
+          None => {
+            return Err(CompileError::new(self.undefined(name), datum.span));
+          }
+        }
+      }
+      _ => {
+        return Err(CompileError::new(CompileErrorKind::Pattern, datum.span));
+      }
+    };
+
+    match binding {
+      Binding::Structure(index) => Ok(index),
+      _ => Err(CompileError::new(CompileErrorKind::Pattern, datum.span)),
+    }
+  }
+
   pub(crate) fn symbol_global(
     &mut self,
     name: &Name,
@@ -269,6 +311,59 @@ impl<'a, E: Environment> Resolver<'a, E> {
     });
 
     self.globals.insert(name.clone(), symbol);
+  }
+
+  pub(crate) fn transformer(
+    &mut self,
+    head: &Datum,
+  ) -> Option<Rc<Transformer>> {
+    match &head.kind {
+      DatumKind::Path { fields, object } => {
+        let ([field], DatumKind::Symbol(name)) =
+          (fields.as_slice(), &object.kind)
+        else {
+          return None;
+        };
+
+        let Some(Reference::Binding(Binding::Module(module))) =
+          self.lookup(name)
+        else {
+          return None;
+        };
+
+        let field = Name::from(field.as_str());
+
+        let transformer = self
+          .environment
+          .namespace(&module)
+          .filter(|namespace| namespace.exports.contains(&field))
+          .and_then(|namespace| match namespace.bindings.get(&field)? {
+            Binding::Macro(transformer) => Some(transformer.clone()),
+            Binding::Global { .. }
+            | Binding::Host
+            | Binding::Module(_)
+            | Binding::Structure(_) => None,
+          })?;
+
+        self.occurrence(name, object.span, false);
+
+        self.member(&module, &field.text, object, head.span);
+
+        Some(transformer)
+      }
+      DatumKind::Symbol(name) => {
+        let Some(Reference::Binding(Binding::Macro(transformer))) =
+          self.lookup(name)
+        else {
+          return None;
+        };
+
+        self.occurrence(name, head.span, false);
+
+        Some(transformer)
+      }
+      _ => None,
+    }
   }
 
   pub(crate) fn undefined(&self, name: &Name) -> CompileErrorKind {

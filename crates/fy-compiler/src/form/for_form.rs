@@ -4,7 +4,7 @@ pub(crate) struct ForForm;
 
 impl ForForm {
   fn bindings<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     bindings: &[Datum],
     body: &[Datum],
     span: Span,
@@ -13,12 +13,12 @@ impl ForForm {
       return Self::malformed(span);
     };
 
-    let list = analyzer.expression(list);
+    let list = lowerer.expression(list);
 
-    let variables = analyzer.variables(iter::once(name), false)?;
+    let variables = lowerer.variables(iter::once(name), false)?;
 
-    let (pattern, body) = analyzer.scoped(variables, |this| {
-      let pattern = PatternAnalyzer::new(this).pattern(name)?;
+    let (pattern, body) = lowerer.scoped(variables, |this| {
+      let pattern = PatternLowerer::new(this).pattern(name)?;
 
       let body = if bindings.is_empty() {
         this.body(body, span)?
@@ -44,8 +44,8 @@ impl Form for ForForm {
   const NAME: &'static str = "for";
   const USAGE: &'static str = "(for (name list ...) body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -57,7 +57,7 @@ impl Form for ForForm {
         },
         body @ ..,
       ] if !bindings.is_empty() => {
-        Self::bindings(analyzer, bindings, body, span)
+        Self::bindings(lowerer, bindings, body, span)
       }
       _ => Self::malformed(span),
     }

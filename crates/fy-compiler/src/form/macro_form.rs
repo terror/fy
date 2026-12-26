@@ -4,7 +4,7 @@ pub(crate) struct MacroForm;
 
 impl MacroForm {
   fn definition<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<(Name, Span, Transformer)> {
@@ -70,7 +70,7 @@ impl MacroForm {
       name_span,
       Transformer {
         name: name.to_string(),
-        origin: analyzer.resolver.origin.clone(),
+        origin: lowerer.resolver.origin.clone(),
         rules,
       },
     ))
@@ -82,32 +82,32 @@ impl Form for MacroForm {
   const PLACEMENT: Placement = Placement::Top;
   const USAGE: &'static str = "(macro (name pattern ...) body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     _span: Span,
   ) -> Result<ExpressionKind> {
-    TemplateChecker::new(&mut analyzer.resolver).templates(items);
+    TemplateChecker::new(&mut lowerer.resolver).templates(items);
     Ok(ExpressionKind::Constant(Literal::Nil))
   }
 
   fn prepare<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
     declared: &mut BTreeSet<Name>,
   ) -> Result {
-    let (name, span, transformer) = Self::definition(analyzer, items, span)?;
+    let (name, span, transformer) = Self::definition(lowerer, items, span)?;
 
     claim(declared, &name, span)?;
 
     let signature = Some(items[0].span);
 
-    analyzer
+    lowerer
       .resolver
       .symbol_global(&name, span, SymbolKind::Macro, signature);
 
-    analyzer
+    lowerer
       .resolver
       .namespace
       .bindings

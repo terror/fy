@@ -4,12 +4,12 @@ pub(crate) struct LetForm;
 
 impl LetForm {
   fn bindings<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     bindings: &[Datum],
     body: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
-    analyzer.isolate(analyzer.scope, |this| {
+    lowerer.isolate(lowerer.scope, |this| {
       let bindings = bindings
         .chunks(2)
         .map(|binding| {
@@ -23,7 +23,7 @@ impl LetForm {
 
           this.resolver.scopes.push(variables);
 
-          Ok((PatternAnalyzer::new(this).pattern(name)?, value))
+          Ok((PatternLowerer::new(this).pattern(name)?, value))
         })
         .collect::<Result<Vec<(Pattern, Expression)>>>()?;
 
@@ -37,7 +37,7 @@ impl LetForm {
   }
 
   fn named<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     (name, name_span): (&Name, Span),
     bindings: &[Datum],
     body: &[Datum],
@@ -54,22 +54,22 @@ impl LetForm {
 
       parameters.push(name.clone());
 
-      arguments.push(analyzer.expression(value));
+      arguments.push(lowerer.expression(value));
     }
 
-    let variables = analyzer.resolver.create(
+    let variables = lowerer.resolver.create(
       vec![(name.clone(), name_span)],
       true,
-      analyzer.scope,
+      lowerer.scope,
     )?;
 
     let variable = variables[name].clone();
 
     if let Some(symbol) = variable.symbol.get() {
-      analyzer.resolver.index.symbols[symbol].kind = SymbolKind::Function;
+      lowerer.resolver.index.symbols[symbol].kind = SymbolKind::Function;
     }
 
-    let lambda = analyzer.scoped(variables, |this| {
+    let lambda = lowerer.scoped(variables, |this| {
       FnForm::lambda(this, &name.text, &parameters, body, span)
     })?;
 
@@ -83,8 +83,8 @@ impl Form for LetForm {
   const NAME: &'static str = "let";
   const USAGE: &'static str = "(let (name value ...) body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -95,7 +95,7 @@ impl Form for LetForm {
           ..
         },
         body @ ..,
-      ] => Self::bindings(analyzer, bindings, body, span),
+      ] => Self::bindings(lowerer, bindings, body, span),
       [
         Datum {
           kind: DatumKind::Symbol(name),
@@ -106,7 +106,7 @@ impl Form for LetForm {
           ..
         },
         body @ ..,
-      ] => Self::named(analyzer, (name, *name_span), bindings, body, span),
+      ] => Self::named(lowerer, (name, *name_span), bindings, body, span),
       _ => Self::malformed(span),
     }
   }

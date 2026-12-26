@@ -6,8 +6,8 @@ impl Form for WithForm {
   const NAME: &'static str = "with";
   const USAGE: &'static str = "(with value field: value ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -16,8 +16,8 @@ impl Form for WithForm {
     };
 
     Ok(ExpressionKind::With {
-      object: analyzer.expression(object).into(),
-      entries: analyzer
+      object: lowerer.expression(object).into(),
+      entries: lowerer
         .entries(entries, CompileErrorKind::Malformed { usage: Self::USAGE })?,
     })
   }

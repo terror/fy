@@ -6,8 +6,8 @@ impl Form for IfForm {
   const NAME: &'static str = "if";
   const USAGE: &'static str = "(if test then else)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -16,9 +16,9 @@ impl Form for IfForm {
     };
 
     Ok(ExpressionKind::If {
-      test: analyzer.expression(test).into(),
-      then: analyzer.expression(then).into(),
-      otherwise: analyzer.expression(otherwise).into(),
+      test: lowerer.expression(test).into(),
+      then: lowerer.expression(then).into(),
+      otherwise: lowerer.expression(otherwise).into(),
     })
   }
 }

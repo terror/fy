@@ -4,7 +4,7 @@ pub(crate) struct MatchForm;
 
 impl MatchForm {
   pub(crate) fn arms<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     data: &[Datum],
     usage: &'static str,
     span: Span,
@@ -19,13 +19,13 @@ impl MatchForm {
           ));
         };
 
-        analyzer.isolate(datum.span, |this| {
+        lowerer.isolate(datum.span, |this| {
           let variables =
             this.variables(iter::once(pattern.as_ref()), false)?;
 
           this.scoped(variables, |this| {
             Ok((
-              PatternAnalyzer::new(this).pattern(pattern)?,
+              PatternLowerer::new(this).pattern(pattern)?,
               this.expression(result),
             ))
           })
@@ -49,8 +49,8 @@ impl Form for MatchForm {
   const NAME: &'static str = "match";
   const USAGE: &'static str = "(match value pattern => result ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -59,8 +59,8 @@ impl Form for MatchForm {
     };
 
     Ok(ExpressionKind::Match {
-      value: analyzer.expression(value).into(),
-      arms: Self::arms(analyzer, arms, Self::USAGE, span)?,
+      value: lowerer.expression(value).into(),
+      arms: Self::arms(lowerer, arms, Self::USAGE, span)?,
     })
   }
 }

@@ -1,244 +1,115 @@
 use super::*;
 
-type Bindings<'f> = BTreeMap<Name, &'f Fragment>;
-
-type Result<T = (), E = CompileError> = std::result::Result<T, E>;
-
-pub(crate) struct Expander<'a> {
-  pub(crate) budget: &'a mut usize,
-  pub(crate) mark: Mark,
-  pub(crate) span: Span,
+pub(crate) struct Expander {
+  budget: usize,
+  pub(crate) expansion: Option<Rc<Expansion>>,
+  runaway: bool,
+  pub(crate) transformers: Vec<Rc<Transformer>>,
 }
 
-impl Expander<'_> {
-  fn datum(&mut self, datum: &Datum, fragments: &Bindings) -> Result<Datum> {
-    grow(|| self.datum_kind(datum, fragments))
-  }
+impl Expander {
+  const BUDGET: usize = 1 << 20;
+  const MAX_EXPANSIONS: usize = 128;
 
-  fn datum_kind(
+  pub(crate) fn expand<E: Environment>(
     &mut self,
+    resolver: &mut Resolver<'_, E>,
     datum: &Datum,
-    fragments: &Bindings,
-  ) -> Result<Datum> {
-    self.spend(1)?;
-
-    let kind = match &datum.kind {
-      DatumKind::Accessor(_)
-      | DatumKind::Boolean(_)
-      | DatumKind::Ellipsis
-      | DatumKind::Float(_)
-      | DatumKind::Integer(_)
-      | DatumKind::Nil => datum.kind.clone(),
-      DatumKind::Arm { pattern, result } => DatumKind::Arm {
-        pattern: self.datum(pattern, fragments)?.into(),
-        result: self.datum(result, fragments)?.into(),
-      },
-      DatumKind::Form(items) => {
-        Self::notation(self.span, self.items(items, fragments)?)
-      }
-      DatumKind::List(items) => DatumKind::List(self.items(items, fragments)?),
-      DatumKind::Map(items) => DatumKind::Map(self.items(items, fragments)?),
-      DatumKind::Pair { key, value, .. } => DatumKind::Pair {
-        key: match key {
-          Key::Integer(_) | Key::String(_) => key.clone(),
-          Key::Symbol(name) => Key::Symbol(name.mark(self.mark)),
-        },
-        label: self.span,
-        value: match (key, value) {
-          (_, Some(value)) => Some(self.datum(value, fragments)?.into()),
-          (Key::Symbol(name), None) if fragments.contains_key(name) => {
-            Some(self.symbol(name, fragments)?.into())
-          }
-          _ => None,
-        },
-      },
-      DatumKind::Path { fields, object } => DatumKind::Path {
-        fields: fields.clone(),
-        object: self.datum(object, fragments)?.into(),
-      },
-      DatumKind::Prefixed { datum, prefix } => DatumKind::Prefixed {
-        datum: self.datum(datum, fragments)?.into(),
-        prefix: *prefix,
-      },
-      DatumKind::Spread(datum) => {
-        DatumKind::Spread(self.datum(datum, fragments)?.into())
-      }
-      DatumKind::String(segments) => DatumKind::String(
-        segments
-          .iter()
-          .map(|segment| {
-            Ok(match segment {
-              Segment::Hole(datum) => {
-                Segment::Hole(self.datum(datum, fragments)?)
-              }
-              Segment::Text(text) => Segment::Text(text.clone()),
-            })
-          })
-          .collect::<Result<Vec<Segment>>>()?,
-      ),
-      DatumKind::Symbol(name) => return self.symbol(name, fragments),
+  ) -> Result<Option<(Rc<Expansion>, Datum)>> {
+    let DatumKind::Form(items) = &datum.kind else {
+      return Ok(None);
     };
 
-    Ok(Datum {
-      kind,
-      span: self.span,
-    })
-  }
+    let Some((head, items)) = items.split_first() else {
+      return Ok(None);
+    };
 
-  fn error(&self, kind: CompileErrorKind) -> CompileError {
-    CompileError::new(kind, self.span)
-  }
-  pub(crate) fn expand(
-    &mut self,
-    template: &[Datum],
-    fragments: &Fragments,
-  ) -> Result<Vec<Datum>> {
-    let fragments = fragments
+    let Some(transformer) = resolver.transformer(head) else {
+      return Ok(None);
+    };
+
+    self.transformers.push(transformer.clone());
+
+    let span = datum.span;
+
+    self.runaway = self.expansion.as_ref().is_some_and(|expansion| {
+      self.runaway || expansion.depth >= Self::MAX_EXPANSIONS
+    });
+
+    if self.runaway {
+      return Err(CompileError::new(CompileErrorKind::MacroDepth, span));
+    }
+
+    let Some((rule, fragments)) = transformer
+      .rules
       .iter()
-      .map(|(name, fragment)| (name.clone(), fragment))
-      .collect();
+      .find_map(|rule| Some((rule, rule.matches(items)?)))
+    else {
+      return Err(CompileError::new(
+        CompileErrorKind::MacroArguments {
+          usage: transformer
+            .rules
+            .iter()
+            .map(|rule| format!("`{}`", rule.usage(&transformer.name)))
+            .collect::<Vec<String>>()
+            .join(" or "),
+        },
+        span,
+      ));
+    };
 
-    self.items(template, &fragments)
-  }
+    let mark = resolver.environment.mark(&transformer.origin);
 
-  fn items(
-    &mut self,
-    items: &[Datum],
-    fragments: &Bindings,
-  ) -> Result<Vec<Datum>> {
-    let mut expanded = Vec::new();
+    let mut data = Transcriber {
+      budget: &mut self.budget,
+      mark,
+      span,
+    }
+    .transcribe(&rule.template, &fragments)?;
 
-    let mut items = items.iter().peekable();
+    let expanded = if data.len() == 1 {
+      data.pop().unwrap()
+    } else {
+      let mark = resolver.environment.mark(&Origin::Prelude);
 
-    while let Some(item) = items.next() {
-      if items
-        .peek()
-        .is_none_or(|next| next.kind != DatumKind::Ellipsis)
-      {
-        expanded.push(self.datum(item, fragments)?);
-        continue;
-      }
-
-      let mut names = BTreeSet::new();
-
-      Self::names(item, &mut names);
-
-      let mut fragments = fragments
-        .iter()
-        .filter(|(name, _)| names.contains(name))
-        .map(|(name, fragment)| (name.clone(), *fragment))
-        .collect::<Bindings>();
-
-      let repeated = fragments
-        .iter()
-        .filter_map(|(name, fragment)| match fragment {
-          Fragment::Many(items) => Some((name.clone(), items)),
-          Fragment::One(_) => None,
-        })
-        .collect::<Vec<(Name, &Vec<Fragment>)>>();
-
-      let Some(length) = repeated.first().map(|(_, items)| items.len()) else {
-        expanded.push(self.datum(item, &fragments)?);
-        continue;
+      let begin = Datum {
+        kind: DatumKind::Symbol(Name::from(CoreForm::Begin.name()).mark(mark)),
+        span,
       };
 
-      items.next();
-
-      if repeated.iter().any(|(_, items)| items.len() != length) {
-        return Err(self.error(CompileErrorKind::MacroLength));
+      Datum {
+        kind: DatumKind::Form(iter::once(begin).chain(data).collect()),
+        span,
       }
-
-      for i in 0..length {
-        for (name, items) in &repeated {
-          fragments.insert(name.clone(), &items[i]);
-        }
-
-        expanded.push(self.datum(item, &fragments)?);
-      }
-    }
-
-    Ok(expanded)
-  }
-
-  fn names(datum: &Datum, names: &mut BTreeSet<Name>) {
-    names.extend(datum.name().cloned());
-
-    for child in datum.children() {
-      Self::names(child, names);
-    }
-  }
-
-  fn notation(span: Span, items: Vec<Datum>) -> DatumKind {
-    let symbol = |datum: &Datum| match &datum.kind {
-      DatumKind::Symbol(name) => Some(name.clone()),
-      _ => None,
     };
 
-    match items.as_slice() {
-      [head, key, value] if head.is_keyword(":") => {
-        let key = match &key.kind {
-          DatumKind::Integer(key) => Some(Key::Integer(*key)),
-          DatumKind::String(segments) => match segments.as_slice() {
-            [] => Some(Key::String(String::new())),
-            [Segment::Text(text)] => Some(Key::String(text.clone())),
-            _ => None,
-          },
-          _ => symbol(key).map(Key::Symbol),
-        };
-
-        if let Some(key) = key {
-          return DatumKind::Pair {
-            key,
-            label: span,
-            value: Some(value.clone().into()),
-          };
-        }
-      }
-      [head, object, fields @ ..]
-        if head.is_keyword(".") && !fields.is_empty() =>
-      {
-        if let Some(fields) = fields
-          .iter()
-          .map(|field| Some(symbol(field)?.text))
-          .collect::<Option<Vec<String>>>()
-        {
-          return DatumKind::Path {
-            fields,
-            object: object.clone().into(),
-          };
-        }
-      }
-      _ => {}
+    if expanded.measure().depth > Lowerer::<'_, E>::MAX_DEPTH {
+      return Err(CompileError::new(CompileErrorKind::MacroDepth, span));
     }
 
-    DatumKind::Form(items)
+    Ok(Some((
+      Expansion::new(&transformer.name, self.expansion.clone()),
+      expanded,
+    )))
   }
 
-  fn spend(&mut self, nodes: usize) -> Result {
-    match self.budget.checked_sub(nodes) {
-      Some(budget) => {
-        *self.budget = budget;
-        Ok(())
+  pub(crate) fn locate(&self, error: CompileError) -> CompileError {
+    if error.expansion.is_none() {
+      CompileError {
+        expansion: self.expansion.clone(),
+        ..error
       }
-      None => Err(self.error(CompileErrorKind::MacroSize)),
+    } else {
+      error
     }
   }
 
-  fn symbol(&mut self, name: &Name, fragments: &Bindings) -> Result<Datum> {
-    match fragments.get(name) {
-      Some(Fragment::Many(_)) => {
-        Err(self.error(CompileErrorKind::MacroVariable {
-          name: name.to_string(),
-        }))
-      }
-      Some(Fragment::One(datum)) => {
-        self.spend(datum.measure().size)?;
-        Ok(datum.clone())
-      }
-      None => Ok(Datum {
-        kind: DatumKind::Symbol(name.mark(self.mark)),
-        span: self.span,
-      }),
+  pub(crate) fn new() -> Self {
+    Self {
+      budget: Self::BUDGET,
+      expansion: None,
+      runaway: false,
+      transformers: Vec::new(),
     }
   }
 }

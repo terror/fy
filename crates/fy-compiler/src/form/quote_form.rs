@@ -6,8 +6,8 @@ impl Form for QuoteForm {
   const NAME: &'static str = "quote";
   const USAGE: &'static str = "(quote value)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -15,8 +15,6 @@ impl Form for QuoteForm {
       return Self::malformed(span);
     };
 
-    Ok(ExpressionKind::Constant(
-      Quoter::new(analyzer).quote(datum)?,
-    ))
+    Ok(ExpressionKind::Constant(Quoter::new(lowerer).quote(datum)?))
   }
 }

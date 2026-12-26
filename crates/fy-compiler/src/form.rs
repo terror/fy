@@ -41,20 +41,20 @@ pub(crate) trait Form {
   const PLACEMENT: Placement = Placement::Anywhere;
   const USAGE: &'static str;
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
-    items: &[Datum],
-    span: Span,
-  ) -> Result<ExpressionKind>;
-
   fn declare<E: Environment>(
-    _analyzer: &mut Analyzer<'_, E>,
+    _lowerer: &mut Lowerer<'_, E>,
     _items: &[Datum],
     _span: Span,
     _declared: &mut BTreeSet<Name>,
   ) -> Result {
     Ok(())
   }
+
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
+    items: &[Datum],
+    span: Span,
+  ) -> Result<ExpressionKind>;
 
   fn malformed<T>(span: Span) -> Result<T> {
     Err(CompileError::new(
@@ -64,7 +64,7 @@ pub(crate) trait Form {
   }
 
   fn prepare<E: Environment>(
-    _analyzer: &mut Analyzer<'_, E>,
+    _lowerer: &mut Lowerer<'_, E>,
     _items: &[Datum],
     _span: Span,
     _declared: &mut BTreeSet<Name>,

@@ -1,5 +1,7 @@
 use {
   analyzer::Analyzer,
+  body_lowerer::BodyLowerer,
+  call_lowerer::CallLowerer,
   connective::Connective,
   core_form::CoreForm,
   count::Count,
@@ -27,14 +29,16 @@ use {
   level::Level,
   lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
   lint_context::LintContext,
-  linter::Linter,
+  lowerer::Lowerer,
+  module_lowerer::ModuleLowerer,
   named_loop::NamedLoop,
   pattern::Pattern,
-  pattern_analyzer::PatternAnalyzer,
+  pattern_lowerer::PatternLowerer,
   placement::Placement,
   position::Position,
   quoter::Quoter,
   reference::Reference,
+  reporter::Reporter,
   resolver::Resolver,
   rule::Rule,
   scopes::Scopes,
@@ -54,6 +58,8 @@ use {
   },
   template_checker::TemplateChecker,
   term::Term,
+  transcriber::Transcriber,
+  unfolder::Unfolder,
   variable::Variable,
   verifier::Verifier,
   verifier_state::VerifierState,
@@ -119,6 +125,8 @@ mod analysis;
 mod analyzer;
 mod argument;
 mod binding;
+mod body_lowerer;
+mod call_lowerer;
 mod call_shape;
 mod capture;
 mod compile_error;
@@ -149,10 +157,11 @@ mod lambda;
 mod level;
 mod lint;
 mod lint_context;
-mod linter;
 mod literal;
 mod local;
+mod lowerer;
 mod map_entry;
+mod module_lowerer;
 mod named_loop;
 mod namespace;
 mod occurrence;
@@ -160,7 +169,7 @@ mod operand;
 mod operator;
 mod origin;
 mod pattern;
-mod pattern_analyzer;
+mod pattern_lowerer;
 mod placement;
 mod position;
 mod program;
@@ -168,6 +177,7 @@ mod prototype;
 mod quoter;
 mod reference;
 mod referent;
+mod reporter;
 mod resolver;
 mod rule;
 mod scopes;
@@ -184,7 +194,9 @@ mod template_checker;
 mod term;
 #[cfg(test)]
 mod test_environment;
+mod transcriber;
 mod transformer;
+mod unfolder;
 mod variable;
 mod verifier;
 mod verifier_state;

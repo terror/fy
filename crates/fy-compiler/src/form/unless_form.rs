@@ -6,12 +6,12 @@ impl Form for UnlessForm {
   const NAME: &'static str = "unless";
   const USAGE: &'static str = "(unless test body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
-    let (test, body) = analyzer.tested(Self::USAGE, items, span)?;
+    let (test, body) = lowerer.tested(Self::USAGE, items, span)?;
 
     Ok(ExpressionKind::If {
       otherwise: body.into(),

@@ -12,31 +12,31 @@ macro_rules! core_forms {
         $(Self::$variant,)*
       ];
 
-      pub(crate) fn analyze<E: Environment>(
-        self,
-        analyzer: &mut Analyzer<'_, E>,
-        items: &[Datum],
-        span: Span,
-      ) -> Result<ExpressionKind> {
-        match self {
-          $(Self::$variant => <$form as Form>::analyze(analyzer, items, span),)*
-        }
-      }
-
       pub(crate) fn declare<E: Environment>(
         self,
-        analyzer: &mut Analyzer<'_, E>,
+        lowerer: &mut Lowerer<'_, E>,
         items: &[Datum],
         span: Span,
         declared: &mut BTreeSet<Name>,
       ) -> Result {
         match self {
-          $(Self::$variant => <$form as Form>::declare(analyzer, items, span, declared),)*
+          $(Self::$variant => <$form as Form>::declare(lowerer, items, span, declared),)*
         }
       }
 
       pub(crate) fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|form| form.name() == name)
+      }
+
+      pub(crate) fn lower<E: Environment>(
+        self,
+        lowerer: &mut Lowerer<'_, E>,
+        items: &[Datum],
+        span: Span,
+      ) -> Result<ExpressionKind> {
+        match self {
+          $(Self::$variant => <$form as Form>::lower(lowerer, items, span),)*
+        }
       }
 
       pub(crate) fn name(self) -> &'static str {
@@ -53,13 +53,13 @@ macro_rules! core_forms {
 
       pub(crate) fn prepare<E: Environment>(
         self,
-        analyzer: &mut Analyzer<'_, E>,
+        lowerer: &mut Lowerer<'_, E>,
         items: &[Datum],
         span: Span,
         declared: &mut BTreeSet<Name>,
       ) -> Result {
         match self {
-          $(Self::$variant => <$form as Form>::prepare(analyzer, items, span, declared),)*
+          $(Self::$variant => <$form as Form>::prepare(lowerer, items, span, declared),)*
         }
       }
 

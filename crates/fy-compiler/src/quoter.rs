@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) struct Quoter<'r, 'a, E: Environment> {
-  analyzer: &'r mut Analyzer<'a, E>,
+  lowerer: &'r mut Lowerer<'a, E>,
 }
 
 impl<'r, 'a, E: Environment> Quoter<'r, 'a, E> {
@@ -51,8 +51,8 @@ impl<'r, 'a, E: Environment> Quoter<'r, 'a, E> {
     ))
   }
 
-  pub(crate) fn new(analyzer: &'r mut Analyzer<'a, E>) -> Self {
-    Self { analyzer }
+  pub(crate) fn new(lowerer: &'r mut Lowerer<'a, E>) -> Self {
+    Self { lowerer }
   }
 
   pub(crate) fn quasiquote(&mut self, datum: &Datum) -> Result<ExpressionKind> {
@@ -102,7 +102,7 @@ impl<'r, 'a, E: Environment> Quoter<'r, 'a, E> {
         datum,
         prefix: Prefix::Splice,
       } if level == Some(0) => {
-        Ok((Argument::Spread, self.analyzer.expression(datum)))
+        Ok((Argument::Spread, self.lowerer.expression(datum)))
       }
       _ => Ok((Argument::Positional, self.quoted(datum, level)?)),
     }
@@ -227,7 +227,7 @@ impl<'r, 'a, E: Environment> Quoter<'r, 'a, E> {
         ("unquote-splice", level.map(|level| level - 1))
       }
       (Prefix::Unquote, Some(0)) => {
-        return Ok(self.analyzer.expression(datum).kind);
+        return Ok(self.lowerer.expression(datum).kind);
       }
       (Prefix::Unquote, level) => ("unquote", level.map(|level| level - 1)),
     };
@@ -240,7 +240,7 @@ impl<'r, 'a, E: Environment> Quoter<'r, 'a, E> {
   fn quoted_symbol(&mut self, name: &str, span: Span) -> Expression {
     Expression {
       kind: ExpressionKind::Constant(Literal::Symbol(
-        self.analyzer.resolver.environment.intern(name),
+        self.lowerer.resolver.environment.intern(name),
       )),
       span,
     }

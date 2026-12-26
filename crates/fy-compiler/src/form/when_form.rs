@@ -6,12 +6,12 @@ impl Form for WhenForm {
   const NAME: &'static str = "when";
   const USAGE: &'static str = "(when test body ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
-    let (test, body) = analyzer.tested(Self::USAGE, items, span)?;
+    let (test, body) = lowerer.tested(Self::USAGE, items, span)?;
 
     Ok(ExpressionKind::If {
       otherwise: Expression::nil(span).into(),

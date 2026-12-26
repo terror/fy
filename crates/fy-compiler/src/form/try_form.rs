@@ -7,8 +7,8 @@ impl Form for TryForm {
   const USAGE: &'static str =
     "(try body ... (catch pattern => result ...) (finally body ...))";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -33,13 +33,13 @@ impl Form for TryForm {
     }
 
     Ok(ExpressionKind::Try {
-      body: analyzer.body(items, span)?.into(),
+      body: lowerer.body(items, span)?.into(),
       catch: catch
-        .map(|arms| MatchForm::arms(analyzer, &arms, Self::USAGE, span))
+        .map(|arms| MatchForm::arms(lowerer, &arms, Self::USAGE, span))
         .transpose()?
         .unwrap_or_default(),
       finally: finally
-        .map(|body| analyzer.body(&body, span).map(Box::new))
+        .map(|body| lowerer.body(&body, span).map(Box::new))
         .transpose()?,
     })
   }

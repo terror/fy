@@ -6,8 +6,8 @@ impl Form for CondForm {
   const NAME: &'static str = "cond";
   const USAGE: &'static str = "(cond test => result ... else => result)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -30,14 +30,14 @@ impl Form for CondForm {
         };
 
         Ok((
-          analyzer.expression(pattern),
-          analyzer.expression(result),
+          lowerer.expression(pattern),
+          lowerer.expression(result),
           datum.span,
         ))
       })
       .collect::<Result<Vec<(Expression, Expression, Span)>>>()?;
 
-    let otherwise = analyzer.expression(otherwise);
+    let otherwise = lowerer.expression(otherwise);
 
     Ok(
       arms

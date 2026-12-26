@@ -4,24 +4,24 @@ pub(crate) struct StructForm;
 
 impl StructForm {
   fn declare_structure<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     signature: Span,
     declared: &mut BTreeSet<Name>,
   ) -> Result<(Name, Span)> {
-    let (name, span, structure) = Self::structure(analyzer, items, signature)?;
+    let (name, span, structure) = Self::structure(lowerer, items, signature)?;
 
     claim(declared, &name, span)?;
 
-    let index = analyzer.resolver.environment.add_structure(structure);
+    let index = lowerer.resolver.environment.add_structure(structure);
 
-    analyzer
+    lowerer
       .resolver
       .namespace
       .bindings
       .insert(name.clone(), Binding::Structure(index));
 
-    analyzer.resolver.symbol_global(
+    lowerer.resolver.symbol_global(
       &name,
       span,
       SymbolKind::Structure,
@@ -30,32 +30,32 @@ impl StructForm {
 
     let predicate = name.append("?");
 
-    if let Some(symbol) = analyzer.resolver.globals.get(&name) {
-      analyzer.resolver.globals.insert(predicate.clone(), *symbol);
+    if let Some(symbol) = lowerer.resolver.globals.get(&name) {
+      lowerer.resolver.globals.insert(predicate.clone(), *symbol);
     }
 
     Ok((predicate, span))
   }
 
   fn predicate<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     name: &Name,
     structure: StructureId,
     span: Span,
   ) -> Expression {
     let predicate = name.append("?");
 
-    analyzer.pending.remove(&predicate);
+    lowerer.pending.remove(&predicate);
 
     let Binding::Global { index, .. } =
-      analyzer.resolver.namespace.bindings[&predicate]
+      lowerer.resolver.namespace.bindings[&predicate]
     else {
       unreachable!("predicates are declared with their structs");
     };
 
     let value = Variable::new(
-      analyzer.resolver.environment.intern("value"),
-      analyzer.resolver.functions.len(),
+      lowerer.resolver.environment.intern("value"),
+      lowerer.resolver.functions.len(),
       false,
     );
 
@@ -95,7 +95,7 @@ impl StructForm {
   }
 
   fn structure<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<(Name, Span, Structure)> {
@@ -151,7 +151,7 @@ impl StructForm {
         ));
       }
 
-      let index = analyzer.resolver.environment.intern(field);
+      let index = lowerer.resolver.environment.intern(field);
 
       if fields.iter().any(|field| *field == index) {
         return Err(CompileError::new(
@@ -183,8 +183,23 @@ impl Form for StructForm {
   const PLACEMENT: Placement = Placement::Top;
   const USAGE: &'static str = "(struct Name field ...)";
 
-  fn analyze<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
+  fn declare<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
+    items: &[Datum],
+    span: Span,
+    declared: &mut BTreeSet<Name>,
+  ) -> Result {
+    let (name, span) = Self::declare_structure(lowerer, items, span, declared)?;
+
+    claim(declared, &name, span)?;
+
+    lowerer.declare_global(name);
+
+    Ok(())
+  }
+
+  fn lower<E: Environment>(
+    lowerer: &mut Lowerer<'_, E>,
     items: &[Datum],
     span: Span,
   ) -> Result<ExpressionKind> {
@@ -200,13 +215,13 @@ impl Form for StructForm {
     };
 
     let Some(Binding::Structure(index)) =
-      analyzer.resolver.namespace.bindings.get(name).cloned()
+      lowerer.resolver.namespace.bindings.get(name).cloned()
     else {
       return Ok(ExpressionKind::Constant(Literal::Nil));
     };
 
     let mut constructor =
-      FnForm::lambda(analyzer, &name.text, fields, &[], span)?;
+      FnForm::lambda(lowerer, &name.text, fields, &[], span)?;
 
     let variables = constructor
       .positional
@@ -224,7 +239,7 @@ impl Form for StructForm {
       .iter()
       .filter_map(|variable| variable.symbol.get())
     {
-      analyzer.resolver.index.symbols[symbol].kind = SymbolKind::Field;
+      lowerer.resolver.index.symbols[symbol].kind = SymbolKind::Field;
     }
 
     constructor.names = variables[..constructor.positional.len()]
@@ -247,7 +262,7 @@ impl Form for StructForm {
     }
     .into();
 
-    let predicate = Self::predicate(analyzer, name, index, span);
+    let predicate = Self::predicate(lowerer, name, index, span);
 
     Ok(ExpressionKind::Block {
       expressions: vec![
@@ -262,21 +277,5 @@ impl Form for StructForm {
       ],
       variables: Vec::new(),
     })
-  }
-
-  fn declare<E: Environment>(
-    analyzer: &mut Analyzer<'_, E>,
-    items: &[Datum],
-    span: Span,
-    declared: &mut BTreeSet<Name>,
-  ) -> Result {
-    let (name, span) =
-      Self::declare_structure(analyzer, items, span, declared)?;
-
-    claim(declared, &name, span)?;
-
-    analyzer.declare_global(name);
-
-    Ok(())
   }
 }
