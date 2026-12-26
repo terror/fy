@@ -1,4 +1,4 @@
-use super::*;
+use {super::*, std::fmt::Write};
 
 pub(crate) struct Printer<'a> {
   limit: usize,
@@ -175,6 +175,17 @@ impl<'a> Printer<'a> {
           ]),
         },
         Piece::Text(text) => self.output.push_str(text),
+        Piece::Value { value, .. }
+          if let Some(Number::Integer(value)) = self.store.number(value) =>
+        {
+          write!(self.output, "{value}").unwrap();
+        }
+        Piece::Value {
+          quoted: false,
+          value,
+        } if let Some(text) = self.store.string_value(value) => {
+          self.output.push_str(text);
+        }
         Piece::Value { quoted, value } => {
           let start = pieces.len();
 

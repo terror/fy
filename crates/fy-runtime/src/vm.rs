@@ -311,6 +311,8 @@ impl Vm {
 
       let prototype = self.store.prototypes[frame.prototype].clone();
 
+      let code = prototype.code.iter().as_slice();
+
       let base = frame.base;
 
       let mut position = frame.position;
@@ -325,7 +327,7 @@ impl Vm {
           stepped = true;
         }
 
-        let instruction = prototype.code[position];
+        let instruction = code[position.index()];
 
         position = position.next();
 
@@ -1387,9 +1389,7 @@ impl Vm {
         let native = self.store.functions[index].1.clone();
 
         let value = self.scope(|scope| {
-          let arguments = scope.handles(start);
-
-          let value = native.call(scope, &arguments)?;
+          let value = scope.call_native(&native, start)?;
 
           Ok(scope.resolve(value))
         })?;

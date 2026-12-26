@@ -490,6 +490,12 @@ impl Store {
       };
     }
 
+    if operator == Operator::Equal
+      && (left.is_immediate() || right.is_immediate())
+    {
+      return Some(Value::boolean(left == right));
+    }
+
     let (a, b) = (left.as_float()?, right.as_float()?);
 
     match operator {
@@ -568,23 +574,37 @@ impl Store {
   ) -> Result<(Value, bool)> {
     let (bitmap, children) = self.node(node);
 
-    let mut children = children.to_vec();
+    let length = children.len();
 
     let (bitmap, index, occupied) = if shift >= u64::BITS {
       let (key, _) = self.entry(entry);
 
-      self.meter.work(children.len())?;
+      self.meter.work(length)?;
 
-      let index = self.entry_position(&children, key)?;
+      let index = self.entry_position(children, key)?;
 
-      (0, index.unwrap_or(children.len()), index.is_some())
+      (0, index.unwrap_or(length), index.is_some())
     } else {
       let (bit, index) = Self::place(bitmap, shift, hash);
 
       (bitmap | bit, index, bitmap & bit != 0)
     };
 
-    let added = if occupied {
+    let mut small = [entry; (1 << Self::LEVEL_BITS) + 1];
+
+    let mut large = Vec::new();
+
+    let children = if length < small.len() {
+      small[..length].copy_from_slice(children);
+      &mut small[..=length]
+    } else {
+      large.reserve_exact(length + 1);
+      large.extend_from_slice(children);
+      large.push(entry);
+      large.as_mut_slice()
+    };
+
+    let (children, added) = if occupied {
       let (child, added) = self.insert_child(
         children[index],
         shift + Self::LEVEL_BITS,
@@ -594,17 +614,14 @@ impl Store {
 
       children[index] = child;
 
-      added
+      (&children[..length], added)
     } else {
-      children.insert(index, entry);
+      children[index..].rotate_right(1);
 
-      true
+      (&*children, true)
     };
 
-    let node = self.heap.allocate(Object::Node {
-      bitmap,
-      children: &children,
-    });
+    let node = self.heap.allocate(Object::Node { bitmap, children });
 
     Ok((node, added))
   }

@@ -96,6 +96,12 @@ impl Value {
     })
   }
 
+  pub(crate) fn is_immediate(self) -> bool {
+    let tag = self.0 >> Self::PAYLOAD_BITS;
+
+    tag >= Self::CONSTANT && !matches!(tag, Self::INTEGER | Self::OBJECT)
+  }
+
   pub(crate) fn is_truthy(self) -> bool {
     self != Self::FALSE && self != Self::NIL
   }

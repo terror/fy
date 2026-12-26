@@ -77,6 +77,20 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     Ok(self.push(value))
   }
 
+  pub(crate) fn call_native(
+    &mut self,
+    native: &Native,
+    start: usize,
+  ) -> Result<Handle<'scope>> {
+    match self.vm.store.roots.len() - start {
+      1 => native.call(self, &[self.handle_at(start)]),
+      2 => {
+        native.call(self, &[self.handle_at(start), self.handle_at(start + 1)])
+      }
+      _ => native.call(self, &self.handles(start)),
+    }
+  }
+
   pub(crate) fn column(
     &mut self,
     map: Handle,
@@ -282,13 +296,17 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     self.push(value)
   }
 
+  fn handle_at(&self, index: usize) -> Handle<'scope> {
+    Handle {
+      index,
+      marker: PhantomData,
+      vm: self.vm.store.id,
+    }
+  }
+
   pub(crate) fn handles(&self, start: usize) -> Vec<Handle<'scope>> {
     (start..self.vm.store.roots.len())
-      .map(|index| Handle {
-        index,
-        marker: PhantomData,
-        vm: self.vm.store.id,
-      })
+      .map(|index| self.handle_at(index))
       .collect()
   }
 
@@ -572,11 +590,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   pub(crate) fn push(&mut self, value: Value) -> Handle<'scope> {
     self.vm.store.roots.push(value);
 
-    Handle {
-      index: self.vm.store.roots.len() - 1,
-      marker: PhantomData,
-      vm: self.vm.store.id,
-    }
+    self.handle_at(self.vm.store.roots.len() - 1)
   }
 
   fn record(
