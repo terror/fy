@@ -22,7 +22,7 @@
 - `fy check`, to look for mistakes without running a program, and warnings in the
   editor for unused names, unused imports, hidden built-in functions and code that
   never runs. `--allow` and `--deny`, or `fy.lints` in the editor, choose which
-  ones matter
+  ones matter, and `#;(allow unused-variable)` turns one off in a single place
 
 ### Changed
 

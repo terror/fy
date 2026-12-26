@@ -24,6 +24,7 @@ pub use {
   datum::Datum,
   datum_kind::DatumKind,
   diagnostic::Diagnostic,
+  discard::Discard,
   edit::Edit,
   functions::{format, parse},
   key::Key,
@@ -56,6 +57,7 @@ mod child;
 mod datum;
 mod datum_kind;
 mod diagnostic;
+mod discard;
 mod edit;
 mod functions;
 mod key;

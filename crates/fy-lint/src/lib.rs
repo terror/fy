@@ -1,4 +1,5 @@
 use {
+  allowances::Allowances,
   analyzer::Analyzer,
   divergence::Divergence,
   finding::Finding,
@@ -6,7 +7,7 @@ use {
     Analysis, CompileErrorKind, Environment, Expression, ExpressionKind, Index,
     Pattern, Referent, Symbol, SymbolKind,
   },
-  fy_syntax::Span,
+  fy_syntax::{Datum, DatumKind, Module, Span},
   lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
   lint_context::LintContext,
   serde::Deserialize,
@@ -26,6 +27,7 @@ pub use {
   warning::Warning,
 };
 
+mod allowances;
 mod analyzer;
 mod divergence;
 mod finding;

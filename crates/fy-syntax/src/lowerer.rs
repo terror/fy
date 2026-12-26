@@ -1,7 +1,9 @@
 use super::*;
 
+#[derive(Default)]
 pub(crate) struct Lowerer {
   comments: Vec<Span>,
+  discards: Vec<Discard>,
 }
 
 impl Lowerer {
@@ -26,10 +28,17 @@ impl Lowerer {
   fn data(&mut self, node: &SyntaxNode) -> Vec<Datum> {
     let mut data = Vec::new();
 
+    let mut pending = Vec::new();
+
     for element in node.children_with_tokens() {
       match element.kind() {
-        SyntaxKind::Comment | SyntaxKind::DatumComment => {
+        SyntaxKind::Comment => {
           self.comments.push(element.text_range().into());
+        }
+        SyntaxKind::DatumComment => {
+          self.comments.push(element.text_range().into());
+
+          pending.extend(Self::default().data(element.as_node().unwrap()));
         }
         SyntaxKind::Arrow
         | SyntaxKind::Ampersand
@@ -41,9 +50,27 @@ impl Lowerer {
         | SyntaxKind::Opener
         | SyntaxKind::Prefix
         | SyntaxKind::Whitespace => {}
-        _ => data.push(self.datum(&element)),
+        _ => {
+          let datum = self.datum(&element);
+
+          self
+            .discards
+            .extend(pending.drain(..).map(|discarded| Discard {
+              datum: discarded,
+              target: Some(datum.span),
+            }));
+
+          data.push(datum);
+        }
       }
     }
+
+    self
+      .discards
+      .extend(pending.into_iter().map(|datum| Discard {
+        datum,
+        target: None,
+      }));
 
     data
   }
@@ -90,17 +117,22 @@ impl Lowerer {
   }
 
   pub(crate) fn lower(root: &SyntaxNode) -> Module {
-    let mut lowerer = Self {
-      comments: Vec::new(),
-    };
+    let mut lowerer = Self::default();
 
     let data = lowerer.data(root);
 
-    let mut comments = lowerer.comments;
+    let Self {
+      mut comments,
+      discards,
+    } = lowerer;
 
     comments.sort_by_key(|span| span.start);
 
-    Module { comments, data }
+    Module {
+      comments,
+      data,
+      discards,
+    }
   }
 
   fn node(&mut self, node: &SyntaxNode) -> DatumKind {
@@ -233,5 +265,43 @@ impl Lowerer {
       SyntaxKind::Symbol => DatumKind::Symbol(token.text().into()),
       kind => unreachable!("{kind:?} is not a datum"),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn discards() {
+    #[track_caller]
+    fn case(source: &str, expected: &[(&str, Option<&str>)]) {
+      let module = parse("foo", source).unwrap();
+
+      assert_eq!(
+        module
+          .discards
+          .iter()
+          .map(|discard| {
+            (
+              discard.datum.to_string(),
+              discard.target.map(|span| span.text(source)),
+            )
+          })
+          .collect::<Vec<_>>(),
+        expected
+          .iter()
+          .map(|(datum, target)| ((*datum).to_string(), *target))
+          .collect::<Vec<_>>()
+      );
+    }
+
+    case("#;a b", &[("a", Some("b"))]);
+    case("(x #;a b)", &[("a", Some("b"))]);
+    case("#;a #;b c", &[("a", Some("c")), ("b", Some("c"))]);
+    case("#;a", &[("a", None)]);
+    case("#;a ; foo\nb", &[("a", Some("b"))]);
+    case("#;(a #;b c) d", &[("(a c)", Some("d"))]);
+    case("#; #; a b c", &[("b", Some("c"))]);
   }
 }

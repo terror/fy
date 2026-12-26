@@ -155,7 +155,7 @@ impl Program {
 
     let analysis = fy_compiler::analyze(module, Origin::Main, &mut project);
 
-    let warnings = fy_lint::run(&analysis, &project);
+    let warnings = fy_lint::run(module, &analysis, &project);
 
     let Analysis {
       errors,

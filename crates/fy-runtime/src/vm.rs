@@ -1536,6 +1536,7 @@ impl Vm {
       let module = Module {
         comments: Vec::new(),
         data: vec![definition.datum],
+        discards: Vec::new(),
       };
 
       programs.push(self.compile_module(&script, &module, namespace, &[])?);

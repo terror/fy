@@ -9,6 +9,7 @@ pub fn lints() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn run<E: Environment>(
+  module: &Module,
   analysis: &Analysis<E::Error>,
   environment: &E,
 ) -> Vec<Warning> {
@@ -23,7 +24,7 @@ pub fn run<E: Environment>(
     let context =
       LintContext::new(&analysis.lambda.body, &analysis.index, &is_builtin);
 
-    Analyzer::run(&context)
+    Allowances::new(module).filter(Analyzer::run(&context))
   } else {
     Vec::new()
   }

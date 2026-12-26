@@ -74,6 +74,16 @@ Only errors make the command fail. Warnings never stop a program, here or when y
 fy check --deny all --allow unused-variable program.fy
 ```
 
+To turn a warning off in one place, say so in a `#;` comment before the code it is about:
+
+```fy
+#;(allow unused-variable)
+(define (area width height depth)
+  (* width height))
+```
+
+It covers the next expression and everything inside it, and wins over `--deny`.
+
 ## Editor
 
 `fy server` speaks the language server protocol over standard input and output. It gives you:

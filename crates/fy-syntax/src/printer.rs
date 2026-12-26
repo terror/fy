@@ -178,7 +178,11 @@ impl<'a> Printer<'a> {
   }
 
   pub(crate) fn print(mut self, module: Module) -> String {
-    let Module { comments, data } = module;
+    let Module {
+      comments,
+      data,
+      discards: _,
+    } = module;
 
     self.comments = comments.into();
 
@@ -347,6 +351,14 @@ mod tests {
     );
     case("(foo\n;bar\nbaz)", "(foo\n  ;bar\n  baz)\n");
     case("(foo ;bar\rbaz)", "(foo ;bar\n  baz)\n");
+    case(
+      "#;(allow unused-variable)\n(define (foo bar) 1)",
+      "#;(allow unused-variable)\n(define (foo bar) 1)\n",
+    );
+    case(
+      "(define (foo bar)\n  #;(allow unused-variable)\n  (let (x 1) x))",
+      "(define (foo bar)\n  #;(allow unused-variable)\n  (let (x 1) x))\n",
+    );
   }
 
   #[test]

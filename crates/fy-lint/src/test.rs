@@ -23,5 +23,5 @@ pub(crate) fn warnings(source: &str) -> Vec<Warning> {
 
   let analysis = analyze(&module, Origin::Main, &mut environment);
 
-  run(&analysis, &environment)
+  run(&module, &analysis, &environment)
 }
