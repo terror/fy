@@ -2,6 +2,8 @@ use {
   arbitrary::Unstructured,
   closure::Closure,
   frame::Frame,
+  fy_bytecode::Origin,
+  fy_lint::Warning,
   fy_runtime::{Call, Config, Context, Error, Monitor, Restart, Scope, Vm},
   fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Segment, Span},
   generator::Generator,

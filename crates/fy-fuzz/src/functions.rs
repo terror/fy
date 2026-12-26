@@ -135,10 +135,64 @@ mod tests {
     }
 
     #[test]
+    fn lints_are_right(input in prop::collection::vec(any::<u8>(), 0..2000)) {
+      Check::Lint.run(&generate(&input));
+    }
+
+    #[test]
     fn macros_preserve_programs(
       input in prop::collection::vec(any::<u8>(), 0..2000),
     ) {
       Check::Expand.run(&generate(&input));
+    }
+
+    #[test]
+    fn maps_match_a_model(
+      steps in prop::collection::vec(
+        (0..120i64, prop::option::weighted(0.7, 0..100i64)),
+        0..300,
+      ),
+    ) {
+      let mut model = Vec::<(i64, i64)>::new();
+
+      let mut forms = vec![
+        String::from("(define (key n) (if (< n 60) (append (range 0 200) [n]) n))"),
+        String::from("(define foo {})"),
+      ];
+
+      for (key, value) in steps {
+        let position = model.iter().position(|(other, _)| *other == key);
+
+        match (position, value) {
+          (None, None) => {}
+          (None, Some(value)) => model.push((key, value)),
+          (Some(index), None) => {
+            model.remove(index);
+          }
+          (Some(index), Some(value)) => model[index].1 = value,
+        }
+
+        forms.push(match value {
+          None => format!("(set! foo (remove foo (key {key})))"),
+          Some(value) => format!("(set! foo (put foo (key {key}) {value}))"),
+        });
+      }
+
+      forms.push(
+        "(map (entries foo) (fn ([key value]) [(if (list? key) (get key 200) key) value (= (get foo key) value)]))".into(),
+      );
+
+      let expected = model
+        .iter()
+        .map(|(key, value)| format!("[{key} {value} true]"))
+        .collect::<Vec<String>>()
+        .join(" ");
+
+      Vm::new().scope(|scope| {
+        let value = scope.run("foo", &forms.join("\n")).unwrap();
+
+        assert_eq!(scope.display(value), format!("[{expected}]"));
+      });
     }
 
     #[test]

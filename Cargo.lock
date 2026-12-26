@@ -666,6 +666,9 @@ name = "fy-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "fy-bytecode",
+ "fy-compiler",
+ "fy-lint",
  "fy-runtime",
  "fy-syntax",
  "proptest",

@@ -6,16 +6,18 @@ pub enum Check {
   Collect,
   Compile,
   Expand,
+  Lint,
   Observe,
   Replay,
 }
 
 impl Check {
-  pub const ALL: [Self; 6] = [
+  pub const ALL: [Self; 7] = [
     Self::Agree,
     Self::Collect,
     Self::Compile,
     Self::Expand,
+    Self::Lint,
     Self::Observe,
     Self::Replay,
   ];
@@ -121,6 +123,45 @@ impl Check {
     );
   }
 
+  fn lint(source: &str) {
+    let module = fy_syntax::parse("foo", source).unwrap();
+
+    let mut vm = Vm::new();
+
+    let analysis = fy_compiler::analyze(&module, Origin::Main, &mut vm);
+
+    let warnings = fy_lint::run(&module, &analysis, &vm);
+
+    let insert = |offset, text: &str| Edit {
+      span: Span::new(offset, offset),
+      text: text.into(),
+    };
+
+    let mut edits = warnings
+      .iter()
+      .flat_map(|Warning { lint, span, .. }| match *lint {
+        "unreachable-code" => vec![
+          insert(span.end, ")"),
+          insert(span.start, "(begin (print \"unreachable\") "),
+        ],
+        "unused-variable" if source[span.end..].starts_with(':') => {
+          let name = span.text(source);
+
+          vec![insert(span.end + 1, &format!(" _{name}"))]
+        }
+        "unused-variable" => vec![insert(span.start, "_")],
+        _ => Vec::new(),
+      })
+      .collect::<Vec<Edit>>();
+
+    edits.sort_by_key(|edit| edit.span.start);
+
+    Self::same(
+      Self::evaluate(source, Vm::new()),
+      Self::evaluate(&Edit::apply_all(&edits, source), Vm::new()),
+    );
+  }
+
   fn observe(source: &str) {
     let mut vm = Self::stressed();
 
@@ -171,6 +212,7 @@ impl Check {
       Self::Collect => Self::collect(source),
       Self::Compile => Self::compile(source),
       Self::Expand => Self::expand(source),
+      Self::Lint => Self::lint(source),
       Self::Observe => Self::observe(source),
       Self::Replay => Self::replay(source),
     }

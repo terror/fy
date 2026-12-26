@@ -13,6 +13,9 @@ workspace = true
 
 [dependencies]
 arbitrary = "1.5.0"
+fy-bytecode = { version = "0.2.0", path = "../fy-bytecode" }
+fy-compiler = { version = "0.2.0", path = "../fy-compiler" }
+fy-lint = { version = "0.2.0", path = "../fy-lint" }
 fy-runtime = { version = "0.2.0", path = "../fy-runtime", features = ["jit"] }
 fy-syntax = { version = "0.2.0", path = "../fy-syntax" }
 stacker = "0.1.25"
