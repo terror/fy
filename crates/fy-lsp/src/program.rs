@@ -153,13 +153,16 @@ impl Program {
   ) -> Self {
     let mut project = Project::new(workspace, path, module);
 
+    let analysis = fy_compiler::analyze(module, Origin::Main, &mut project);
+
+    let warnings = fy_lint::run(&analysis, &project);
+
     let Analysis {
       errors,
       failures,
       index,
-      warnings,
       ..
-    } = fy_compiler::analyze(module, Origin::Main, &mut project);
+    } = analysis;
 
     let modules = project.into_modules();
 

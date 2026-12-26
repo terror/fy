@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) enum ExpressionKind {
+pub enum ExpressionKind {
   Access {
     name: NameId,
     object: Box<Expression>,

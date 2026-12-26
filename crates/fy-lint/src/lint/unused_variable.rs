@@ -23,7 +23,7 @@ mod tests {
   fn warnings() {
     #[track_caller]
     fn case(source: &str, expected: &[(&str, &str)]) {
-      TestEnvironment::case("unused-variable", source, expected);
+      test::case("unused-variable", source, expected);
     }
 
     case("(fn () (let (foo 1) 2))", &[("foo", "`foo` is never used")]);

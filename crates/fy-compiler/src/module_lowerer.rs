@@ -44,7 +44,7 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
     mut self,
     expressions: Vec<Expression>,
     positional: Vec<Pattern>,
-  ) -> (Lambda, Analysis<E::Error>) {
+  ) -> Analysis<E::Error> {
     let errors = self.lowerer.reporter.finish();
 
     self
@@ -72,8 +72,13 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
       span,
     };
 
-    (
-      Lambda {
+    Analysis {
+      defined: self.lowerer.defined,
+      definitions: self.definitions,
+      errors,
+      failures: self.lowerer.failures,
+      index: self.lowerer.resolver.index,
+      lambda: Lambda {
         body: body.into(),
         captures: Vec::new(),
         labels: Vec::new(),
@@ -82,16 +87,8 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
         positional,
         rest: None,
       },
-      Analysis {
-        defined: self.lowerer.defined,
-        definitions: self.definitions,
-        errors,
-        failures: self.lowerer.failures,
-        index: self.lowerer.resolver.index,
-        namespace: self.lowerer.resolver.namespace,
-        warnings: Vec::new(),
-      },
-    )
+      namespace: self.lowerer.resolver.namespace,
+    }
   }
 
   fn locals(&mut self, names: &[String]) -> Vec<Pattern> {
@@ -130,7 +127,7 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
     mut self,
     module: &Module,
     locals: &[String],
-  ) -> (Lambda, Analysis<E::Error>) {
+  ) -> Analysis<E::Error> {
     self.lowerer.resolver.functions.push(Vec::new());
 
     let positional = self.locals(locals);

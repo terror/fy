@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) struct NamedLoop {
+pub struct NamedLoop {
   pub(crate) arguments: Vec<Expression>,
   inline: OnceCell<bool>,
   pub(crate) lambda: Lambda,

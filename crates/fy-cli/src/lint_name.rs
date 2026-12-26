@@ -7,9 +7,9 @@ impl FromStr for LintName {
   type Err = LintNameError;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    if s != "all" && !fy_lsp::lints().any(|name| name == s) {
+    if s != "all" && !lints().any(|name| name == s) {
       let expected = iter::once("all")
-        .chain(fy_lsp::lints())
+        .chain(lints())
         .map(|name| format!("`{name}`"))
         .collect::<Vec<String>>()
         .join(", ");

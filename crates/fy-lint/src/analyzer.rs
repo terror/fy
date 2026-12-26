@@ -44,7 +44,7 @@ mod tests {
     let source = "(fn () (let (foo 1) 2)) (match 1 _ => 1 2 => 2) bar";
 
     assert_eq!(
-      TestEnvironment::warnings(source)
+      test::warnings(source)
         .into_iter()
         .map(|warning| {
           (warning.lint, warning.span.text(source), warning.message)
@@ -58,10 +58,10 @@ mod tests {
 
     let source = "(fn () (let (foo 1) 2)) (if 1)";
 
-    assert_eq!(TestEnvironment::warnings(source), []);
+    assert_eq!(test::warnings(source), []);
 
     let source = "(fn () (let (foo 1) 2)) Foo";
 
-    assert_eq!(TestEnvironment::warnings(source), []);
+    assert_eq!(test::warnings(source), []);
   }
 }

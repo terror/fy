@@ -639,6 +639,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "executable-path",
+ "fy-lint",
  "fy-live",
  "fy-lsp",
  "fy-runtime",
@@ -685,6 +686,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fy-lint"
+version = "0.1.0"
+dependencies = [
+ "fy-bytecode",
+ "fy-compiler",
+ "fy-runtime",
+ "fy-syntax",
+ "serde",
+]
+
+[[package]]
 name = "fy-live"
 version = "0.1.0"
 dependencies = [
@@ -705,6 +717,7 @@ version = "0.1.0"
 dependencies = [
  "fy-bytecode",
  "fy-compiler",
+ "fy-lint",
  "fy-runtime",
  "fy-syntax",
  "lsp-server",

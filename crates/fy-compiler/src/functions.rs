@@ -40,24 +40,8 @@ pub fn analyze<E: Environment>(
   origin: Origin,
   environment: &mut E,
 ) -> Analysis<E::Error> {
-  let (lambda, mut analysis) =
-    ModuleLowerer::new(environment, Namespace::default(), origin, true)
-      .lower(module, &[]);
-
-  if analysis.errors.iter().all(|error| {
-    matches!(
-      &error.kind,
-      CompileErrorKind::Undefined { name, .. } if !is_capitalized(name)
-    )
-  }) {
-    let is_builtin = |name: &str| environment.is_builtin(name);
-
-    let context = LintContext::new(&lambda.body, &analysis.index, &is_builtin);
-
-    analysis.warnings = Analyzer::run(&context);
-  }
-
-  analysis
+  ModuleLowerer::new(environment, Namespace::default(), origin, true)
+    .lower(module, &[])
 }
 
 pub(crate) fn claim(
@@ -84,17 +68,15 @@ pub fn compile<E: Environment>(
   locals: &[String],
   environment: &mut E,
 ) -> Result<Program, Failure<E::Error>> {
-  let (
+  let Analysis {
+    defined,
+    definitions,
+    errors,
+    failures,
     lambda,
-    Analysis {
-      defined,
-      definitions,
-      errors,
-      failures,
-      namespace,
-      ..
-    },
-  ) = ModuleLowerer::new(environment, namespace, script.origin.clone(), false)
+    namespace,
+    ..
+  } = ModuleLowerer::new(environment, namespace, script.origin.clone(), false)
     .lower(module, locals);
 
   if let Some((span, failure)) = failures.into_iter().next() {
@@ -151,10 +133,6 @@ pub(crate) fn is_function(target: &Datum) -> bool {
         if !is_capitalized(&name.text)
     )
   )
-}
-
-pub fn lints() -> impl Iterator<Item = &'static str> {
-  Analyzer::LINTS.iter().map(|lint| lint.name())
 }
 
 pub(crate) fn pattern_names(datum: &Datum, names: &mut Names) -> Result {

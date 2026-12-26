@@ -1,0 +1,20 @@
+[package]
+name = "fy-lint"
+version = "0.1.0"
+description = "Lints for the fy language"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fy-compiler = { version = "0.1.0", path = "../fy-compiler" }
+fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
+serde = { version = "1.0.230", features = ["derive"] }
+
+[dev-dependencies]
+fy-bytecode = { version = "0.1.0", path = "../fy-bytecode" }
+fy-runtime = { version = "0.1.0", path = "../fy-runtime" }

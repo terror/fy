@@ -9,6 +9,7 @@ use {
     Analysis, Binding, CompileErrorKind, Environment, Index, Namespace,
     Referent, Symbol, SymbolId, SymbolKind,
   },
+  fy_lint::{Level, Levels},
   fy_syntax::{
     Bracket, Datum, DatumKind, Diagnostic, Edit, LineIndex, Mark, Module, Note,
     Parse, Severity, Span, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken,
@@ -37,8 +38,6 @@ use {
 mod builtin;
 mod document;
 mod functions;
-mod level;
-mod levels;
 mod module_file;
 mod module_state;
 mod options;
@@ -50,7 +49,7 @@ mod server;
 mod text;
 mod workspace;
 
-pub use {functions::check, fy_compiler::lints, level::Level, levels::Levels};
+pub use functions::check;
 
 pub type Result<T = (), E = Box<dyn std::error::Error + Send + Sync>> =
   std::result::Result<T, E>;

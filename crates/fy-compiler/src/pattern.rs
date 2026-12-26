@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) enum Pattern {
+pub enum Pattern {
   Any,
   Constant(Literal),
   Guard {

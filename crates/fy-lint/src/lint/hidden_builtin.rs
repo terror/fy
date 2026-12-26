@@ -39,7 +39,7 @@ mod tests {
   fn warnings() {
     #[track_caller]
     fn case(source: &str, expected: &[(&str, &str)]) {
-      TestEnvironment::case("hidden-builtin", source, expected);
+      test::case("hidden-builtin", source, expected);
     }
 
     case("(define + 1)", &[("+", "`+` hides the built-in function")]);

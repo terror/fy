@@ -26,7 +26,7 @@ mod tests {
   fn warnings() {
     #[track_caller]
     fn case(source: &str, expected: &[(&str, &str)]) {
-      TestEnvironment::case("unused-import", source, expected);
+      test::case("unused-import", source, expected);
     }
 
     case("(import foo)", &[("foo", "`foo` is never used")]);

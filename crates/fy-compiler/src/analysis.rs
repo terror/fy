@@ -7,6 +7,6 @@ pub struct Analysis<E> {
   pub errors: Vec<CompileError>,
   pub failures: Vec<(Span, E)>,
   pub index: Index,
+  pub lambda: Lambda,
   pub namespace: Namespace,
-  pub warnings: Vec<Warning>,
 }

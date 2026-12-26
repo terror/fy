@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) struct Variable {
+pub struct Variable {
   pub(crate) assigned: Cell<bool>,
   pub(crate) captured: Cell<bool>,
   pub(crate) defined: Cell<bool>,

@@ -1,13 +1,13 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) struct Expression {
-  pub(crate) kind: ExpressionKind,
-  pub(crate) span: Span,
+pub struct Expression {
+  pub kind: ExpressionKind,
+  pub span: Span,
 }
 
 impl Expression {
-  pub(crate) fn children(&self) -> Vec<&Expression> {
+  pub fn children(&self) -> Vec<&Expression> {
     let mut children = Vec::<&Expression>::new();
 
     match &self.kind {

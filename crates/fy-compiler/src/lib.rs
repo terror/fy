@@ -1,13 +1,10 @@
 use {
-  analyzer::Analyzer,
   body_lowerer::BodyLowerer,
   call_lowerer::CallLowerer,
   connective::Connective,
   core_form::CoreForm,
   count::Count,
   expander::Expander,
-  expression::Expression,
-  expression_kind::ExpressionKind,
   form::{
     AndForm, BeginForm, CondForm, DefineForm, DefineOnceForm, ExportForm,
     FnForm, ForForm, Form, IfForm, ImportForm, LetForm, MacroForm, MatchForm,
@@ -30,15 +27,9 @@ use {
   },
   generator::Generator,
   jump::Jump,
-  label_parameter::LabelParameter,
-  lambda::Lambda,
   level::Level,
-  lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
-  lint_context::LintContext,
   lowerer::Lowerer,
   module_lowerer::ModuleLowerer,
-  named_loop::NamedLoop,
-  pattern::Pattern,
   pattern_lowerer::PatternLowerer,
   placement::Placement,
   position::Position,
@@ -63,7 +54,6 @@ use {
   term::Term,
   transcriber::Transcriber,
   unfolder::Unfolder,
-  variable::Variable,
 };
 
 #[cfg(test)]
@@ -81,11 +71,17 @@ pub use {
   definition::Definition,
   environment::Environment,
   expansion::Expansion,
+  expression::Expression,
+  expression_kind::ExpressionKind,
   failure::Failure,
-  functions::{analyze, compile, forms, lints, usage},
+  functions::{analyze, compile, forms, usage},
   index::Index,
+  label_parameter::LabelParameter,
+  lambda::Lambda,
+  named_loop::NamedLoop,
   namespace::Namespace,
   occurrence::Occurrence,
+  pattern::Pattern,
   program::Program,
   referent::Referent,
   suggestion::Suggestion,
@@ -93,11 +89,10 @@ pub use {
   symbol_id::SymbolId,
   symbol_kind::SymbolKind,
   transformer::Transformer,
-  warning::Warning,
+  variable::Variable,
 };
 
 mod analysis;
-mod analyzer;
 mod binding;
 mod body_lowerer;
 mod call_lowerer;
@@ -122,8 +117,6 @@ mod jump;
 mod label_parameter;
 mod lambda;
 mod level;
-mod lint;
-mod lint_context;
 mod lowerer;
 mod module_lowerer;
 mod named_loop;
@@ -154,4 +147,3 @@ mod transcriber;
 mod transformer;
 mod unfolder;
 mod variable;
-mod warning;

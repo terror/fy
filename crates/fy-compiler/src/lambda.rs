@@ -1,8 +1,8 @@
 use super::*;
 
 #[derive(Debug)]
-pub(crate) struct Lambda {
-  pub(crate) body: Box<Expression>,
+pub struct Lambda {
+  pub body: Box<Expression>,
   pub(crate) captures: Vec<Rc<Variable>>,
   pub(crate) labels: Vec<LabelParameter>,
   pub(crate) name: String,

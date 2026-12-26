@@ -88,7 +88,7 @@ mod tests {
   fn warnings() {
     #[track_caller]
     fn case(source: &str, expected: &[(&str, &str)]) {
-      TestEnvironment::case("unreachable-code", source, expected);
+      test::case("unreachable-code", source, expected);
     }
 
     let unreachable = [("2", "this never runs")];

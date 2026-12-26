@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 fy-bytecode = { version = "0.1.0", path = "../fy-bytecode" }
 fy-compiler = { version = "0.1.0", path = "../fy-compiler" }
+fy-lint = { version = "0.1.0", path = "../fy-lint" }
 fy-syntax = { version = "0.1.0", path = "../fy-syntax" }
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"
