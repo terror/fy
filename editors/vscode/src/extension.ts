@@ -16,6 +16,8 @@ const INSTALL = 'https://terror.github.io/fy/docs/start/install/';
 
 let client: LanguageClient | undefined;
 
+const lints = () => workspace.getConfiguration('fy').get('lints', {});
+
 const path = () => workspace.getConfiguration('fy').get('path', 'fy');
 
 async function run() {
@@ -43,7 +45,10 @@ async function start() {
     'fy',
     'fy',
     { args: ['server'], command: path() },
-    { documentSelector: [{ language: 'fy' }] }
+    {
+      documentSelector: [{ language: 'fy' }],
+      initializationOptions: { lints: lints() },
+    }
   );
 
   try {
@@ -78,7 +83,11 @@ export async function activate({ subscriptions }: ExtensionContext) {
     commands.registerCommand('fy.restart', restart),
     commands.registerCommand('fy.run', run),
     workspace.onDidChangeConfiguration(async (event) => {
-      if (event.affectsConfiguration('fy.path')) await restart();
+      if (
+        event.affectsConfiguration('fy.lints') ||
+        event.affectsConfiguration('fy.path')
+      )
+        await restart();
     })
   );
 

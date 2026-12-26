@@ -42,6 +42,59 @@
     "configuration": {
       "title": "fy",
       "properties": {
+        "fy.lints": {
+          "type": "object",
+          "default": {},
+          "description": "How each lint is reported: `off`, `warning` or `error`. The default is `warning`.",
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "type": "string",
+              "enum": [
+                "off",
+                "warning",
+                "error"
+              ],
+              "description": "Every lint that is not listed."
+            },
+            "hidden-builtin": {
+              "type": "string",
+              "enum": [
+                "off",
+                "warning",
+                "error"
+              ],
+              "description": "A definition at the top of a file that replaces a built-in function."
+            },
+            "unreachable-code": {
+              "type": "string",
+              "enum": [
+                "off",
+                "warning",
+                "error"
+              ],
+              "description": "An arm after one that matches everything, or code after `raise`."
+            },
+            "unused-import": {
+              "type": "string",
+              "enum": [
+                "off",
+                "warning",
+                "error"
+              ],
+              "description": "An import that nothing uses."
+            },
+            "unused-variable": {
+              "type": "string",
+              "enum": [
+                "off",
+                "warning",
+                "error"
+              ],
+              "description": "A parameter or local name that nothing uses."
+            }
+          }
+        },
         "fy.path": {
           "type": "string",
           "default": "fy",
