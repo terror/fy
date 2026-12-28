@@ -4361,6 +4361,10 @@ bar
       "(struct Foo) (Foo)",
       "foo:1:14: ~Foo~ has no fields, write it without parentheses",
     );
+    error(
+      "(struct Foo) Foo.bar",
+      "foo:1:14: ~Foo~ has no field or method ~bar~",
+    );
     error("(struct Foo a) (Foo)", "foo:1:16: missing ~a:~");
   }
 

@@ -64,6 +64,18 @@ impl Store {
       }
     }
 
+    if let Unpacked::Structure(index) = object.unpack()
+      && self.structures[index].fields.is_empty()
+    {
+      return Err(
+        error::UndefinedMember {
+          class: &self.structures[index].name,
+          name: self.name(name),
+        }
+        .build(),
+      );
+    }
+
     Err(
       error::NoFields {
         kind: self.kind(object),

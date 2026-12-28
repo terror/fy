@@ -31,6 +31,8 @@
 - Replaying a run that was interrupted ends where the run did, instead of never
 - Replaying a run that ran out of fuel ends in the same place, also when it
   used large maps
+- Asking for a missing field of a struct without fields names the struct, like it
+  does for every other struct
 
 ## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-27
 
