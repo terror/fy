@@ -4140,6 +4140,20 @@ bar
       |scope, _| scope.run("bar", "1"),
       "a host function that runs code can't be recorded",
     );
+    case(
+      |scope, _| {
+        let value = scope.value(Vec::<i64>::new())?;
+        (0..24).try_fold(value, |value, _| scope.cons(value, value))
+      },
+      "very large data can't be recorded",
+    );
+    case(
+      |scope, _| {
+        let empty = scope.value(Vec::<i64>::new())?;
+        (0..32).try_fold(empty, |value, _| scope.cons(value, empty))
+      },
+      "deeply nested data can't be recorded",
+    );
   }
 
   #[cfg_attr(miri, ignore)]

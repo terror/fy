@@ -71,5 +71,6 @@ Recording stops the script with an error when it meets one of these:
 - a function of yours that returns or raises a script function or a struct made by a script
 - a function of yours that calls back into the script
 - a call to a script function that has no name
+- a value nested more than 32 deep, or with more than a million parts
 
 Each entry is written as it happens, so the file is complete up to a crash. It grows with every value that crosses from Rust, so don't leave it on for a server that runs for weeks.

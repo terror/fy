@@ -17,6 +17,7 @@ pub enum Plain {
 
 impl Plain {
   const MAX_DEPTH: usize = 32;
+  const MAX_SIZE: usize = 1 << 20;
 
   fn host(vm: &Vm, value: Value) -> Result<Self> {
     let mut path = Vec::new();
@@ -42,15 +43,27 @@ impl Plain {
     }
   }
 
-  fn nested(vm: &Vm, value: Value, depth: usize) -> Result<Self> {
+  fn nested(
+    vm: &Vm,
+    value: Value,
+    depth: usize,
+    size: &Cell<usize>,
+  ) -> Result<Self> {
     ensure! {
       depth < Self::MAX_DEPTH,
       error::Unrecordable { what: "deeply nested data" },
     }
 
+    size.update(|size| size + 1);
+
+    ensure! {
+      size.get() <= Self::MAX_SIZE,
+      error::Unrecordable { what: "very large data" },
+    }
+
     vm.store.meter.work(1)?;
 
-    let nested = |value| Self::nested(vm, value, depth + 1);
+    let nested = |value| Self::nested(vm, value, depth + 1, size);
 
     Ok(match value.unpack() {
       Unpacked::Boolean(value) => Self::Boolean(value),
@@ -104,7 +117,9 @@ impl Plain {
   }
 
   pub(crate) fn new(vm: &Vm, value: Value) -> Result<Self> {
-    vm.store.meter.unmetered(|| Self::nested(vm, value, 0))
+    vm.store
+      .meter
+      .unmetered(|| Self::nested(vm, value, 0, &Cell::default()))
   }
 
   fn unrecordable(vm: &Vm, value: Value) -> Error {

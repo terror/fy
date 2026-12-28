@@ -59,6 +59,8 @@
 - Spreading large maps and splitting long strings stay within the memory limit
 - A recording replays when a Rust function reads input or raises a value, and
   when you call a struct from Rust
+- Recording data that holds the same list or map many times over is an error,
+  where it could take all the memory
 - Letting an error go with `:abort` never hides the next error
 - `:retry` makes the call again with the arguments it had, even if the function
   changed them
