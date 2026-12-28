@@ -181,7 +181,7 @@ impl Heap {
 
     let growth = match collection {
       Collection::Major => 0,
-      Collection::Minor => (survived * 4)
+      Collection::Minor => (survived * 8)
         .min(self.old)
         .min(self.limit.saturating_sub(self.old)),
     };
