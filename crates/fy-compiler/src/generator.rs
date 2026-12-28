@@ -194,15 +194,12 @@ impl<'a, E: Environment> Generator<'a, E> {
     });
   }
 
-  fn branch(&mut self, test: Expression) -> Vec<Jump> {
+  fn branch(&mut self, test: Expression, expected: bool) -> Vec<Jump> {
     let Expression { kind, span } = test;
 
     self.spanned(span, |this| match kind {
       ExpressionKind::And(expressions) if !expressions.is_empty() => {
-        expressions
-          .into_iter()
-          .flat_map(|expression| this.branch(expression))
-          .collect()
+        this.branch_all(expressions, Connective::And, expected)
       }
       ExpressionKind::Binary {
         left,
@@ -211,49 +208,52 @@ impl<'a, E: Environment> Generator<'a, E> {
       } => {
         let (left, right) = this.temporary(|this| this.operands(*left, *right));
 
-        vec![this.jump(Instruction::JumpUnless {
+        vec![this.jump(Instruction::JumpUnlessBinary {
+          expected,
           left,
           operator,
           right,
           target: Address::UNPATCHED,
         })]
       }
-      ExpressionKind::Or(mut expressions) if !expressions.is_empty() => {
-        let last = expressions.pop().unwrap();
-
-        let mut ends = Vec::new();
-
-        for expression in expressions {
-          let failures = this.branch(expression);
-          ends.push(this.jump(Instruction::Jump(Address::UNPATCHED)));
-          this.patch_all(failures);
-        }
-
-        let failures = this.branch(last);
-
-        this.patch_all(ends);
-
-        failures
-      }
       ExpressionKind::Intrinsic {
         mut arguments,
         intrinsic: Intrinsic::Not,
-      } => {
-        let failures = this.branch(arguments.pop().unwrap());
-
-        let end = this.jump(Instruction::Jump(Address::UNPATCHED));
-
-        this.patch_all(failures);
-
-        vec![end]
+      } => this.branch(arguments.pop().unwrap(), !expected),
+      ExpressionKind::Or(expressions) if !expressions.is_empty() => {
+        this.branch_all(expressions, Connective::Or, expected)
       }
       kind => {
         let operand =
           this.temporary(|this| this.operand(Expression { kind, span }));
 
-        vec![this.jump_if_false(operand)]
+        vec![this.jump_unless(operand, expected)]
       }
     })
+  }
+
+  fn branch_all(
+    &mut self,
+    mut expressions: Vec<Expression>,
+    connective: Connective,
+    expected: bool,
+  ) -> Vec<Jump> {
+    let last = expressions.pop().unwrap();
+
+    let shortcuts = expressions
+      .into_iter()
+      .flat_map(|expression| self.branch(expression, connective.passes()))
+      .collect::<Vec<Jump>>();
+
+    let failures = self.branch(last, expected);
+
+    if connective.passes() == expected {
+      return shortcuts.into_iter().chain(failures).collect();
+    }
+
+    self.patch_all(shortcuts);
+
+    failures
   }
 
   fn call(
@@ -397,7 +397,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     otherwise: Expression,
     position: Position,
   ) {
-    let failures = self.branch(test);
+    let failures = self.branch(test, true);
 
     let end = self.finish(then, position);
 
@@ -433,7 +433,7 @@ impl<'a, E: Environment> Generator<'a, E> {
   fn define(&mut self, index: GlobalId, once: bool, value: Expression) {
     let defined = once.then(|| {
       self.emit(Instruction::Defined(index));
-      let undefined = self.jump_if_false(Operand::Stack);
+      let undefined = self.jump_unless(Operand::Stack, true);
       let end = self.jump(Instruction::Jump(Address::UNPATCHED));
       self.patch(undefined);
       end
@@ -521,7 +521,7 @@ impl<'a, E: Environment> Generator<'a, E> {
         test,
         then,
       } => {
-        let failures = self.branch(*test);
+        let failures = self.branch(*test, true);
 
         self.effect(*then);
 
@@ -534,7 +534,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       ExpressionKind::While { body, test } => {
         let start = self.code.next();
 
-        let failures = self.branch(*test);
+        let failures = self.branch(*test, true);
         self.effect(*body);
         self.emit(Instruction::Loop(start));
         self.patch_all(failures);
@@ -767,7 +767,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       this.emit(Instruction::Load(result));
       this.emit(Instruction::Load(failed));
 
-      let end = this.jump_if_false(Operand::Stack);
+      let end = this.jump_unless(Operand::Stack, true);
 
       this.emit(Instruction::Raise);
       this.patch(end);
@@ -991,8 +991,9 @@ impl<'a, E: Environment> Generator<'a, E> {
     Jump::new(self.push(instruction))
   }
 
-  fn jump_if_false(&mut self, operand: Operand) -> Jump {
-    self.jump(Instruction::JumpIfFalse {
+  fn jump_unless(&mut self, operand: Operand, expected: bool) -> Jump {
+    self.jump(Instruction::JumpUnless {
+      expected,
       operand,
       target: Address::UNPATCHED,
     })
@@ -1002,7 +1003,7 @@ impl<'a, E: Environment> Generator<'a, E> {
     if let Some(default) = label.default {
       self.emit(Instruction::Supplied(slot));
 
-      let missing = self.jump_if_false(Operand::Stack);
+      let missing = self.jump_unless(Operand::Stack, true);
 
       let end = self.jump(Instruction::Jump(Address::UNPATCHED));
 
@@ -1068,7 +1069,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       if rest.is_some() {
         self.emit(Instruction::Load(slot));
         self.emit(Instruction::IsList);
-        failures.push(self.jump_if_false(Operand::Stack));
+        failures.push(self.jump_unless(Operand::Stack, true));
       }
 
       slot
@@ -1159,41 +1160,24 @@ impl<'a, E: Environment> Generator<'a, E> {
     position: Position,
   ) {
     let Some(last) = expressions.pop() else {
-      self.constant(&Literal::Boolean(connective == Connective::And));
+      self.constant(&Literal::Boolean(connective.passes()));
       return;
     };
+
+    let passes = connective.passes();
 
     let mut ends = Vec::new();
     let mut shortcuts = Vec::new();
 
     for expression in expressions {
       if Self::is_boolean(&expression) {
-        let failures = self.branch(expression);
-
-        match connective {
-          Connective::And => shortcuts.extend(failures),
-          Connective::Or => {
-            shortcuts.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
-            self.patch_all(failures);
-          }
-        }
-
+        shortcuts.extend(self.branch(expression, passes));
         continue;
       }
 
       self.expression(expression, Position::Value);
       self.emit(Instruction::Duplicate);
-
-      let test = self.jump_if_false(Operand::Stack);
-
-      match connective {
-        Connective::And => ends.push(test),
-        Connective::Or => {
-          ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
-          self.patch(test);
-        }
-      }
-
+      ends.push(self.jump_unless(Operand::Stack, passes));
       self.emit(Instruction::Pop);
     }
 
@@ -1201,9 +1185,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       self.expression(last, position);
     } else {
       let shortcut = Expression {
-        kind: ExpressionKind::Constant(Literal::Boolean(
-          connective == Connective::Or,
-        )),
+        kind: ExpressionKind::Constant(Literal::Boolean(!passes)),
         span: self.span,
       };
 
@@ -1225,7 +1207,7 @@ impl<'a, E: Environment> Generator<'a, E> {
   ) {
     self.emit(Instruction::Load(slot));
     self.emit(Instruction::IsMap);
-    failures.push(self.jump_if_false(Operand::Stack));
+    failures.push(self.jump_unless(Operand::Stack, true));
 
     let mut keys = Vec::new();
 
@@ -1434,7 +1416,8 @@ impl<'a, E: Environment> Generator<'a, E> {
 
         let right = self.operand_constant(constant);
 
-        failures.push(self.jump(Instruction::JumpUnless {
+        failures.push(self.jump(Instruction::JumpUnlessBinary {
+          expected: true,
           left,
           operator: Operator::Equal,
           right,
@@ -1443,12 +1426,12 @@ impl<'a, E: Environment> Generator<'a, E> {
       }
       Pattern::Guard { pattern, test } => {
         self.pattern(*pattern, slot, failures);
-        failures.extend(self.branch(*test));
+        failures.extend(self.branch(*test, true));
       }
       Pattern::Instance { fields, structure } => {
         self.emit(Instruction::Load(slot));
         self.emit(Instruction::Test(structure));
-        failures.push(self.jump_if_false(Operand::Stack));
+        failures.push(self.jump_unless(Operand::Stack, true));
 
         for (index, pattern) in fields {
           self.emit(Instruction::Load(slot));

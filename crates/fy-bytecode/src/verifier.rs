@@ -271,11 +271,13 @@ impl<'a> Verifier<'a> {
         self.jump(target)?;
         return Ok(false);
       }
-      Instruction::JumpIfFalse { operand, target } => {
+      Instruction::JumpUnless {
+        operand, target, ..
+      } => {
         self.operand(operand)?;
         self.jump(target)?;
       }
-      Instruction::JumpUnless {
+      Instruction::JumpUnlessBinary {
         left,
         right,
         target,
@@ -442,7 +444,8 @@ mod tests {
     let end = Instruction::Return(Operand::Stack);
     let store = Instruction::Store(Slot::FIRST);
 
-    let jump = |target| Instruction::JumpIfFalse {
+    let jump = |target| Instruction::JumpUnless {
+      expected: true,
       operand: Operand::Stack,
       target: address(target),
     };

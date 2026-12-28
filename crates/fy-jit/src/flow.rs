@@ -45,8 +45,8 @@ impl From<Instruction> for Flow {
       | Instruction::IsList
       | Instruction::IsMap
       | Instruction::Iterate(_)
-      | Instruction::JumpIfFalse { .. }
       | Instruction::JumpUnless { .. }
+      | Instruction::JumpUnlessBinary { .. }
       | Instruction::List(_)
       | Instruction::Load(_)
       | Instruction::Move { .. }

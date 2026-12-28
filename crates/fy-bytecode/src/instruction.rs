@@ -38,11 +38,13 @@ pub enum Instruction {
   IsMap,
   Iterate(Address),
   Jump(Address),
-  JumpIfFalse {
+  JumpUnless {
+    expected: bool,
     operand: Operand,
     target: Address,
   },
-  JumpUnless {
+  JumpUnlessBinary {
+    expected: bool,
     left: Operand,
     operator: Operator,
     right: Operand,
@@ -91,8 +93,8 @@ impl Instruction {
       | Self::Handler(target)
       | Self::Iterate(target)
       | Self::Jump(target)
-      | Self::JumpIfFalse { target, .. }
       | Self::JumpUnless { target, .. }
+      | Self::JumpUnlessBinary { target, .. }
       | Self::Loop(target)
       | Self::Split { target, .. } => Some(target),
       _ => None,

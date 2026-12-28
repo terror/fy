@@ -832,12 +832,17 @@ impl<'a> Compiler<'a> {
       Instruction::Jump(target) | Instruction::Loop(target) => {
         self.builder.ins().jump(self.blocks[&target], &[]);
       }
-      Instruction::JumpIfFalse { operand, target } => {
+      Instruction::JumpUnless {
+        expected,
+        operand,
+        target,
+      } => {
         let value = self.operand(operand);
         let truthy = self.is_truthy(value);
-        self.unless(truthy, target);
+        self.unless(truthy, expected, target);
       }
-      Instruction::JumpUnless {
+      Instruction::JumpUnlessBinary {
+        expected,
         left,
         operator,
         right,
@@ -853,7 +858,7 @@ impl<'a> Compiler<'a> {
           self.is_truthy(value)
         };
 
-        self.unless(condition, target);
+        self.unless(condition, expected, target);
       }
       Instruction::Load(slot) => {
         let value = self.read(slot);
@@ -1498,10 +1503,17 @@ impl<'a> Compiler<'a> {
     self.builder.ins().bitcast(F64, MemFlagsData::new(), value)
   }
 
-  fn unless(&mut self, condition: Value, target: Address) {
+  fn unless(&mut self, condition: Value, expected: bool, target: Address) {
     let next = self.block();
 
-    self.branch(condition, next, self.blocks[&target]);
+    let target = self.blocks[&target];
+
+    if expected {
+      self.branch(condition, next, target);
+    } else {
+      self.branch(condition, target, next);
+    }
+
     self.continue_in(next);
   }
 

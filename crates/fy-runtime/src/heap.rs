@@ -31,6 +31,14 @@ impl Heap {
 
     let header = Header::from(object);
 
+    if let Object::Pair { first, rest } = object {
+      self
+        .words
+        .extend([header.encode(), first.bits(), rest.bits()]);
+
+      return Value::object(address);
+    }
+
     self.words.push(header.encode());
 
     match object {
@@ -195,9 +203,14 @@ impl Heap {
 
     let address = survivors.next();
 
-    survivors
-      .words
-      .extend_from_slice(&self.words[start..start + header.size()]);
+    if header == Header::Pair {
+      let pair = self.words[start..].first_chunk::<3>().unwrap();
+      survivors.words.extend(*pair);
+    } else {
+      survivors
+        .words
+        .extend_from_slice(&self.words[start..start + header.size()]);
+    }
 
     self.words[start] = Header::Forward(address).encode();
 

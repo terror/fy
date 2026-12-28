@@ -59,7 +59,7 @@ impl Jit {
       .code
       .iter()
       .map(|instruction| match instruction {
-        Instruction::Binary { .. } | Instruction::JumpUnless { .. } => 2,
+        Instruction::Binary { .. } | Instruction::JumpUnlessBinary { .. } => 2,
         _ => 1,
       })
       .sum()

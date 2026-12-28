@@ -1119,13 +1119,13 @@ impl Store {
     }
   }
 
-  pub(crate) fn matched_items(&self, list: Value) -> Result<Vec<Value>> {
+  pub(crate) fn matched_length(&self, list: Value) -> Result<usize> {
     ensure! {
       self.kind(list) == Kind::List,
       error::NoMatch { value: self.excerpt(list, true) },
     }
 
-    self.items(list)
+    self.length(list)
   }
 
   fn matches(operator: Operator, ordering: Option<Ordering>) -> bool {
@@ -1402,6 +1402,22 @@ impl Store {
     }
 
     Ok(())
+  }
+
+  pub(crate) fn reverse(&mut self, list: Value) -> Value {
+    let mut rest = list;
+    let mut reversed = Value::EMPTY_LIST;
+
+    while let Some((first, next)) = self.split(rest) {
+      rest = next;
+
+      reversed = self.heap.allocate(Object::Pair {
+        first,
+        rest: reversed,
+      });
+    }
+
+    reversed
   }
 
   pub(crate) fn root(&mut self, value: Value) -> Root {

@@ -529,12 +529,17 @@ impl Vm {
             }
           }
           Instruction::Jump(target) => position = target,
-          Instruction::JumpIfFalse { operand, target } => {
-            if !self.operand(operand, base).is_truthy() {
+          Instruction::JumpUnless {
+            expected,
+            operand,
+            target,
+          } => {
+            if self.operand(operand, base).is_truthy() != expected {
               position = target;
             }
           }
-          Instruction::JumpUnless {
+          Instruction::JumpUnlessBinary {
+            expected,
             left,
             operator,
             right,
@@ -548,7 +553,7 @@ impl Vm {
               None => self.store.binary_slow(operator, left, right)?,
             };
 
-            if value == Value::FALSE {
+            if (value != Value::FALSE) != expected {
               position = target;
             }
           }

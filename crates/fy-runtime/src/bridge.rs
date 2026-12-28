@@ -20,7 +20,7 @@ impl Bridge<'_> {
         }
       }
       Instruction::Binary { operator, .. }
-      | Instruction::JumpUnless { operator, .. } => {
+      | Instruction::JumpUnlessBinary { operator, .. } => {
         if self.vm.store.heap.is_full(Header::Integer.size()) {
           match operator {
             Operator::Equal

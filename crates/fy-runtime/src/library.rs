@@ -107,15 +107,11 @@ impl Library<'_> {
     self.raw_function("reverse", |scope, arguments| {
       let [list] = crate::arguments(arguments)?;
 
-      let count = scope.vm.store.matched_items(scope.resolve(list))?.len();
+      let count = scope.vm.store.matched_length(scope.resolve(list))?;
 
       scope.vm.store.reserve(count * Header::Pair.size())?;
 
-      let mut items = scope.vm.store.items(scope.resolve(list))?;
-
-      items.reverse();
-
-      let list = scope.vm.store.list(&items);
+      let list = scope.vm.store.reverse(scope.resolve(list));
 
       Ok(scope.push(list))
     });
@@ -123,7 +119,7 @@ impl Library<'_> {
     self.raw_function("sort-items", |scope, arguments| {
       let [keys, items] = crate::arguments(arguments)?;
 
-      let count = scope.vm.store.matched_items(scope.resolve(items))?.len();
+      let count = scope.vm.store.matched_length(scope.resolve(items))?;
 
       scope.vm.store.reserve(count * Header::Pair.size())?;
 
