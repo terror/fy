@@ -147,6 +147,10 @@ impl<'a, E: Environment> Resolver<'a, E> {
       && self.environment.is_builtin(&name.text)
   }
 
+  pub(crate) fn is_toplevel(&self) -> bool {
+    self.functions.len() == 2
+  }
+
   pub(crate) fn lookup(&self, name: &Name) -> Option<Reference> {
     if let Some(variable) = self.scopes.get(name) {
       return Some(Reference::Variable(variable.clone()));

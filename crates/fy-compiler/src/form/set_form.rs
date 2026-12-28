@@ -46,6 +46,14 @@ impl SetForm {
             },
             target.span,
           )),
+          Some(Reference::Variable(variable)) if !variable.assignable.get() => {
+            Err(CompileError::new(
+              CompileErrorKind::NotAssignable {
+                name: name.to_string(),
+              },
+              target.span,
+            ))
+          }
           Some(Reference::Variable(variable)) => {
             lowerer.resolver.capture(&variable, target.span)?;
 

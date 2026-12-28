@@ -558,6 +558,8 @@ fn replay() {
     &commands,
     indoc! {"
       x
+      (set! x 5)
+      :stack
       :back 2
       (+ total 1)
       :goto 1
@@ -604,6 +606,9 @@ fn replay() {
       step 11 of 11, `f` at foo.fy:4:18
       4 │   (set! total (+ total x)))
       \"bar\"
+      * 0 `f` at foo.fy:4:18
+            x = 5
+        1 top level at foo.fy:7:1
       step 9 of 11, top level at foo.fy:7:2
       7 │ (f (read-line))
       4

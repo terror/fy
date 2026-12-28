@@ -81,6 +81,7 @@ pub use {
   named_loop::NamedLoop,
   namespace::Namespace,
   occurrence::Occurrence,
+  outer::Outer,
   pattern::Pattern,
   program::Program,
   referent::Referent,
@@ -122,6 +123,7 @@ mod module_lowerer;
 mod named_loop;
 mod namespace;
 mod occurrence;
+mod outer;
 mod pattern;
 mod pattern_lowerer;
 mod placement;

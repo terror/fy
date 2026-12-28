@@ -25,8 +25,8 @@ impl Monitor for Session {
 
     let restart = self.paused(
       scope,
-      Event::Pause {
-        calls: calls.iter().map(Call::from).collect(),
+      |calls| Event::Pause {
+        calls,
         report: error.into(),
       },
       calls,
@@ -35,7 +35,7 @@ impl Monitor for Session {
     self.0.paused.set(false);
 
     if !self.0.evaluating.get() {
-      self.done();
+      self.done(scope, &[]);
     }
 
     restart
@@ -65,23 +65,25 @@ impl Monitor for Session {
 
     self.0.paused.set(true);
 
-    self.paused(
-      scope,
-      Event::Stop {
-        calls: calls.iter().map(Call::from).collect(),
-        step,
-        total,
-      },
-      calls,
-    );
+    self.paused(scope, |calls| Event::Stop { calls, step, total }, calls);
 
     self.0.paused.set(false);
   }
 }
 
 impl Session {
+  fn calls(scope: &Scope, calls: &[fy_runtime::Call]) -> Vec<Call> {
+    calls.iter().map(|call| Call::new(scope, call)).collect()
+  }
+
   fn connect(&self, peer: Peer) {
     self.0.peer.replace(Some(peer));
+  }
+
+  fn context(calls: &[fy_runtime::Call], call: Option<usize>) -> Context<'_> {
+    call
+      .and_then(|call| calls.get(call))
+      .map_or(Context::Main, Context::Call)
   }
 
   fn disconnect(&self, id: usize) {
@@ -90,9 +92,9 @@ impl Session {
     }
   }
 
-  fn done(&self) {
+  fn done(&self, scope: &Scope, calls: &[fy_runtime::Call]) {
     self.send(Event::Done {
-      paused: self.0.paused.get(),
+      calls: Self::calls(scope, calls),
     });
   }
 
@@ -141,9 +143,11 @@ impl Session {
           Request::Abort
           | Request::Retry(_)
           | Request::Return { .. }
-          | Request::Travel(_) => self.refuse("nothing is paused"),
+          | Request::Travel(_) => {
+            self.refuse(scope, &[], "nothing is paused");
+          }
           Request::Evaluate { name, source, .. } => {
-            self.show(scope, Context::Main, &name, &source);
+            self.show(scope, &[], None, &name, &source);
           }
           Request::Interrupt => {}
         }
@@ -179,18 +183,18 @@ impl Session {
   fn paused(
     &self,
     scope: &mut Scope,
-    pause: Event,
+    pause: impl Fn(Vec<Call>) -> Event,
     calls: &[fy_runtime::Call],
   ) -> Restart {
     let replay = self.0.replay.get();
 
-    self.send(pause.clone());
+    self.send(pause(Self::calls(scope, calls)));
 
     while let Ok(message) = self.0.inbox.recv() {
       let request = match message {
         Message::Connect(peer) => {
           self.connect(peer);
-          self.send(pause.clone());
+          self.send(pause(Self::calls(scope, calls)));
           continue;
         }
         Message::Disconnect(id) => {
@@ -208,42 +212,44 @@ impl Session {
 
       self.send(Event::Begin);
 
-      let context =
-        |call: usize| calls.get(call).map_or(Context::Main, Context::Call);
-
       match request {
         Request::Abort | Request::Retry(_) | Request::Return { .. }
           if replay.is_some() =>
         {
-          self.refuse("a recording can't change");
+          self.refuse(scope, calls, "a recording can't change");
         }
         Request::Abort => {
           self.0.aborted.set(self.0.evaluating.get());
           return Restart::Abort;
         }
         Request::Evaluate { call, name, source } => {
-          self.show(scope, call.map_or(Context::Main, context), &name, &source);
+          self.show(scope, calls, call, &name, &source);
         }
         Request::Interrupt => {}
         Request::Retry(call) => return Restart::Retry(call),
         Request::Return { call, source } => {
           let root = scope.scope(|scope| {
             self
-              .evaluate(scope, context(call), "repl", &source)
+              .evaluate(
+                scope,
+                Self::context(calls, Some(call)),
+                "repl",
+                &source,
+              )
               .map(|value| scope.root(value))
           });
 
           match root {
             Err(error) => {
               self.send(Event::Report((&error).into()));
-              self.done();
+              self.done(scope, calls);
             }
             Ok(root) => return Restart::Return(call, root),
           }
         }
         Request::Travel(step) => {
           let Some(Replay { total, .. }) = replay else {
-            self.refuse("only a recording can go back");
+            self.refuse(scope, calls, "only a recording can go back");
             continue;
           };
 
@@ -257,9 +263,9 @@ impl Session {
     Restart::Abort
   }
 
-  fn refuse(&self, message: &str) {
+  fn refuse(&self, scope: &Scope, calls: &[fy_runtime::Call], message: &str) {
     self.report(message);
-    self.done();
+    self.done(scope, calls);
   }
 
   pub(crate) fn replay(&self, recording: &[Entry]) {
@@ -349,10 +355,13 @@ impl Session {
   fn show(
     &self,
     scope: &mut Scope,
-    context: Context,
+    calls: &[fy_runtime::Call],
+    call: Option<usize>,
     name: &str,
     source: &str,
   ) {
+    let context = Self::context(calls, call);
+
     let event =
       scope.scope(|scope| match self.evaluate(scope, context, name, source) {
         Err(_) if self.0.aborted.take() => None,
@@ -365,7 +374,7 @@ impl Session {
       self.send(event);
     }
 
-    self.done();
+    self.done(scope, calls);
   }
 
   fn travel(&self, next: Option<u64>, step: Option<u64>, total: u64) {

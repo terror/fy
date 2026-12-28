@@ -192,9 +192,16 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       Context::Module(module) => (Origin::Module(module.into()), [].as_slice()),
     };
 
-    let (names, places): (Vec<String>, Vec<Place>) = variables
+    let (outer, places): (Vec<Outer>, Vec<Place>) = variables
       .iter()
-      .map(|variable| (variable.name.clone(), variable.place))
+      .map(|Variable { name, place, .. }| {
+        let outer = Outer {
+          assignable: self.vm.store.is_assignable(*place),
+          name: name.clone(),
+        };
+
+        (outer, *place)
+      })
       .unzip();
 
     let namespace = self.vm.modules.namespace(&origin)?.clone();
@@ -212,7 +219,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     let result = self
       .vm
-      .compile(name, source, namespace, origin.clone(), &names)
+      .compile(name, source, namespace, origin.clone(), &outer)
       .and_then(|program| {
         self.vm.install(&origin, &program)?;
 
@@ -799,6 +806,10 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
   pub fn value(&mut self, value: impl IntoValue) -> Result<Handle<'scope>> {
     value.into_value(self)
+  }
+
+  pub fn variables(&self, call: &Call) -> Vec<Variable> {
+    Inspector::new(&self.vm.frames, &self.vm.store).variables(&call.frame)
   }
 }
 

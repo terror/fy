@@ -52,7 +52,7 @@ paused> (define (area side) (if (nil? side) 0 (* side side)))
 paused> :retry
 ```
 
-The script carries on as if the first call had worked. While it is paused, you can use the variables of the call that failed.
+The script carries on as if the first call had worked. While it is paused, you can use the variables of the call that failed, and change them with `set!`. A retry still starts from the arguments the call was given.
 
 | | |
 | --- | --- |

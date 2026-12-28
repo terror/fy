@@ -13,7 +13,8 @@ use {
     StructureId, Table, Target, id,
   },
   fy_compiler::{
-    Binding, Definition, Environment, Failure, Namespace, Program, Transformer,
+    Binding, Definition, Environment, Failure, Namespace, Outer, Program,
+    Transformer,
   },
   fy_syntax::{DatumKind, Key, Mark, Module},
   guard::Guard,

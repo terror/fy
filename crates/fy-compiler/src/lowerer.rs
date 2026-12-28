@@ -429,7 +429,7 @@ impl<'a, E: Environment> Lowerer<'a, E> {
 
     match self.resolver.lookup(name) {
       Some(Reference::Binding(binding)) => {
-        if self.resolver.functions.len() == 1
+        if self.resolver.is_toplevel()
           && self.pending.contains(name)
           && matches!(binding, Binding::Global { .. })
         {

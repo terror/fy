@@ -5,7 +5,8 @@ use {
   fy_bytecode::Origin,
   fy_lint::Warning,
   fy_runtime::{
-    Call, Config, Context, Error, Interrupt, Monitor, Restart, Scope, Vm,
+    Call, Config, Context, Error, Interrupt, Monitor, Restart, Scope, Variable,
+    Vm,
   },
   fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Segment, Span},
   generator::Generator,

@@ -150,7 +150,7 @@ impl Repl {
 
   fn receive(&mut self, event: Event) {
     match event {
-      Event::Done { paused: false } => self.calls.clear(),
+      Event::Done { calls } => self.calls = calls,
       Event::Pause { calls, .. } => {
         self.calls = calls;
         self.frame = 0;
@@ -160,11 +160,7 @@ impl Repl {
         self.frame = 0;
         self.step = step;
       }
-      Event::Begin
-      | Event::Done { paused: true }
-      | Event::Output(_)
-      | Event::Report(_)
-      | Event::Value(_) => {}
+      Event::Begin | Event::Output(_) | Event::Report(_) | Event::Value(_) => {}
     }
   }
 

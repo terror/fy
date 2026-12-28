@@ -65,7 +65,7 @@ pub fn compile<E: Environment>(
   script: &Rc<Script>,
   module: &Module,
   namespace: Namespace,
-  locals: &[String],
+  outer: &[Outer],
   environment: &mut E,
 ) -> Result<Program, Failure<E::Error>> {
   let Analysis {
@@ -77,7 +77,7 @@ pub fn compile<E: Environment>(
     namespace,
     ..
   } = ModuleLowerer::new(environment, namespace, script.origin.clone(), false)
-    .lower(module, locals);
+    .lower(module, outer);
 
   if let Some((span, failure)) = failures.into_iter().next() {
     return Err(Failure::Import(span, failure));

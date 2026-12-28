@@ -9,12 +9,25 @@ impl Monitor for Observer {
     _error: &Error,
     calls: &[Call],
   ) -> Restart {
+    let values = |variables: &[Variable]| {
+      variables
+        .iter()
+        .map(|Variable { name, value, .. }| (name.clone(), value.clone()))
+        .collect::<Vec<(String, String)>>()
+    };
+
     for call in calls {
-      for variable in &call.variables {
+      for Variable { name, .. } in &call.variables {
         scope
-          .evaluate(Context::Call(call), "bar", &variable.name)
+          .evaluate(
+            Context::Call(call),
+            "bar",
+            &format!("{name} (set! {name} {name})"),
+          )
           .ok();
       }
+
+      assert_eq!(values(&scope.variables(call)), values(&call.variables));
     }
 
     Restart::Abort

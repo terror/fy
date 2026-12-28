@@ -40,11 +40,7 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
     expressions
   }
 
-  fn finish(
-    mut self,
-    expressions: Vec<Expression>,
-    positional: Vec<Pattern>,
-  ) -> Analysis<E::Error> {
+  fn finish(mut self, expressions: Vec<Expression>) -> Analysis<E::Error> {
     let errors = self.lowerer.reporter.finish();
 
     self
@@ -72,6 +68,8 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
       span,
     };
 
+    let captures = self.lowerer.resolver.functions.pop().unwrap();
+
     Analysis {
       defined: self.lowerer.defined,
       definitions: self.definitions,
@@ -80,63 +78,29 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
       index: self.lowerer.resolver.index,
       lambda: Lambda {
         body: body.into(),
-        captures: Vec::new(),
+        captures,
         labels: Vec::new(),
         name: String::new(),
         names: Vec::new(),
-        positional,
+        positional: Vec::new(),
         rest: None,
       },
       namespace: self.lowerer.resolver.namespace,
     }
   }
 
-  fn locals(&mut self, names: &[String]) -> Vec<Pattern> {
-    let function = self.lowerer.resolver.functions.len() - 1;
-
-    let variables = names
-      .iter()
-      .map(|name| {
-        let variable = Variable::new(
-          self.lowerer.resolver.environment.intern(name),
-          function,
-          false,
-        );
-
-        variable.defined.set(true);
-
-        (Name::from(name.as_str()), variable)
-      })
-      .collect::<Vec<(Name, Rc<Variable>)>>();
-
-    let patterns = variables
-      .iter()
-      .map(|(_, variable)| Pattern::Variable(variable.clone()))
-      .collect();
-
-    self
-      .lowerer
-      .resolver
-      .scopes
-      .push(variables.into_iter().collect());
-
-    patterns
-  }
-
   pub(crate) fn lower(
     mut self,
     module: &Module,
-    locals: &[String],
+    outer: &[Outer],
   ) -> Analysis<E::Error> {
-    self.lowerer.resolver.functions.push(Vec::new());
-
-    let positional = self.locals(locals);
+    self.outer(outer);
 
     let statements = self.statements(module);
 
     let expressions = self.expressions(&statements);
 
-    self.finish(expressions, positional)
+    self.finish(expressions)
   }
 
   pub(crate) fn new(
@@ -149,6 +113,34 @@ impl<'a, E: Environment> ModuleLowerer<'a, E> {
       definitions: Vec::new(),
       lowerer: Lowerer::new(environment, namespace, origin, tolerant),
     }
+  }
+
+  fn outer(&mut self, outer: &[Outer]) {
+    let resolver = &mut self.lowerer.resolver;
+
+    let variables = outer
+      .iter()
+      .map(|Outer { assignable, name }| {
+        let variable =
+          Variable::new(resolver.environment.intern(name), 0, false);
+
+        variable.assignable.set(*assignable);
+        variable.assigned.set(*assignable);
+        variable.captured.set(true);
+        variable.defined.set(true);
+
+        (Name::from(name.as_str()), variable)
+      })
+      .collect::<Vec<(Name, Rc<Variable>)>>();
+
+    let captures = variables
+      .iter()
+      .map(|(_, variable)| variable.clone())
+      .collect();
+
+    resolver.functions.extend([Vec::new(), captures]);
+
+    resolver.scopes.push(variables.into_iter().collect());
   }
 
   fn record(&mut self, datum: &Datum, expression: &Expression) {

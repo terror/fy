@@ -846,13 +846,11 @@ impl<'a, E: Environment> Generator<'a, E> {
     lambda: Lambda,
     script: &Rc<Script>,
   ) -> PrototypeId {
-    Self::prototype(
-      environment,
-      lambda,
-      Table::default(),
-      script,
-      Position::Value,
-    )
+    let captures = (0..lambda.captures.len())
+      .map(|index| Capture::Slot(Slot::new(index)))
+      .collect();
+
+    Self::prototype(environment, lambda, captures, script, Position::Value)
   }
 
   fn inline(&mut self, named: NamedLoop, position: Position) {

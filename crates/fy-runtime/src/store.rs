@@ -720,6 +720,19 @@ impl Store {
     })
   }
 
+  pub(crate) fn is_assignable(&self, place: Place) -> bool {
+    match place {
+      Place::Capture { .. } => self.is_cell(self.raw(place)),
+      Place::Root(_) => true,
+    }
+  }
+
+  fn is_cell(&self, value: Value) -> bool {
+    value
+      .as_object()
+      .is_some_and(|address| matches!(self.heap.get(address), Object::Cell(_)))
+  }
+
   pub(crate) fn is_instance(
     &self,
     value: Value,
@@ -1255,24 +1268,22 @@ impl Store {
     }
   }
 
-  pub(crate) fn read(&self, place: Place) -> Value {
-    let value = match place {
+  fn raw(&self, place: Place) -> Value {
+    match place {
       Place::Capture { capture, closure } => {
-        match self.heap.get(self.roots[closure].address()) {
-          Object::Closure { captures, .. } => captures[capture.index()],
-          _ => unreachable!("functions that capture are closures"),
-        }
+        self.captured_by(self.roots[closure], capture)
       }
       Place::Root(index) => self.roots[index],
-    };
+    }
+  }
 
-    match value.unpack() {
-      Unpacked::Object(address)
-        if let Object::Cell(value) = self.heap.get(address) =>
-      {
-        value
-      }
-      _ => value,
+  pub(crate) fn read(&self, place: Place) -> Value {
+    let value = self.raw(place);
+
+    if self.is_cell(value) {
+      self.cell(value)
+    } else {
+      value
     }
   }
 
@@ -1427,6 +1438,16 @@ impl Store {
     }
   }
 
+  pub(crate) fn share(&mut self, place: Place) -> Value {
+    let value = self.raw(place);
+
+    if self.is_cell(value) || !self.is_assignable(place) {
+      value
+    } else {
+      self.heap.allocate(Object::Cell(value))
+    }
+  }
+
   pub(crate) fn sort(
     &mut self,
     mut entries: Vec<(Value, Value)>,
@@ -1540,6 +1561,14 @@ impl Store {
     ensure!(root.vm == self.id, error::ForeignRoot);
 
     Ok(root.value.get())
+  }
+
+  pub(crate) fn update(&mut self, place: Place, cell: Value) {
+    if let Place::Root(index) = place
+      && !self.is_cell(self.roots[index])
+    {
+      self.roots[index] = self.cell(cell);
+    }
   }
 
   pub(crate) fn with(&mut self, entries: &[MapEntry]) -> Result<Value> {

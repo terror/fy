@@ -10,6 +10,23 @@ pub struct Call {
   pub variables: Vec<(String, String)>,
 }
 
+impl Call {
+  pub(crate) fn new(scope: &Scope, call: &fy_runtime::Call) -> Self {
+    Self {
+      function: call.function.clone(),
+      name: call.name.clone(),
+      position: call.position,
+      restartable: call.restartable,
+      text: call.text.clone(),
+      variables: scope
+        .variables(call)
+        .into_iter()
+        .map(|variable| (variable.name, variable.value))
+        .collect(),
+    }
+  }
+}
+
 impl Display for Call {
   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
     let Self {
@@ -27,23 +44,6 @@ impl Display for Call {
     }
 
     write!(f, " at {name}:{line}:{column}")
-  }
-}
-
-impl From<&fy_runtime::Call> for Call {
-  fn from(call: &fy_runtime::Call) -> Self {
-    Self {
-      function: call.function.clone(),
-      name: call.name.clone(),
-      position: call.position,
-      restartable: call.restartable,
-      text: call.text.clone(),
-      variables: call
-        .variables
-        .iter()
-        .map(|variable| (variable.name.clone(), variable.value.clone()))
-        .collect(),
-    }
   }
 }
 

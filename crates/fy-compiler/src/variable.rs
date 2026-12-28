@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Debug)]
 pub struct Variable {
+  pub(crate) assignable: Cell<bool>,
   pub(crate) assigned: Cell<bool>,
   pub(crate) captured: Cell<bool>,
   pub(crate) defined: Cell<bool>,
@@ -21,6 +22,7 @@ impl Variable {
 
   pub(crate) fn new(name: NameId, function: usize, hoisted: bool) -> Rc<Self> {
     Rc::new(Self {
+      assignable: Cell::new(true),
       assigned: Cell::new(false),
       captured: Cell::new(false),
       defined: Cell::new(false),

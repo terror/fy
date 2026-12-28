@@ -5,7 +5,7 @@ use super::*;
 pub enum Event {
   Begin,
   Done {
-    paused: bool,
+    calls: Vec<Call>,
   },
   Output(String),
   Pause {

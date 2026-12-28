@@ -205,7 +205,7 @@ impl Vm {
     source: &str,
     namespace: Namespace,
     origin: Origin,
-    locals: &[String],
+    outer: &[Outer],
   ) -> Result<Program> {
     let module = fy_syntax::parse(name, source)
       .map_err(|diagnostics| error::Syntax { diagnostics }.build())?;
@@ -216,7 +216,7 @@ impl Vm {
       text: source.into(),
     });
 
-    self.compile_module(&script, &module, namespace, locals)
+    self.compile_module(&script, &module, namespace, outer)
   }
 
   pub(crate) fn compile_module(
@@ -224,9 +224,9 @@ impl Vm {
     script: &Rc<Script>,
     module: &Module,
     namespace: Namespace,
-    locals: &[String],
+    outer: &[Outer],
   ) -> Result<Program> {
-    fy_compiler::compile(script, module, namespace, locals, self).map_err(
+    fy_compiler::compile(script, module, namespace, outer, self).map_err(
       |failure| match failure {
         Failure::Compile(errors) => error::Syntax {
           diagnostics: errors
@@ -835,22 +835,40 @@ impl Vm {
     prototype: PrototypeId,
     places: &[Place],
   ) -> Result {
-    self.store.collect(1);
+    self
+      .store
+      .collect(Header::Cell { remembered: false }.size() * places.len());
+
+    let height = self.store.roots.len();
+
+    for place in places {
+      let capture = self.store.share(*place);
+
+      self.store.roots.push(capture);
+    }
+
+    self.store.collect(1 + places.len());
 
     let closure = self.store.heap.allocate(Object::Closure {
-      captures: &[],
+      captures: &self.store.roots[height..],
       prototype,
     });
 
     self.store.roots.push(closure);
 
-    let start = self.store.roots.len();
+    let result = self.apply(self.store.roots.len());
 
-    for place in places {
-      self.store.roots.push(self.store.read(*place));
+    let value = result.is_ok().then(|| self.store.pop());
+
+    for (index, place) in places.iter().enumerate() {
+      self.store.update(*place, self.store.roots[height + index]);
     }
 
-    self.apply(start)
+    self.store.roots.truncate(height);
+
+    self.store.roots.extend(value);
+
+    result
   }
 
   pub(crate) fn expect_interrupt(&self) {
@@ -4100,6 +4118,53 @@ bar
       "(define f .x)",
       0,
       "1",
+    );
+  }
+
+  #[cfg_attr(miri, ignore)]
+  #[test]
+  fn assignments_while_paused() {
+    #[track_caller]
+    fn case(source: &str, edit: &'static str, expected: &str) {
+      let source = format!("(define (e) (+ 1 nil)) {source}");
+
+      let actual = run(&source, move |scope, _, calls| {
+        let result = scope
+          .evaluate(Context::Call(&calls[1]), "bar", edit)
+          .map(|_| ());
+
+        let (call, value) = match result {
+          Err(Error::Raised { .. }) | Ok(()) => (0, None),
+          Err(error) => (1, Some(error.to_string())),
+        };
+
+        let value = scope.value(value).unwrap();
+
+        Restart::Return(call, scope.root(value))
+      });
+
+      assert_eq!(actual, Ok(expected.into()), "{source}");
+    }
+
+    let plain = "(define (f b) (e) b) (f 1)";
+
+    case(plain, "(set! b 5)", "5");
+    case(plain, "(define (g) (set! b [5])) (g)", "[5]");
+    case(plain, "(set! b 5) (+ 1 nil)", "5");
+    case(
+      "(define (f b) (define (g) (set! b (* b 2)) b) (e) (g)) (f 1)",
+      "(set! b 5)",
+      "10",
+    );
+    case(
+      "(define (f b) (define (g) (e) b) (set! b 2) (g)) (f 1)",
+      "(set! b 5)",
+      "5",
+    );
+    case(
+      "(define (f b) (define (g) (e) b) (g)) (f 1)",
+      "(set! b 5)",
+      "\"bar:1:7: `b` can't be assigned\"",
     );
   }
 
