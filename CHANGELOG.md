@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.3.0](https://github.com/terror/fy/releases/tag/0.3.0) - 2026-12-28
 
 ### Added
 
