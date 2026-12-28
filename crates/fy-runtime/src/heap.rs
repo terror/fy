@@ -68,11 +68,19 @@ impl Heap {
           .extend([parent.bits(), u64::try_from(name.index()).unwrap()]);
       }
       Object::String(string) => {
-        self.words.resize(start + header.size(), 0);
+        let (chunks, rest) = string.as_bytes().as_chunks::<8>();
 
-        bytemuck::cast_slice_mut::<u64, u8>(&mut self.words[start + 1..])
-          [..string.len()]
-          .copy_from_slice(string.as_bytes());
+        self
+          .words
+          .extend(chunks.iter().map(|chunk| u64::from_ne_bytes(*chunk)));
+
+        if !rest.is_empty() {
+          let mut last = [0; 8];
+
+          last[..rest.len()].copy_from_slice(rest);
+
+          self.words.push(u64::from_ne_bytes(last));
+        }
       }
       Object::Trie { length, next, root } => {
         self
@@ -182,6 +190,19 @@ impl Heap {
       self.old + self.nursery().max(additional).max(count).max(growth);
   }
 
+  pub(crate) fn entry(&self, address: u64) -> Option<(Value, Value, u64)> {
+    let start = self.index(address);
+
+    if Header::decode(self.words[start]) != Header::Entry {
+      return None;
+    }
+
+    let [key, value, sequence] =
+      *self.words[start + 1..].first_chunk::<3>().unwrap();
+
+    Some((Value::from_bits(key), Value::from_bits(value), sequence))
+  }
+
   fn forward(&mut self, value: Value, survivors: &mut Survivors) -> Value {
     let Some(address) = value.as_object() else {
       return value;
@@ -276,6 +297,34 @@ impl Heap {
       .unwrap()
   }
 
+  pub(crate) fn insert_child(
+    &mut self,
+    node: u64,
+    bitmap: u32,
+    index: usize,
+    child: Value,
+  ) -> Value {
+    let node = self.index(node);
+
+    let count = Header::decode(self.words[node]).values();
+
+    let start = self.words.len();
+
+    self.words.push(
+      Header::Node {
+        bitmap,
+        children: count + 1,
+      }
+      .encode(),
+    );
+
+    self.words.extend_from_within(node + 1..=node + count);
+    self.words.push(child.bits());
+    self.words[start + 1 + index..].rotate_right(1);
+
+    Value::object(self.address(start))
+  }
+
   pub(crate) fn integer(&self, address: u64) -> Option<i64> {
     let start = self.index(address);
 
@@ -349,6 +398,20 @@ impl Heap {
     }
   }
 
+  pub(crate) fn node(&self, address: u64) -> Option<(u32, &[Value])> {
+    let start = self.index(address);
+
+    let Header::Node { bitmap, children } = Header::decode(self.words[start])
+    else {
+      return None;
+    };
+
+    Some((
+      bitmap,
+      bytemuck::cast_slice(&self.words[start + 1..=start + children]),
+    ))
+  }
+
   fn nursery(&self) -> usize {
     self
       .limit
@@ -364,6 +427,24 @@ impl Heap {
 
     Header::is_pair(*header)
       .then(|| (Value::from_bits(*first), Value::from_bits(*rest)))
+  }
+
+  pub(crate) fn replace_child(
+    &mut self,
+    node: u64,
+    index: usize,
+    child: Value,
+  ) -> Value {
+    let node = self.index(node);
+
+    let count = Header::decode(self.words[node]).values();
+
+    let start = self.words.len();
+
+    self.words.extend_from_within(node..=node + count);
+    self.words[start + 1 + index] = child.bits();
+
+    Value::object(self.address(start))
   }
 
   pub(crate) fn set_cell(&mut self, address: u64, value: Value) {
@@ -573,6 +654,36 @@ mod tests {
     assert_eq!(kept, old);
     assert_eq!(heap.words.len(), 5);
     assert_eq!(heap.pair(address(root)), Some((old, Value::EMPTY_LIST)));
+  }
+
+  #[test]
+  fn nodes_are_copied_with_changes() {
+    let mut heap = Heap::new(false, Heap::NURSERY);
+
+    let [foo, bar, baz] = [1, 2, 3].map(|value| Value::integer(value).unwrap());
+
+    let node = heap.allocate(Object::Node {
+      bitmap: 0b101,
+      children: &[foo, baz],
+    });
+
+    let inserted = heap.insert_child(address(node), 0b111, 1, bar);
+    let replaced = heap.replace_child(address(node), 1, bar);
+
+    assert_eq!(
+      heap.node(address(inserted)),
+      Some((0b111, [foo, bar, baz].as_slice()))
+    );
+
+    assert_eq!(
+      heap.node(address(replaced)),
+      Some((0b101, [foo, bar].as_slice()))
+    );
+
+    assert_eq!(
+      heap.node(address(node)),
+      Some((0b101, [foo, baz].as_slice()))
+    );
   }
 
   #[test]

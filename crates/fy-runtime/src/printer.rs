@@ -1,4 +1,4 @@
-use {super::*, std::fmt::Write};
+use {super::*, std::fmt::NumBuffer};
 
 pub(crate) struct Printer<'a> {
   limit: usize,
@@ -180,7 +180,9 @@ impl<'a> Printer<'a> {
         Piece::Value { value, .. }
           if let Some(Number::Integer(value)) = self.store.number(value) =>
         {
-          write!(self.output, "{value}").unwrap();
+          self
+            .output
+            .push_str(value.format_into(&mut NumBuffer::new()));
         }
         Piece::Value {
           quoted: false,
@@ -225,6 +227,10 @@ impl<'a> Printer<'a> {
     quoted.push('"');
 
     quoted
+  }
+
+  pub(crate) fn reuse(self, output: String) -> Self {
+    Self { output, ..self }
   }
 
   pub(crate) fn text(&mut self, text: &str) {

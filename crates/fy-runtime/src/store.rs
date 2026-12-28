@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) struct Store {
+  buffer: String,
   pub(crate) constants: Table<ConstantId, Value>,
   pub(crate) functions: Table<FunctionId, (String, Native)>,
   pub(crate) globals: Table<GlobalId, Value>,
@@ -26,6 +27,8 @@ impl Store {
   const LEVEL_BITS: u32 = 5;
 
   pub(crate) const MAP_WORDS: usize = 128;
+
+  const MAX_BUFFER: usize = 1 << 12;
 
   const MAX_NESTING: usize = 64;
 
@@ -287,9 +290,9 @@ impl Store {
   }
 
   fn entry(&self, entry: Value) -> (Value, Value) {
-    match self.heap.get(entry.address()) {
-      Object::Entry { key, value, .. } => (key, value),
-      object => unreachable!("{object:?} is not an entry"),
+    match self.heap.entry(entry.address()) {
+      None => unreachable!("only entries have a key and a value"),
+      Some((key, value, _)) => (key, value),
     }
   }
 
@@ -545,8 +548,7 @@ impl Store {
     hash: u64,
     entry: Value,
   ) -> Result<(Value, bool)> {
-    let Object::Entry { key, sequence, .. } = self.heap.get(child.address())
-    else {
+    let Some((key, _, sequence)) = self.heap.entry(child.address()) else {
       return self.insert_node(child, shift, hash, entry);
     };
 
@@ -583,54 +585,38 @@ impl Store {
   ) -> Result<(Value, bool)> {
     let (bitmap, children) = self.node(node);
 
-    let length = children.len();
-
-    let (bitmap, index, occupied) = if shift >= u64::BITS {
+    let (bitmap, index, child) = if shift >= u64::BITS {
       let (key, _) = self.entry(entry);
 
-      self.meter.work(length)?;
+      self.meter.work(children.len())?;
 
       let index = self.entry_position(children, key)?;
 
-      (0, index.unwrap_or(length), index.is_some())
+      (
+        0,
+        index.unwrap_or(children.len()),
+        index.map(|index| children[index]),
+      )
     } else {
       let (bit, index) = Self::place(bitmap, shift, hash);
 
-      (bitmap | bit, index, bitmap & bit != 0)
+      (
+        bitmap | bit,
+        index,
+        (bitmap & bit != 0).then(|| children[index]),
+      )
     };
 
-    let mut small = [entry; (1 << Self::LEVEL_BITS) + 1];
+    let Some(child) = child else {
+      let node = self.heap.insert_child(node.address(), bitmap, index, entry);
 
-    let mut large = Vec::new();
-
-    let children = if length < small.len() {
-      small[..length].copy_from_slice(children);
-      &mut small[..=length]
-    } else {
-      large.reserve_exact(length + 1);
-      large.extend_from_slice(children);
-      large.push(entry);
-      large.as_mut_slice()
+      return Ok((node, true));
     };
 
-    let (children, added) = if occupied {
-      let (child, added) = self.insert_child(
-        children[index],
-        shift + Self::LEVEL_BITS,
-        hash,
-        entry,
-      )?;
+    let (child, added) =
+      self.insert_child(child, shift + Self::LEVEL_BITS, hash, entry)?;
 
-      children[index] = child;
-
-      (&children[..length], added)
-    } else {
-      children[index..].rotate_right(1);
-
-      (&*children, true)
-    };
-
-    let node = self.heap.allocate(Object::Node { bitmap, children });
+    let node = self.heap.replace_child(node.address(), index, child);
 
     Ok((node, added))
   }
@@ -660,6 +646,36 @@ impl Store {
     self.interned += name.len() / size_of::<u64>() + 1;
 
     NameId::new(self.names.insert_full(name.into()).0)
+  }
+
+  pub(crate) fn interpolate(&mut self, count: usize) -> Result {
+    let start = self.roots.len() - count;
+
+    let mut buffer = mem::take(&mut self.buffer);
+
+    buffer.clear();
+
+    let mut printer = Printer::new(self, self.text_limit()).reuse(buffer);
+
+    for value in &self.roots[start..] {
+      printer.print(*value, false)?;
+    }
+
+    let text = printer.finish();
+
+    self.roots.truncate(start);
+
+    self.reserve(Header::String(text.len()).size())?;
+
+    let value = self.heap.allocate(Object::String(&text));
+
+    self.roots.push(value);
+
+    if text.capacity() <= Self::MAX_BUFFER {
+      self.buffer = text;
+    }
+
+    Ok(())
   }
 
   pub(crate) fn intrinsic(
@@ -1198,6 +1214,7 @@ impl Store {
     let id = ID.fetch_add(1, atomic::Ordering::Relaxed);
 
     Self {
+      buffer: String::new(),
       constants: Table::default(),
       functions: Table::default(),
       globals: Table::default(),
@@ -1217,10 +1234,10 @@ impl Store {
   }
 
   fn node(&self, node: Value) -> (u32, &[Value]) {
-    match self.heap.get(node.address()) {
-      Object::Node { bitmap, children } => (bitmap, children),
-      object => unreachable!("{object:?} is not a node"),
-    }
+    self
+      .heap
+      .node(node.address())
+      .unwrap_or_else(|| unreachable!("only nodes have children"))
   }
 
   pub(crate) fn number(&self, value: Value) -> Option<Number> {
@@ -1453,11 +1470,10 @@ impl Store {
     let mut shift = 0;
 
     loop {
-      let (bitmap, children) = match self.heap.get(node.address()) {
-        Object::Entry { key, value, .. } => {
-          return Ok(matches(key)?.then_some(value));
-        }
-        _ => self.node(node),
+      let Some((bitmap, children)) = self.heap.node(node.address()) else {
+        let (key, value) = self.entry(node);
+
+        return Ok(matches(key)?.then_some(value));
       };
 
       if shift >= u64::BITS {
@@ -1551,13 +1567,10 @@ impl Store {
   }
 
   pub(crate) fn string_value(&self, value: Value) -> Option<&str> {
-    if let Unpacked::Object(address) = value.unpack()
-      && let Object::String(text) = self.heap.get(address)
-    {
-      Some(text)
-    } else {
-      None
-    }
+    self
+      .heap
+      .text(value.as_object()?)
+      .map(|text| str::from_utf8(text).unwrap())
   }
 
   fn sweep(&mut self, collection: Collection, words: usize) {

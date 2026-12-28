@@ -775,16 +775,19 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
   pub(crate) fn strings<'a>(
     &mut self,
-    items: impl Clone + Iterator<Item = &'a str>,
+    items: impl Iterator<Item = &'a str>,
   ) -> Result<Handle<'scope>> {
+    let items = items.collect::<Vec<&str>>();
+
     let words = items
-      .clone()
+      .iter()
       .map(|item| Header::Pair.size() + Header::String(item.len()).size())
       .sum();
 
     self.vm.store.reserve(words)?;
 
     let items = items
+      .into_iter()
       .map(|item| self.vm.store.heap.allocate(Object::String(item)))
       .collect::<Vec<Value>>();
 

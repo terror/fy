@@ -12,6 +12,8 @@
 
 - Built-in functions are faster to call, above all `get` with a default and `put`,
   which take half the time they did or less
+- Adding to a large map, and putting values into text, take up to a fifth less
+  time
 - Conditions with `and`, `or` and `not`, and `match` on a list, take fewer steps
 - Programs that build many lists, structs or functions, or change a captured
   variable in a loop, run up to a third faster once compiled

@@ -460,19 +460,7 @@ impl Vm {
             self.store.roots.truncate(start);
             self.store.roots.push(instance);
           }
-          Instruction::Interpolate(count) => {
-            let start = self.store.roots.len() - count;
-
-            let text = self.store.join(&self.store.roots[start..], "")?;
-
-            self.store.roots.truncate(start);
-
-            self.store.reserve(Header::String(text.len()).size())?;
-
-            let value = self.store.heap.allocate(Object::String(&text));
-
-            self.store.roots.push(value);
-          }
+          Instruction::Interpolate(count) => self.store.interpolate(count)?,
           Instruction::Intrinsic {
             intrinsic,
             left,
