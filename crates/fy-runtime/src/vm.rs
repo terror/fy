@@ -93,7 +93,7 @@ impl Vm {
 
   pub(crate) fn apply(&mut self, start: usize) -> Result {
     if self.depth == 0 {
-      self.store.meter.work.set(0);
+      self.store.meter.progress.work.set(0);
     }
 
     let result = match self.prepare(start, None, None) {
@@ -853,6 +853,10 @@ impl Vm {
     self.apply(start)
   }
 
+  pub(crate) fn expect_interrupt(&self) {
+    self.store.meter.progress.end.set(self.tape.end());
+  }
+
   pub(crate) fn exported(
     &self,
     module: Option<&str>,
@@ -1106,7 +1110,7 @@ impl Vm {
   pub(crate) fn load(&mut self, module: &str) -> Result<String> {
     let undefined = || error::UndefinedModule { module }.build();
 
-    match self.tape.play().transpose()? {
+    match self.play()? {
       None => {}
       Some(Entry::Module { name, source }) if name == module => {
         return source.ok_or_else(undefined);
@@ -1131,14 +1135,25 @@ impl Vm {
       return;
     }
 
-    let state = (Cell::new(None), BTreeMap::new(), usize::MAX, false);
+    let state = (
+      Cell::new(None),
+      BTreeMap::new(),
+      usize::MAX,
+      false,
+      Progress::default(),
+    );
 
-    let guard = Guard::new(self, state, |vm, (fuel, host, memory, metered)| {
-      mem::swap(&mut vm.store.meter.fuel, fuel);
-      mem::swap(&mut vm.host, host);
-      mem::swap(&mut vm.store.memory, memory);
-      mem::swap(&mut vm.metered, metered);
-    });
+    let guard = Guard::new(
+      self,
+      state,
+      |vm, (fuel, host, memory, metered, progress)| {
+        mem::swap(&mut vm.store.meter.fuel, fuel);
+        mem::swap(&mut vm.host, host);
+        mem::swap(&mut vm.store.memory, memory);
+        mem::swap(&mut vm.metered, metered);
+        mem::swap(&mut vm.store.meter.progress, progress);
+      },
+    );
 
     let vm = &mut *guard.target;
 
@@ -1238,7 +1253,8 @@ impl Vm {
   pub(crate) fn meter(&mut self) {
     self.metered = self.store.meter.fuel.get().is_some()
       || self.store.meter.interrupt.is_some()
-      || self.monitor.is_some();
+      || self.monitor.is_some()
+      || matches!(self.tape, Tape::Play(_));
   }
 
   pub(crate) fn monitored<T>(
@@ -1339,6 +1355,14 @@ impl Vm {
         Err(error) => failure = Some(error),
       }
     }
+  }
+
+  pub(crate) fn play(&mut self) -> Result<Option<Entry>> {
+    let entry = self.tape.play().transpose()?;
+
+    self.expect_interrupt();
+
+    Ok(entry)
   }
 
   pub fn poll(&mut self) {
@@ -1443,7 +1467,7 @@ impl Vm {
   }
 
   pub(crate) fn read_line(&mut self) -> Result<Option<String>> {
-    match self.tape.play().transpose()? {
+    match self.play()? {
       None => {}
       Some(Entry::Input(line)) => return Ok(line),
       Some(_) => return Err(error::Diverged.build()),
@@ -1472,6 +1496,11 @@ impl Vm {
   ) -> Result {
     self.tape = Tape::Record(Recorder::new(recorder));
 
+    self.tape.record(|| Entry::Start {
+      names: self.store.names.iter().cloned().collect(),
+      seed: self.store.seed.value,
+    })?;
+
     for class in &self.classes {
       self.tape.record(|| class.entry())?;
     }
@@ -1490,16 +1519,16 @@ impl Vm {
   pub(crate) fn record_host(
     &mut self,
     f: impl FnOnce(&Self) -> Result<Option<Entry>>,
-  ) -> Result {
+  ) -> Result<bool> {
     if self.depth > 0
       || self.tape.is_inside()
       || !matches!(self.tape, Tape::Record(_))
     {
-      return Ok(());
+      return Ok(false);
     }
 
     let Some(entry) = f(self)? else {
-      return Ok(());
+      return Ok(false);
     };
 
     let loans = self
@@ -1511,12 +1540,28 @@ impl Vm {
     let memory = self.store.memory.checked_mul(size_of::<u64>());
 
     let Tape::Record(recorder) = &mut self.tape else {
-      return Ok(());
+      return Ok(false);
     };
 
     recorder.limits(self.store.meter.fuel.get(), memory)?;
     recorder.loans(loans)?;
-    recorder.record(entry)
+    recorder.record(entry)?;
+
+    self.store.meter.progress = Progress::default();
+
+    Ok(true)
+  }
+
+  pub(crate) fn record_interrupt(&mut self) -> Result {
+    let progress = &self.store.meter.progress;
+
+    if !progress.interrupted.get() {
+      return Ok(());
+    }
+
+    let checks = progress.checks.get();
+
+    self.tape.record(|| Entry::Interrupt(Some(checks)))
   }
 
   fn reexpand(
@@ -1797,6 +1842,18 @@ impl Vm {
     Ok(slot)
   }
 
+  pub(crate) fn start(&mut self, names: &[String], seed: u64) -> Result {
+    ensure!(self.store.structures.is_empty(), error::Diverged);
+
+    self.store.seed = Seed::new(seed);
+
+    for name in names {
+      self.store.intern(name);
+    }
+
+    Ok(())
+  }
+
   fn step(
     &mut self,
     frame: &Frame,
@@ -1840,6 +1897,8 @@ impl Vm {
   #[cold]
   fn tick(&mut self) -> Result {
     self.store.meter.spend(1)?;
+
+    self.store.meter.advance()?;
 
     self.ticks = self.ticks.wrapping_add(1);
 
@@ -3724,6 +3783,88 @@ bar
   }
 
   #[cfg_attr(miri, ignore)]
+  #[test]
+  fn recordings_of_interrupts() {
+    #[track_caller]
+    fn case(polls: bool) {
+      let read = |vm: &mut Vm| {
+        vm.scope(|scope| {
+          let n = scope.run("baz", "n").unwrap();
+
+          scope.display(n)
+        })
+      };
+
+      let interrupt = Interrupt::default();
+
+      let entries = Rc::new(RefCell::new(Vec::new()));
+
+      let mut vm = Vm::stress();
+
+      vm.raw_function("stop", {
+        let interrupt = interrupt.clone();
+
+        move |scope, _| {
+          interrupt.trigger();
+
+          if polls {
+            scope.poll()?;
+          }
+
+          scope.value(())
+        }
+      })
+      .unwrap();
+
+      vm.scope(|scope| {
+        scope.interruptible(&interrupt, |scope| {
+          scope
+            .run("foo", "(define (f) nil) (f) (f) (f)")
+            .map(|_| ())
+            .unwrap();
+        });
+      });
+
+      let recorded = entries.clone();
+
+      vm.record(move |entry| {
+        recorded.borrow_mut().push(entry);
+        Ok(())
+      })
+      .unwrap();
+
+      let result = vm.scope(|scope| {
+        scope.interruptible(&interrupt, |scope| {
+          scope
+            .run(
+              "foo",
+              "(define n 0)
+               (define (f)
+                 (set! n (+ n 1))
+                 (if (= n 700) (stop) nil)
+                 (f))
+               (f)",
+            )
+            .map(|_| ())
+        })
+      });
+
+      assert_eq!(result.unwrap_err().to_string(), "interrupted");
+
+      let expected = read(&mut vm);
+
+      let mut vm = Vm::stress();
+
+      vm.scope(|scope| scope.replay(entries.take(), None))
+        .unwrap();
+
+      assert_eq!(read(&mut vm), expected);
+    }
+
+    case(false);
+    case(true);
+  }
+
   #[test]
   fn recordings() {
     let source = "(import m)

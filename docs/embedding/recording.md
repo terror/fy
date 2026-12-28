@@ -61,6 +61,7 @@ fy replay game.run
 - every call you made into the script, with its arguments
 - what your functions and methods returned, and every field the script read
 - the input it read, and the limits you set
+- where the script was when you interrupted it
 
 Your structs aren't in there, only what the script saw of them. So in a replay you can look at every variable of the script, but not at a field it never read.
 

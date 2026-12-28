@@ -4,7 +4,6 @@ pub(crate) struct Store {
   pub(crate) constants: Table<ConstantId, Value>,
   pub(crate) functions: Table<FunctionId, (String, Native)>,
   pub(crate) globals: Table<GlobalId, Value>,
-  pub(crate) hasher: RandomState,
   pub(crate) heap: Heap,
   pub(crate) id: u64,
   pub(crate) inputs: Inputs,
@@ -15,6 +14,7 @@ pub(crate) struct Store {
   pub(crate) persistent: Vec<Weak<Cell<Value>>>,
   pub(crate) prototypes: Table<PrototypeId, Rc<Prototype>>,
   pub(crate) roots: Vec<Value>,
+  pub(crate) seed: Seed,
   pub(crate) structures: Table<StructureId, Structure>,
 }
 
@@ -1159,7 +1159,6 @@ impl Store {
       constants: Table::default(),
       functions: Table::default(),
       globals: Table::default(),
-      hasher: RandomState::new(),
       heap: Heap::new(stress, nursery),
       id,
       inputs: Inputs::default(),
@@ -1170,6 +1169,7 @@ impl Store {
       persistent: Vec::new(),
       prototypes: Table::default(),
       roots: Vec::new(),
+      seed: Seed::random(),
       structures: Table::default(),
     }
   }

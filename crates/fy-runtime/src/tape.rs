@@ -9,6 +9,16 @@ pub(crate) enum Tape {
 }
 
 impl Tape {
+  pub(crate) fn end(&self) -> Option<u64> {
+    match self {
+      Self::Off | Self::Record(_) => None,
+      Self::Play(entries) => match entries.front()? {
+        Entry::Interrupt(checks) => *checks,
+        _ => None,
+      },
+    }
+  }
+
   pub(crate) fn is_inside(&self) -> bool {
     matches!(self, Self::Record(Recorder { inside: true, .. }))
   }
@@ -26,6 +36,12 @@ impl Tape {
     match self {
       Self::Off | Self::Play(_) => Ok(()),
       Self::Record(recorder) => recorder.record(entry()),
+    }
+  }
+
+  pub(crate) fn skip_interrupt(&mut self) {
+    if let Self::Play(entries) = self {
+      entries.pop_front_if(|entry| matches!(entry, Entry::Interrupt(_)));
     }
   }
 }

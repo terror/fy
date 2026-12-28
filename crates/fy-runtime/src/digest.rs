@@ -22,7 +22,7 @@ impl<'a> Digest<'a> {
   fn new(store: &'a Store, budget: usize) -> Self {
     Self {
       budget,
-      hasher: store.hasher.build_hasher(),
+      hasher: store.seed.hasher(),
       store,
     }
   }
@@ -119,7 +119,7 @@ impl<'a> Digest<'a> {
   }
 
   pub(crate) fn of_text(store: &'a Store, text: &[u8]) -> u64 {
-    let mut hasher = store.hasher.build_hasher();
+    let mut hasher = store.seed.hasher();
     hasher.write(text);
     hasher.finish()
   }

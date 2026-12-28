@@ -6,8 +6,8 @@ pub(crate) struct Suspension {
   pub(crate) caught: Option<(Root, Error)>,
   pub(crate) fuel: Cell<Option<u64>>,
   pub(crate) handlers: Vec<Handler>,
+  pub(crate) progress: Progress,
   pub(crate) tape: Tape,
-  pub(crate) work: Cell<usize>,
 }
 
 impl Suspension {
@@ -16,7 +16,7 @@ impl Suspension {
     mem::swap(&mut vm.caught, &mut state.caught);
     mem::swap(&mut vm.store.meter.fuel, &mut state.fuel);
     mem::swap(&mut vm.handlers, &mut state.handlers);
+    mem::swap(&mut vm.store.meter.progress, &mut state.progress);
     mem::swap(&mut vm.tape, &mut state.tape);
-    mem::swap(&mut vm.store.meter.work, &mut state.work);
   }
 }

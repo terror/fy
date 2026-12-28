@@ -75,7 +75,8 @@ fn main() -> ExitCode {
             if count == 1 {
               let source = failure.shrink(check, source.clone());
 
-              let message = Failure::find(check, &source).unwrap().message;
+              let Failure { message, .. } =
+                Failure::find(check, &source).unwrap_or(failure);
 
               println!("{key} with seed {seed}\n{message}\n{source}\n");
             }

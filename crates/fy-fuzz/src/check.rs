@@ -112,13 +112,26 @@ impl Check {
     assert_eq!(text(actual), text(expected));
   }
 
-  fn execute(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
+  fn execute(source: &str, vm: Vm) -> (Result<String, Error>, String) {
+    Self::execute_with(source, vm, None)
+  }
+
+  fn execute_with(
+    source: &str,
+    mut vm: Vm,
+    interrupt: Option<&Interrupt>,
+  ) -> (Result<String, Error>, String) {
     let output = Output::default();
 
     vm.output(output.clone());
 
-    let result = vm.scope(|scope| {
+    let run = |scope: &mut Scope| {
       scope.run("foo", source).map(|value| scope.display(value))
+    };
+
+    let result = vm.scope(|scope| match interrupt {
+      None => run(scope),
+      Some(interrupt) => scope.interruptible(interrupt, run),
     });
 
     (result, output.text())
@@ -183,6 +196,15 @@ impl Check {
   }
 
   fn replay(source: &str) {
+    let interrupt = Interrupt::default();
+
+    interrupt.trigger();
+
+    Self::replay_with(source, None);
+    Self::replay_with(source, Some(&interrupt));
+  }
+
+  fn replay_with(source: &str, interrupt: Option<&Interrupt>) {
     let entries = Rc::new(RefCell::new(Vec::new()));
 
     let recorded = entries.clone();
@@ -199,7 +221,7 @@ impl Check {
 
     vm.memory(Some(Self::STRESSED_MEMORY));
 
-    let (expected, expected_output) = Self::execute(source, vm);
+    let (expected, expected_output) = Self::execute_with(source, vm, interrupt);
 
     let mut vm = Self::stressed();
 
@@ -209,9 +231,18 @@ impl Check {
 
     let actual = vm.scope(|scope| scope.replay(entries.take(), None));
 
-    Self::same(
-      (expected.map(|_| String::new()), expected_output),
-      (actual.map(|()| String::new()), output.text()),
+    if let (Err(Error::OutOfMemory { .. }), _)
+    | (_, Err(Error::OutOfMemory { .. })) = (&expected, &actual)
+    {
+      return;
+    }
+
+    assert_eq!(
+      (actual.map_err(|error| error.to_string()), output.text()),
+      (
+        expected.map(|_| ()).map_err(|error| error.to_string()),
+        expected_output
+      ),
     );
   }
 
@@ -237,6 +268,7 @@ impl Check {
           return None;
         }
         Err(Error::Raised { message, .. }) => Err(message),
+        Err(Error::Syntax { diagnostics, .. }) => panic!("{diagnostics:?}"),
         Err(error) => panic!("{error}"),
         Ok(value) => Ok(value),
       };

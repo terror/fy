@@ -60,7 +60,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       .map(|argument| self.resolve(*argument))
       .collect::<Vec<Value>>();
 
-    self
+    let is_recorded = self
       .vm
       .record_host(|vm| vm.call_entry(function, &arguments))?;
 
@@ -70,7 +70,13 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     self.vm.store.roots.extend(arguments);
 
-    self.vm.apply(start)?;
+    let result = self.vm.apply(start);
+
+    if is_recorded {
+      self.vm.record_interrupt()?;
+    }
+
+    result?;
 
     let value = self.vm.store.roots.pop().unwrap();
 
@@ -193,7 +199,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     let namespace = self.vm.modules.namespace(&origin)?.clone();
 
-    self.vm.record_host(|_| {
+    let is_recorded = self.vm.record_host(|_| {
       Ok(Some(Entry::Run {
         module: match &origin {
           Origin::Main | Origin::Prelude => None,
@@ -204,14 +210,20 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       }))
     })?;
 
-    let program =
-      self
-        .vm
-        .compile(name, source, namespace, origin.clone(), &names)?;
+    let result = self
+      .vm
+      .compile(name, source, namespace, origin.clone(), &names)
+      .and_then(|program| {
+        self.vm.install(&origin, &program)?;
 
-    self.vm.install(&origin, &program)?;
+        self.vm.execute(program.prototype, &places)
+      });
 
-    self.vm.execute(program.prototype, &places)?;
+    if is_recorded {
+      self.vm.record_interrupt()?;
+    }
+
+    result?;
 
     let value = self.vm.store.roots.pop().unwrap();
 
@@ -318,7 +330,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       return f(self);
     }
 
-    if let Some(entry) = self.vm.tape.play().transpose()? {
+    if let Some(entry) = self.vm.play()? {
       return self.play_host(entry);
     }
 
@@ -547,12 +559,14 @@ impl<'scope, 'env> Scope<'scope, 'env> {
           )
           .map(|_| ())
       }),
+      Entry::Start { names, seed } => self.vm.start(&names, seed),
       Entry::Type { members, name } => {
         self.vm.replay_type(members, name);
         Ok(())
       }
       Entry::Fail(_)
       | Entry::Input(_)
+      | Entry::Interrupt(_)
       | Entry::Module { .. }
       | Entry::Raise(_)
       | Entry::Return(_) => Err(error::Diverged.build()),
@@ -562,6 +576,16 @@ impl<'scope, 'env> Scope<'scope, 'env> {
   fn play_host(&mut self, entry: Entry) -> Result<Handle<'scope>> {
     match entry {
       Entry::Fail(message) => Err(error::Host { message }.build()),
+      Entry::Interrupt(None) => {
+        self.vm.store.meter.progress.finish();
+
+        Err(
+          error::Interrupted {
+            vm: self.vm.store.id,
+          }
+          .build(),
+        )
+      }
       Entry::Raise(value) => {
         let value = value.value(self.vm)?;
 
@@ -575,10 +599,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       Entry::Call { .. }
       | Entry::Function(_)
       | Entry::Input(_)
+      | Entry::Interrupt(Some(_))
       | Entry::Limits { .. }
       | Entry::Loans(_)
       | Entry::Module { .. }
       | Entry::Run { .. }
+      | Entry::Start { .. }
       | Entry::Type { .. } => Err(error::Diverged.build()),
     }
   }
@@ -597,11 +623,11 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     &mut self,
     f: impl FnOnce(&mut Self) -> Result<Handle<'scope>>,
   ) -> Result<Handle<'scope>> {
-    let state = (Cell::new(None), true, Cell::new(0));
+    let state = (Cell::new(None), true, Progress::default());
 
-    let guard = Guard::new(self, state, |scope, (fuel, inside, work)| {
+    let guard = Guard::new(self, state, |scope, (fuel, inside, progress)| {
       mem::swap(&mut scope.vm.store.meter.fuel, fuel);
-      mem::swap(&mut scope.vm.store.meter.work, work);
+      mem::swap(&mut scope.vm.store.meter.progress, progress);
 
       if let Tape::Record(recorder) = &mut scope.vm.tape {
         mem::swap(&mut recorder.inside, inside);
@@ -615,6 +641,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     let result = result.map_err(|error| self.vm.store.adopt(error));
 
     let entry = match &result {
+      Err(Error::Interrupted { .. }) => Entry::Interrupt(None),
       Err(error) if error.is_fatal() => return result,
       Err(Error::Raised { value, .. })
         if let value = self.vm.store.unroot(value)?
@@ -657,20 +684,31 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
     self.vm.tracer = Some(Tracer::new(target));
 
+    self.vm.meter();
+
     let mut result = Ok(());
 
     while let Tape::Play(entries) = &mut self.vm.tape
       && let Some(entry) = entries.pop_front()
     {
+      self.vm.store.meter.progress = Progress::default();
+
+      self.vm.expect_interrupt();
+
       result = self.play(entry);
 
-      if let Err(
-        Error::Diverged { .. }
-        | Error::Interrupted { .. }
-        | Error::RecordingEnd { .. },
-      ) = result
-      {
-        break;
+      match &result {
+        Err(Error::Interrupted { .. })
+          if self.vm.store.meter.progress.is_over() =>
+        {
+          self.vm.tape.skip_interrupt();
+        }
+        Err(
+          Error::Diverged { .. }
+          | Error::Interrupted { .. }
+          | Error::RecordingEnd { .. },
+        ) => break,
+        Err(_) | Ok(()) => {}
       }
     }
 

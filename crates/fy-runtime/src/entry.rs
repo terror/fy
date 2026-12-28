@@ -12,6 +12,7 @@ pub enum Entry {
   Fail(String),
   Function(String),
   Input(Option<String>),
+  Interrupt(Option<u64>),
   Limits {
     fuel: Option<u64>,
     memory: Option<usize>,
@@ -27,6 +28,10 @@ pub enum Entry {
     module: Option<String>,
     name: String,
     source: String,
+  },
+  Start {
+    names: Vec<String>,
+    seed: u64,
   },
   Type {
     members: Vec<(String, Shape)>,

@@ -36,9 +36,11 @@ use {
   piece::Piece,
   place::Place,
   printer::Printer,
+  progress::Progress,
   projection::Projection,
   recorder::Recorder,
   resumption::Resumption,
+  seed::Seed,
   snafu::{Backtrace, IntoError, OptionExt, ResultExt, Snafu, ensure},
   std::{
     any::{Any, TypeId, type_name},
@@ -141,12 +143,14 @@ mod place;
 mod plain;
 mod present;
 mod printer;
+mod progress;
 mod projection;
 mod recorder;
 mod restart;
 mod resumption;
 mod root;
 mod scope;
+mod seed;
 mod shape;
 mod store;
 mod survivors;

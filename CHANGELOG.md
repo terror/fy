@@ -2,10 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- `Entry` has two new variants, `Interrupt` and `Start`
+
 ### Changed
 
 - Finding every use of a name in the editor searches the whole project, not only
   the files you have open
+
+### Fixed
+
+- Replaying a run that was interrupted ends where the run did, instead of never
+- Replaying a run that ran out of fuel ends in the same place, also when it
+  used large maps
 
 ## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-27
 
