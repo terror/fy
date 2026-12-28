@@ -32,7 +32,7 @@
   of data pauses far less often
 - Arithmetic with three or more arguments, such as `(* 2 x y)`, is as fast as
   writing it out in pairs
-- Changing large maps, putting values into text, calling built-in functions and
+- Using large maps, putting values into text, calling built-in functions and
   matching on `[]`, `nil` or a symbol take less time
 
 ### Fixed

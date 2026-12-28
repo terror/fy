@@ -11,7 +11,7 @@ use {
 
 const BUDGET: Duration = Duration::from_millis(500);
 
-const PROGRAMS: [&str; 9] = [
+const PROGRAMS: [&str; 10] = [
   "fib",
   "loop",
   "mandelbrot",
@@ -20,6 +20,7 @@ const PROGRAMS: [&str; 9] = [
   "lists",
   "sort",
   "maps",
+  "words",
   "trees",
 ];
 
