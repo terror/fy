@@ -27,8 +27,9 @@ use {
   entry::Entry,
   flow::Flow,
   fy_bytecode::{
-    Address, CaptureId, ConstantId, Frame, Id, Instruction, Intrinsic, Operand,
-    Operator, Prototype, PrototypeId, Slot, Target,
+    Address, Capture, CaptureId, ConstantId, Frame, Id, Instruction, Intrinsic,
+    Operand, Operator, Prototype, PrototypeId, Slot, StructureId, Table,
+    Target,
   },
   leaf::leaf,
   limited_memory::LimitedMemory,
@@ -40,13 +41,16 @@ use {
     io, iter,
     mem::{self, offset_of},
     panic::{self, AssertUnwindSafe},
-    ptr, slice,
+    ptr,
+    rc::Rc,
+    slice,
   },
   storage::Storage,
 };
 
 pub use {
-  exit::Exit, host::Host, jit::Jit, layout::Layout, registers::Registers,
+  exit::Exit, host::Host, jit::Jit, layout::Layout, memory::Memory,
+  registers::Registers,
 };
 
 mod comparison;
@@ -61,6 +65,7 @@ mod jit;
 mod layout;
 mod leaf;
 mod limited_memory;
+mod memory;
 mod registers;
 mod source;
 mod storage;

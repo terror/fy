@@ -23,7 +23,7 @@ impl Jit {
   pub fn compile<T: Pod>(
     &mut self,
     id: PrototypeId,
-    prototype: &Prototype,
+    prototypes: &Table<PrototypeId, Rc<Prototype>>,
     heights: &BTreeMap<Address, usize>,
     constants: &[T],
   ) {
@@ -31,7 +31,7 @@ impl Jit {
       constants: bytemuck::cast_slice(constants),
       heights,
       id,
-      prototype,
+      prototypes,
     };
 
     match self.define(source) {
@@ -45,7 +45,7 @@ impl Jit {
 
         self.entries[id.index()] = entry;
 
-        self.resumes[id.index()] = prototype
+        self.resumes[id.index()] = prototypes[id]
           .code
           .entries()
           .map(|(address, _)| resumes.contains(&address))
@@ -69,7 +69,7 @@ impl Jit {
     &mut self,
     source: Source,
   ) -> ModuleResult<(Entry, BTreeSet<Address>)> {
-    let prototype = source.prototype;
+    let prototype = &source.prototypes[source.id];
 
     let module = self.module.as_mut().unwrap();
 
@@ -110,13 +110,6 @@ impl Jit {
     };
 
     Ok((entry, resumes))
-  }
-
-  pub(crate) fn heap<T>(registers: &Registers<T>) -> usize {
-    let base = usize::try_from(registers.base).unwrap();
-
-    (registers.heap.as_ptr() as usize)
-      .wrapping_sub(base.wrapping_mul(size_of::<u64>()))
   }
 
   pub fn is_accepted(&self, prototype: &Prototype) -> bool {
@@ -239,10 +232,6 @@ impl Jit {
 
     let Entry { code, size, .. } = self.entries[frame.prototype.index()];
 
-    let registers = host.registers();
-
-    let heap = Self::heap(&registers);
-
     let Registers {
       constants,
       frames,
@@ -250,8 +239,7 @@ impl Jit {
       globals,
       roots,
       roots_limit,
-      ..
-    } = registers;
+    } = host.registers();
 
     let needed = frame.base + size;
 
@@ -267,7 +255,9 @@ impl Jit {
       frames_length: frames.len(),
       frames_limit: frames_limit.min(frames.capacity()),
       globals: globals.as_mut_ptr().cast(),
-      heap,
+      heap: 0,
+      heap_limit: 0,
+      heap_next: 0,
       host: ptr::null_mut(),
       panic: None,
       position: 0,
@@ -277,12 +267,16 @@ impl Jit {
       roots_limit: roots_limit.min(roots.capacity()),
     };
 
+    context.load_heap(host.memory());
+
     context.host = ptr::from_mut(host).cast();
 
     let base = unsafe { context.roots.add(frame.base) };
 
     let status =
       (self.enter)(&raw mut context, base, frame.position.index(), code);
+
+    context.store_heap(host.memory());
 
     let Registers { frames, roots, .. } = host.registers();
 

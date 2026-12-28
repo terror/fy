@@ -1126,7 +1126,7 @@ impl Vm {
 
         self.tier.compile(
           id,
-          &prototype,
+          &self.store.prototypes,
           &heights,
           self.store.constants.iter().as_slice(),
         );
@@ -2390,6 +2390,53 @@ mod tests {
     error("(range 0.5 2)", "foo:1:1: expected integer, found float");
     error("(zip 1 [2])", "foo:1:1: no pattern matches 1");
     error("(zip [] 1)", "foo:1:1: no pattern matches 1");
+  }
+
+  #[cfg(feature = "jit")]
+  #[cfg_attr(miri, ignore)]
+  #[test]
+  fn compiled_allocation() {
+    let run = |nursery, threshold| {
+      let mut vm = Vm::with_config(Config {
+        nursery,
+        threshold,
+        ..Config::default()
+      });
+
+      vm.scope(|scope| {
+        let value = scope
+          .run(
+            "foo",
+            "(struct Foo a b)
+             (define (foo n)
+               (define total 0)
+               (define last nil)
+               (define (bar step) (set! total (+ total step)) [step total])
+               (let loop (n n kept [])
+                 (if (= n 0)
+                   [total last kept]
+                   (begin
+                     (set! last (bar n))
+                     (loop
+                       (- n 1)
+                       (if (= (mod n 50) 0)
+                         (cons (Foo last (fn () n)) kept)
+                         kept))))))
+             (match (foo 200)
+               [total last kept] =>
+                 [total last (map kept (fn (foo) [foo.a (foo.b)]))])",
+          )
+          .unwrap();
+
+        scope.display(value)
+      })
+    };
+
+    let expected = "[20100 [1 20100] [[[50 18875] 50] [[100 15150] 100] \
+                    [[150 8925] 150] [[200 200] 200]]]";
+
+    assert_eq!(run(Heap::NURSERY, None), expected);
+    assert_eq!(run(1 << 6, Some(0)), expected);
   }
 
   #[cfg(feature = "jit")]

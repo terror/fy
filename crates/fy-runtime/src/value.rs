@@ -13,9 +13,11 @@ impl Value {
   const INTEGER: u64 = 0xfff9;
   #[cfg(feature = "jit")]
   pub(crate) const LAYOUT: Layout = Layout {
+    cell: Header::CELL,
     closure: Header::CLOSURE,
     constant: Self::CONSTANT,
     empty: Self::EMPTY_LIST.0,
+    instance: Header::INSTANCE,
     integer: Self::INTEGER,
     nan: Self::NAN,
     nil: Self::NIL.0,

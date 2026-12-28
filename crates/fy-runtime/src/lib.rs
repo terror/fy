@@ -77,7 +77,7 @@ use {
 use {
   bridge::Bridge,
   fy_bytecode::Verifier,
-  fy_jit::{Exit, Host, Jit, Layout, Registers},
+  fy_jit::{Exit, Host, Jit, Layout, Memory, Registers},
   tier::Tier,
 };
 

@@ -1,8 +1,10 @@
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
+  pub cell: u64,
   pub closure: u64,
   pub constant: u64,
   pub empty: u64,
+  pub instance: u64,
   pub integer: u64,
   pub nan: u64,
   pub nil: u64,

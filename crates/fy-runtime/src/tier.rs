@@ -18,7 +18,7 @@ impl Tier {
   pub(crate) fn compile(
     &mut self,
     id: PrototypeId,
-    prototype: &Prototype,
+    prototypes: &Table<PrototypeId, Rc<Prototype>>,
     heights: &BTreeMap<Address, usize>,
     constants: &[Value],
   ) {
@@ -26,7 +26,7 @@ impl Tier {
 
     Rc::get_mut(jit)
       .unwrap()
-      .compile(id, prototype, heights, constants);
+      .compile(id, prototypes, heights, constants);
   }
 
   pub(crate) fn heat<H: Host>(

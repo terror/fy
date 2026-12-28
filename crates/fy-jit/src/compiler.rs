@@ -19,6 +19,7 @@ pub(crate) struct Compiler<'a> {
   leaf: *const u8,
   leaf_signature: SigRef,
   prototype: &'a Prototype,
+  prototypes: &'a Table<PrototypeId, Rc<Prototype>>,
   resume: Value,
   resumes: BTreeSet<Address>,
   saved: HashMap<usize, Value>,
@@ -32,6 +33,9 @@ pub(crate) struct Compiler<'a> {
 
 impl<'a> Compiler<'a> {
   const CALLEE: i32 = -8;
+  const MAX_FIELDS: usize = 8;
+  const MAX_ITEMS: usize = 4;
+  const PAIR_SIZE: usize = 3;
 
   pub(super) fn address_of(&mut self, value: Value) -> Value {
     let shifted = self.builder.ins().ishl_imm_u(value, 16);
@@ -39,6 +43,67 @@ impl<'a> Compiler<'a> {
     let heap = self.field(offset_of!(Context, heap));
 
     self.builder.ins().iadd(heap, bytes)
+  }
+
+  fn allocate(
+    &mut self,
+    size: usize,
+    slow: Block,
+    words: impl FnOnce(&mut Self, Value) -> (Vec<Value>, Value),
+    otherwise: impl FnOnce(&mut Self) -> Value,
+  ) -> Value {
+    let done = self.block();
+    let fits = self.block();
+
+    let result = self.builder.append_block_param(done, I64);
+
+    self.builder.set_cold_block(slow);
+
+    let next = self.field(offset_of!(Context, heap_next));
+    let limit = self.field(offset_of!(Context, heap_limit));
+
+    let end = self
+      .builder
+      .ins()
+      .iadd_imm_s(next, i64::try_from(size).unwrap());
+
+    let condition =
+      self
+        .builder
+        .ins()
+        .icmp(IntCC::UnsignedLessThanOrEqual, end, limit);
+
+    self.branch(condition, fits, slow);
+    self.continue_in(fits);
+
+    let (words, value) = words(self, next);
+
+    let heap = self.field(offset_of!(Context, heap));
+    let bytes = self.builder.ins().ishl_imm_u(next, 3);
+    let start = self.builder.ins().iadd(heap, bytes);
+
+    for (index, word) in words.into_iter().enumerate() {
+      self.store(word, start, index);
+    }
+
+    self.set_field(offset_of!(Context, heap_next), end);
+    self.builder.ins().jump(done, &[value.into()]);
+
+    let saved = self.saved.clone();
+
+    self.continue_in(slow);
+
+    let value = otherwise(self);
+
+    self.builder.ins().jump(done, &[value.into()]);
+
+    self
+      .saved
+      .retain(|index, value| saved.get(index) == Some(value));
+
+    self.continue_in(done);
+
+    result
   }
 
   fn are_floats(&mut self, left: Value, right: Value) -> Value {
@@ -361,6 +426,26 @@ impl<'a> Compiler<'a> {
     self.load_at(entry, Self::offset(offset_of!(Entry, code)))
   }
 
+  fn closure(&mut self, id: PrototypeId) -> Value {
+    let captures = &self.prototypes[id].captures;
+
+    if captures.len() > Self::MAX_FIELDS {
+      return self.windowed();
+    }
+
+    let captures = captures
+      .iter()
+      .map(|capture| match capture {
+        Capture::Capture(capture) => self.capture(*capture),
+        Capture::Slot(slot) => self.read(*slot),
+      })
+      .collect::<Vec<Value>>();
+
+    let header = Self::header(self.layout.closure, id.index(), captures.len());
+
+    self.object(header, &captures, Self::windowed)
+  }
+
   fn compare(
     &mut self,
     comparison: Comparison,
@@ -443,6 +528,29 @@ impl<'a> Compiler<'a> {
     self.builder.finalize(target);
 
     (self.resumes, self.size)
+  }
+
+  fn cons(&mut self, operands: &[Value]) -> Value {
+    let [first, rest] = [operands[0], operands[1]];
+
+    let list = self.block();
+    let other = self.block();
+    let slow = self.block();
+
+    let empty = self.is(rest, self.layout.empty);
+
+    self.branch(empty, list, other);
+    self.continue_in(other);
+
+    let (pair, _, other) = self.split(rest);
+
+    self.continue_in(other);
+    self.builder.ins().jump(slow, &[]);
+    self.continue_in(pair);
+    self.builder.ins().jump(list, &[]);
+    self.continue_in(list);
+
+    self.pairs(&[first], rest, slow, |this| this.call_leaf(operands, false))
   }
 
   fn constant(&mut self, constant: ConstantId) -> Value {
@@ -692,6 +800,10 @@ impl<'a> Compiler<'a> {
     )
   }
 
+  fn header(kind: u64, index: usize, count: usize) -> u64 {
+    (index as u64) << 32 | (count as u64) << 8 | kind
+  }
+
   fn immediate(&mut self, bits: u64) -> Value {
     self.builder.ins().iconst(I64, bits.cast_signed())
   }
@@ -702,6 +814,18 @@ impl<'a> Compiler<'a> {
     let bytes = self.builder.ins().isub(pointer, roots);
 
     self.builder.ins().ushr_imm_u(bytes, 3)
+  }
+
+  fn instance(&mut self, structure: StructureId, count: usize) -> Value {
+    if count > Self::MAX_FIELDS {
+      return self.windowed();
+    }
+
+    let fields = self.top(count);
+
+    let header = Self::header(self.layout.instance, structure.index(), count);
+
+    self.object(header, &fields, Self::windowed)
   }
 
   fn instruction(&mut self, instruction: Instruction) {
@@ -740,12 +864,13 @@ impl<'a> Compiler<'a> {
       }
       Instruction::Cell(slot) => {
         let value = self.read(slot);
-        let cell = self.call_leaf(&[value], false);
+        let cell = self.object(self.layout.cell, &[value], |this| {
+          this.call_leaf(&[value], false)
+        });
         self.write(slot, cell);
       }
-      Instruction::Closure(_) => {
-        self.flush();
-        let closure = self.call_leaf(&[], true);
+      Instruction::Closure(prototype) => {
+        let closure = self.closure(prototype);
         self.push(closure);
       }
       Instruction::Constant(constant) => {
@@ -778,12 +903,16 @@ impl<'a> Compiler<'a> {
         self.guard_defined(value);
         self.push(value);
       }
-      Instruction::Instance(_) | Instruction::List(_) => {
-        self.flush();
-
+      Instruction::Instance(structure) => {
         let count = self.consumed();
+        let value = self.instance(structure, count);
 
-        let value = self.call_leaf(&[], true);
+        self.height -= count;
+
+        self.push(value);
+      }
+      Instruction::List(count) => {
+        let value = self.list(count);
 
         self.height -= count;
 
@@ -903,12 +1032,12 @@ impl<'a> Compiler<'a> {
       Instruction::StoreCapture(capture) => {
         let value = self.pop();
         let cell = self.capture(capture);
-        self.call_leaf(&[cell, value], false);
+        self.set_cell(cell, value);
       }
       Instruction::StoreCell(slot) => {
         let value = self.pop();
         let cell = self.read(slot);
-        self.call_leaf(&[cell, value], false);
+        self.set_cell(cell, value);
       }
       Instruction::Supplied(slot) => {
         let value = self.read(slot);
@@ -1002,8 +1131,8 @@ impl<'a> Compiler<'a> {
     let left = operands[0];
 
     match intrinsic {
-      Intrinsic::Cons
-      | Intrinsic::Get
+      Intrinsic::Cons => self.cons(operands),
+      Intrinsic::Get
       | Intrinsic::GetOr
       | Intrinsic::Length
       | Intrinsic::Put => self.call_leaf(operands, false),
@@ -1116,6 +1245,24 @@ impl<'a> Compiler<'a> {
     self.builder.ins().return_(&[status]);
   }
 
+  fn list(&mut self, count: usize) -> Value {
+    if count > Self::MAX_ITEMS {
+      return self.windowed();
+    }
+
+    let rest = self.immediate(self.layout.empty);
+
+    if count == 0 {
+      return rest;
+    }
+
+    let items = self.top(count);
+
+    let slow = self.block();
+
+    self.pairs(&items, rest, slow, Self::windowed)
+  }
+
   fn load(&mut self, pointer: Value, index: usize) -> Value {
     self.load_at(pointer, Self::word_offset(index))
   }
@@ -1139,8 +1286,10 @@ impl<'a> Compiler<'a> {
       constants,
       heights,
       id,
-      prototype,
+      prototypes,
     } = source;
+
+    let prototype = &*prototypes[id];
 
     let signature = builder.import_signature(signature);
 
@@ -1192,6 +1341,7 @@ impl<'a> Compiler<'a> {
       leaf,
       leaf_signature,
       prototype,
+      prototypes,
       resume: parameters[2],
       resumes: BTreeSet::from([Address::FIRST]),
       saved: HashMap::new(),
@@ -1204,6 +1354,28 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn object(
+    &mut self,
+    header: u64,
+    values: &[Value],
+    otherwise: impl FnOnce(&mut Self) -> Value,
+  ) -> Value {
+    let slow = self.block();
+
+    let header = self.immediate(header);
+
+    let words = iter::once(header)
+      .chain(values.iter().copied())
+      .collect::<Vec<Value>>();
+
+    self.allocate(
+      words.len(),
+      slow,
+      |this, address| (words, this.pointer(address)),
+      otherwise,
+    )
+  }
+
   fn offset(bytes: usize) -> i32 {
     i32::try_from(bytes).unwrap()
   }
@@ -1214,6 +1386,42 @@ impl<'a> Compiler<'a> {
       Operand::Local(slot) => self.read(slot.widen()),
       Operand::Stack => self.pop(),
     }
+  }
+
+  fn pairs(
+    &mut self,
+    items: &[Value],
+    rest: Value,
+    slow: Block,
+    otherwise: impl FnOnce(&mut Self) -> Value,
+  ) -> Value {
+    self.allocate(
+      items.len() * Self::PAIR_SIZE,
+      slow,
+      |this, address| {
+        let header = this.immediate(this.layout.pair);
+
+        items.iter().rev().enumerate().fold(
+          (Vec::new(), rest),
+          |(mut words, rest), (index, item)| {
+            words.extend([header, *item, rest]);
+
+            let offset = i64::try_from(index * Self::PAIR_SIZE).unwrap();
+
+            let address = this.builder.ins().iadd_imm_s(address, offset);
+
+            (words, this.pointer(address))
+          },
+        )
+      },
+      otherwise,
+    )
+  }
+
+  fn pointer(&mut self, address: Value) -> Value {
+    let tag = self.immediate(self.layout.object << 48);
+
+    self.builder.ins().bor(address, tag)
   }
 
   fn pop(&mut self) -> Value {
@@ -1411,6 +1619,26 @@ impl<'a> Compiler<'a> {
     }
   }
 
+  fn set_cell(&mut self, cell: Value, value: Value) {
+    let done = self.block();
+    let object = self.block();
+    let plain = self.block();
+
+    let condition = self.is_tagged(value, self.layout.object);
+
+    self.branch(condition, object, plain);
+    self.continue_in(plain);
+
+    let address = self.address_of(cell);
+
+    self.store(value, address, 1);
+    self.builder.ins().jump(done, &[]);
+    self.continue_in(object);
+    self.call_leaf(&[cell, value], false);
+    self.builder.ins().jump(done, &[]);
+    self.continue_in(done);
+  }
+
   fn set_field(&mut self, offset: usize, value: Value) {
     self.store_at(value, self.context, Self::offset(offset));
   }
@@ -1491,6 +1719,12 @@ impl<'a> Compiler<'a> {
     self.transfer(code, self.base, start);
   }
 
+  fn top(&mut self, count: usize) -> Vec<Value> {
+    let end = self.prototype.locals + self.height;
+
+    (end - count..end).map(|index| self.get(index)).collect()
+  }
+
   fn transfer(&mut self, code: Value, base: Value, position: Value) {
     self.builder.ins().return_call_indirect(
       self.signature,
@@ -1554,6 +1788,11 @@ impl<'a> Compiler<'a> {
     self.continue_in(done);
 
     result
+  }
+
+  fn windowed(&mut self) -> Value {
+    self.flush();
+    self.call_leaf(&[], true)
   }
 
   fn word(&mut self, value: usize) -> Value {

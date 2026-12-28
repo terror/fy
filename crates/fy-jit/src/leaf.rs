@@ -22,20 +22,19 @@ pub(crate) extern "C" fn leaf<H: Host>(
   let prototype =
     PrototypeId::new(usize::try_from(place >> u32::BITS).unwrap());
 
-  let result = panic::catch_unwind(AssertUnwindSafe(|| {
-    let value = host.leaf(prototype, address, window, [left, right, last]);
+  context.store_heap(host.memory());
 
-    (Jit::heap(&host.registers()), value)
+  let result = panic::catch_unwind(AssertUnwindSafe(|| {
+    host.leaf(prototype, address, window, [left, right, last])
   }));
+
+  context.load_heap(host.memory());
 
   match result {
     Err(payload) => {
       context.panic = Some(payload);
       Jit::FAILED
     }
-    Ok((heap, value)) => {
-      context.heap = heap;
-      value.unwrap_or(Jit::FAILED)
-    }
+    Ok(value) => value.unwrap_or(Jit::FAILED),
   }
 }

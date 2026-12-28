@@ -300,6 +300,15 @@ impl Heap {
     self.live
   }
 
+  #[cfg(feature = "jit")]
+  pub(crate) fn memory(&mut self) -> Memory<'_> {
+    Memory {
+      base: self.base,
+      limit: if self.stress { 0 } else { self.capacity },
+      words: &mut self.words,
+    }
+  }
+
   pub(crate) fn new(stress: bool, nursery: usize) -> Self {
     Self {
       base: Self::FIRST,
@@ -394,11 +403,6 @@ impl Heap {
     };
 
     Some(&bytemuck::cast_slice(&self.words[start + 1..])[..length])
-  }
-
-  #[cfg(feature = "jit")]
-  pub(crate) fn words(&self) -> (u64, &[u64]) {
-    (self.base, &self.words)
   }
 }
 
