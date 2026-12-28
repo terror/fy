@@ -331,6 +331,10 @@ impl Store {
     right: Value,
     depth: usize,
   ) -> Result<bool> {
+    if let Some(value) = Self::fast(Operator::Equal, left, right) {
+      return Ok(value == Value::TRUE);
+    }
+
     let (Some(a), Some(b)) = (left.as_object(), right.as_object()) else {
       return Ok(self.equal_scalars(left, right));
     };
@@ -733,10 +737,7 @@ impl Store {
       }
       Intrinsic::Nil => Value::boolean(value == Value::NIL),
       Intrinsic::Not => Value::boolean(!value.is_truthy()),
-      Intrinsic::Put => {
-        self.map_kind(value)?;
-        self.map_put(value, other, last)?
-      }
+      Intrinsic::Put => self.map_put(value, other, last)?,
     })
   }
 
@@ -1024,8 +1025,6 @@ impl Store {
     map: Value,
     key: Value,
   ) -> Result<Option<Value>> {
-    self.map_kind(map)?;
-
     self.map_find(map, key, 0)
   }
 
@@ -1055,7 +1054,11 @@ impl Store {
     key: Value,
     value: Value,
   ) -> Result<Value> {
-    match self.heap.get(map.address()) {
+    let Some(address) = map.as_object() else {
+      return Err(self.kind_error(Kind::Map, map));
+    };
+
+    match self.heap.get(address) {
       Object::Trie { length, next, root } => {
         let hash = Digest::of(self, key)?;
 
@@ -1090,7 +1093,7 @@ impl Store {
 
         self.allocate_map(&small[..length])
       }
-      object => unreachable!("{object:?} is not a map"),
+      _ => Err(self.kind_error(Kind::Map, map)),
     }
   }
 
@@ -1451,7 +1454,11 @@ impl Store {
     hash: impl FnOnce() -> Result<u64>,
     matches: impl Fn(Value) -> Result<bool>,
   ) -> Result<Option<Value>> {
-    let root = match self.heap.get(map.address()) {
+    let Some(address) = map.as_object() else {
+      return Err(self.kind_error(Kind::Map, map));
+    };
+
+    let root = match self.heap.get(address) {
       Object::Map(entries) => {
         let keys = entries.iter().copied().step_by(2);
 
@@ -1460,7 +1467,7 @@ impl Store {
         );
       }
       Object::Trie { root, .. } => root,
-      object => unreachable!("{object:?} is not a map"),
+      _ => return Err(self.kind_error(Kind::Map, map)),
     };
 
     let hash = hash()?;
