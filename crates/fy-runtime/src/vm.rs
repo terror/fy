@@ -3883,6 +3883,7 @@ bar
     case(true);
   }
 
+  #[cfg_attr(miri, ignore)]
   #[test]
   fn recordings() {
     let source = "(import m)
