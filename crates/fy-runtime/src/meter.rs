@@ -1,9 +1,9 @@
 use super::*;
 
-#[derive(Default)]
 pub(crate) struct Meter {
   pub(crate) fuel: Cell<Option<u64>>,
   pub(crate) interrupt: Option<Interrupt>,
+  vm: u64,
   pub(crate) work: Cell<usize>,
 }
 
@@ -13,10 +13,19 @@ impl Meter {
   pub(crate) fn check_interrupt(&self) -> Result {
     ensure! {
       !self.interrupt.as_ref().is_some_and(Interrupt::is_triggered),
-      error::Interrupted,
+      error::Interrupted { vm: self.vm },
     }
 
     Ok(())
+  }
+
+  pub(crate) fn new(vm: u64) -> Self {
+    Self {
+      fuel: Cell::default(),
+      interrupt: None,
+      vm,
+      work: Cell::default(),
+    }
   }
 
   pub(crate) fn spend(&self, amount: u64) -> Result {
@@ -26,7 +35,7 @@ impl Meter {
 
     self.fuel.set(Some(fuel.saturating_sub(amount)));
 
-    ensure!(fuel >= amount, error::OutOfFuel);
+    ensure!(fuel >= amount, error::OutOfFuel { vm: self.vm });
 
     Ok(())
   }

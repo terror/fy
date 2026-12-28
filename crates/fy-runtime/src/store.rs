@@ -71,14 +71,21 @@ impl Store {
   }
 
   pub(crate) fn adopt(&self, error: Error) -> Error {
-    match &error {
-      Error::Raised { value, .. } if self.unroot(value).is_err() => {
-        error::Host {
-          message: error.to_string(),
-        }
-        .build()
+    let foreign = match &error {
+      Error::Interrupted { vm, .. }
+      | Error::OutOfFuel { vm, .. }
+      | Error::OutOfMemory { vm, .. } => *vm != self.id,
+      Error::Raised { value, .. } => self.unroot(value).is_err(),
+      _ => false,
+    };
+
+    if foreign {
+      error::Host {
+        message: error.to_string(),
       }
-      _ => error,
+      .build()
+    } else {
+      error
     }
   }
 
@@ -1144,17 +1151,19 @@ impl Store {
   pub(crate) fn new(stress: bool, nursery: usize) -> Self {
     static ID: AtomicU64 = AtomicU64::new(0);
 
+    let id = ID.fetch_add(1, atomic::Ordering::Relaxed);
+
     Self {
       constants: Table::default(),
       functions: Table::default(),
       globals: Table::default(),
       hasher: RandomState::new(),
       heap: Heap::new(stress, nursery),
-      id: ID.fetch_add(1, atomic::Ordering::Relaxed),
+      id,
       inputs: Inputs::default(),
       interned: 0,
       memory: usize::MAX,
-      meter: Meter::default(),
+      meter: Meter::new(id),
       names: IndexSet::new(),
       persistent: Vec::new(),
       prototypes: Table::default(),
@@ -1328,7 +1337,7 @@ impl Store {
   }
 
   pub(crate) fn reserve(&mut self, words: usize) -> Result {
-    ensure!(words <= self.memory, error::OutOfMemory);
+    ensure!(words <= self.memory, error::OutOfMemory { vm: self.id });
 
     if !self.heap.is_full(words) {
       return Ok(());
@@ -1349,7 +1358,7 @@ impl Store {
     if self.heap.live() + other > self.memory {
       self.heap.shrink();
 
-      return Err(error::OutOfMemory.build());
+      return Err(error::OutOfMemory { vm: self.id }.build());
     }
 
     Ok(())

@@ -89,7 +89,10 @@ pub enum Error {
     value: i128,
   },
   #[snafu(display("interrupted"))]
-  Interrupted { backtrace: Option<Backtrace> },
+  Interrupted {
+    backtrace: Option<Backtrace>,
+    vm: u64,
+  },
   #[snafu(display("`{text}` is not a number"))]
   InvalidNumber {
     backtrace: Option<Backtrace>,
@@ -139,9 +142,15 @@ pub enum Error {
   #[snafu(display("number is out of range"))]
   NumberRange { backtrace: Option<Backtrace> },
   #[snafu(display("out of fuel"))]
-  OutOfFuel { backtrace: Option<Backtrace> },
+  OutOfFuel {
+    backtrace: Option<Backtrace>,
+    vm: u64,
+  },
   #[snafu(display("out of memory"))]
-  OutOfMemory { backtrace: Option<Backtrace> },
+  OutOfMemory {
+    backtrace: Option<Backtrace>,
+    vm: u64,
+  },
   #[snafu(display("failed to write output"))]
   Output {
     backtrace: Option<Backtrace>,

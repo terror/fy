@@ -196,7 +196,10 @@ impl<'a> Printer<'a> {
         Piece::Word(word) => self.output.push_str(&word),
       }
 
-      ensure!(self.output.len() <= self.limit, error::OutOfMemory);
+      ensure! {
+        self.output.len() <= self.limit,
+        error::OutOfMemory { vm: self.store.id },
+      }
     }
 
     Ok(())

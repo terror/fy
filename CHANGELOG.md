@@ -50,7 +50,7 @@
 - Your own function named like a built-in one, such as `reverse`, no longer
   breaks other built-in functions
 - An error from another `Vm` can be caught, and arrives as an `Error` with its
-  message
+  message, also when the other one ran out of fuel or memory
 - Comparing maps that are nested inside map keys no longer overflows the stack
 - Comparing, printing and sorting large values spends fuel and can be
   interrupted

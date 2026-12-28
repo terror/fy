@@ -1114,7 +1114,9 @@ impl Vm {
       Some(_) => return Err(error::Diverged.build()),
     }
 
-    let result = self.modules.loader.clone().ok_or_else(undefined)?(module);
+    let loader = self.modules.loader.clone().ok_or_else(undefined)?;
+
+    let result = loader(module).map_err(|error| self.store.adopt(error));
 
     self.tape.record(|| Entry::Module {
       name: module.into(),
@@ -1820,7 +1822,7 @@ impl Vm {
 
     self.monitored(|monitor, scope| monitor.stop(scope, &calls));
 
-    Err(error::Interrupted.build())
+    Err(error::Interrupted { vm: self.store.id }.build())
   }
 
   pub fn steps(&self) -> u64 {
@@ -2516,6 +2518,56 @@ mod tests {
 
       assert_eq!(scope.display(value), "(Error \"bar:1:1: uncaught [1]\")");
     });
+  }
+
+  #[cfg_attr(miri, ignore)]
+  #[test]
+  fn limits_of_other_vms() {
+    #[track_caller]
+    fn case(limit: fn(&mut Vm), interrupted: bool, expected: &str) {
+      let exhaust = move || {
+        let mut vm = Vm::new();
+
+        limit(&mut vm);
+
+        let interrupt = Interrupt::default();
+
+        if interrupted {
+          interrupt.trigger();
+        }
+
+        vm.scope(|scope| {
+          scope.interruptible(&interrupt, |scope| {
+            scope
+              .run("foo", "(define foo []) (while true (set! foo [foo foo]))")
+              .map(|_| String::new())
+          })
+        })
+      };
+
+      let mut vm = Vm::new();
+
+      vm.function("foo", move || exhaust().map(|_| ())).unwrap();
+
+      vm.loader(move |_| exhaust());
+
+      vm.scope(|scope| {
+        let value = scope
+          .run("bar", "(try (foo) (catch (Error message) => message))")
+          .unwrap();
+
+        assert_eq!(scope.display(value), format!("\"{expected}\""));
+
+        assert_eq!(
+          scope.run("bar", "(import baz)").unwrap_err().to_string(),
+          format!("bar:1:9: {expected}")
+        );
+      });
+    }
+
+    case(|vm| vm.fuel(Some(100)), false, "out of fuel");
+    case(|vm| vm.memory(Some(1 << 16)), false, "out of memory");
+    case(|_| {}, true, "interrupted");
   }
 
   #[cfg_attr(miri, ignore)]
