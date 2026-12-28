@@ -479,11 +479,17 @@ impl Vm {
             right,
             to,
           } => {
-            if intrinsic == Intrinsic::Cons {
-              self.store.reserve(Header::Pair.size())?;
+            if let Some(words) = Store::intrinsic_words(intrinsic) {
+              self.store.reserve(words)?;
             }
 
-            let right = if intrinsic.arity() == 2 {
+            let last = if intrinsic.arity() == 3 {
+              self.store.pop()
+            } else {
+              Value::NIL
+            };
+
+            let right = if intrinsic.arity() > 1 {
               self.operand(right, base)
             } else {
               Value::NIL
@@ -491,7 +497,7 @@ impl Vm {
 
             let left = self.operand(left, base);
 
-            let value = self.store.intrinsic(intrinsic, left, right)?;
+            let value = self.store.intrinsic(intrinsic, [left, right, last])?;
 
             self.assign(to, base, value);
           }
@@ -2183,6 +2189,9 @@ mod tests {
     case("(+ -0.0 -0.0 -0.0)", "-0.0");
     case("(+ & [-0.0 -0.0 -0.0])", "-0.0");
     case("(let (x 1) (+ x (begin (set! x 5) x) x))", "11");
+    case("(let (x 1) (put {} x (begin (set! x 5) x)))", "{1: 5}");
+    case("(let (x 1) (get {} (begin (set! x 5) x) x))", "5");
+    case("(let (f put) (f {} 1 2))", "{1: 2}");
     case("(try (+ 1 nil (raise \"foo\")) (catch e => e))", "\"foo\"");
     case("(* 2 3 4)", "24");
     case("(/ 6 3)", "2.0");

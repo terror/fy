@@ -9,8 +9,7 @@ impl Bridge<'_> {
     &mut self,
     instruction: Instruction,
     window: &[Value],
-    left: Value,
-    right: Value,
+    [left, right, last]: [Value; 3],
   ) -> Option<Value> {
     match instruction {
       Instruction::Access(name) => {
@@ -62,11 +61,14 @@ impl Bridge<'_> {
         })
       }
       Instruction::Intrinsic { intrinsic, .. } => {
-        if self.vm.store.heap.is_full(Header::Pair.size()) {
+        let words =
+          Store::intrinsic_words(intrinsic).unwrap_or(Header::Integer.size());
+
+        if self.vm.store.heap.is_full(words) {
           return None;
         }
 
-        self.vm.store.intrinsic(intrinsic, left, right).ok()
+        self.vm.store.intrinsic(intrinsic, [left, right, last]).ok()
       }
       Instruction::IsList => {
         Some(Value::boolean(self.vm.store.kind(left) == Kind::List))
@@ -102,7 +104,7 @@ impl Host for Bridge<'_> {
     prototype: PrototypeId,
     address: Address,
     window: &[u64],
-    [left, right]: [u64; 2],
+    operands: [u64; 3],
   ) -> Option<u64> {
     let instruction = self.vm.store.prototypes[prototype].code[address];
 
@@ -110,8 +112,7 @@ impl Host for Bridge<'_> {
       .leaf_value(
         instruction,
         bytemuck::cast_slice(window),
-        Value::from_bits(left),
-        Value::from_bits(right),
+        operands.map(Value::from_bits),
       )
       .map(Value::bits)
   }

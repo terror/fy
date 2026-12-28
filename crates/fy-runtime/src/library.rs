@@ -89,22 +89,6 @@ impl Library<'_> {
       scope.column(map, 0)
     });
 
-    self.raw_function("put", |scope, arguments| {
-      let [map, key, value] = crate::arguments(arguments)?;
-
-      scope.vm.store.map_kind(scope.resolve(map))?;
-
-      scope.vm.store.reserve(Store::MAP_WORDS)?;
-
-      let map = scope.vm.store.map_put(
-        scope.resolve(map),
-        scope.resolve(key),
-        scope.resolve(value),
-      )?;
-
-      Ok(scope.push(map))
-    });
-
     self.raw_function("remove", |scope, arguments| {
       let [map, key] = crate::arguments(arguments)?;
 
@@ -233,11 +217,12 @@ impl Library<'_> {
       }
     });
 
-    for intrinsic in Intrinsic::ALL
-      .iter()
-      .copied()
-      .filter(|intrinsic| !matches!(intrinsic, Intrinsic::Get | Intrinsic::Nil))
-    {
+    for intrinsic in Intrinsic::ALL.iter().copied().filter(|intrinsic| {
+      !matches!(
+        intrinsic,
+        Intrinsic::Get | Intrinsic::GetOr | Intrinsic::Nil
+      )
+    }) {
       library.raw_function(intrinsic.name(), move |scope, arguments| {
         ensure! {
           arguments.len() == intrinsic.arity(),
@@ -247,16 +232,17 @@ impl Library<'_> {
           },
         }
 
-        scope.vm.store.reserve(Header::Pair.size())?;
+        if let Some(words) = Store::intrinsic_words(intrinsic) {
+          scope.vm.store.reserve(words)?;
+        }
 
-        let mut values =
-          arguments.iter().map(|argument| scope.resolve(*argument));
+        let operands = [0, 1, 2].map(|index| {
+          arguments
+            .get(index)
+            .map_or(Value::NIL, |argument| scope.resolve(*argument))
+        });
 
-        let left = values.next().unwrap();
-
-        let right = values.next().unwrap_or(Value::NIL);
-
-        let value = scope.vm.store.intrinsic(intrinsic, left, right)?;
+        let value = scope.vm.store.intrinsic(intrinsic, operands)?;
 
         Ok(scope.push(value))
       });

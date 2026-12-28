@@ -125,7 +125,7 @@ impl<'a> Compiler<'a> {
 
     self.continue_in(slow);
 
-    let value = self.call_leaf(left, right, false);
+    let value = self.call_leaf(&[left, right], false);
 
     self.builder.ins().jump(done, &[value.into()]);
 
@@ -264,7 +264,10 @@ impl<'a> Compiler<'a> {
     self.transfer(code, base, start);
   }
 
-  fn call_leaf(&mut self, left: Value, right: Value, windowed: bool) -> Value {
+  fn call_leaf(&mut self, operands: &[Value], windowed: bool) -> Value {
+    let [left, right, last] =
+      [0, 1, 2].map(|index| operands.get(index).copied().unwrap_or(self.base));
+
     let place = self.immediate(
       (self.id.index() as u64) << u32::BITS | self.address.index() as u64,
     );
@@ -280,7 +283,7 @@ impl<'a> Compiler<'a> {
     let call = self.builder.ins().call_indirect(
       self.leaf_signature,
       leaf,
-      &[self.context, self.base, place, length, left, right],
+      &[self.context, self.base, place, length, left, right, last],
     );
 
     let value = self.builder.inst_results(call)[0];
@@ -416,7 +419,7 @@ impl<'a> Compiler<'a> {
 
     self.continue_in(slow);
 
-    let value = self.call_leaf(left, right, false);
+    let value = self.call_leaf(&[left, right], false);
 
     let condition = self.is(value, self.layout.yes);
 
@@ -708,7 +711,7 @@ impl<'a> Compiler<'a> {
       | Instruction::IsMap
       | Instruction::Test(_) => {
         let value = self.pop();
-        let result = self.call_leaf(value, value, false);
+        let result = self.call_leaf(&[value], false);
         self.push(result);
       }
       Instruction::AssignGlobal(index) => {
@@ -737,12 +740,12 @@ impl<'a> Compiler<'a> {
       }
       Instruction::Cell(slot) => {
         let value = self.read(slot);
-        let cell = self.call_leaf(value, value, false);
+        let cell = self.call_leaf(&[value], false);
         self.write(slot, cell);
       }
       Instruction::Closure(_) => {
         self.flush();
-        let closure = self.call_leaf(self.base, self.base, true);
+        let closure = self.call_leaf(&[], true);
         self.push(closure);
       }
       Instruction::Constant(constant) => {
@@ -780,7 +783,7 @@ impl<'a> Compiler<'a> {
 
         let count = self.consumed();
 
-        let value = self.call_leaf(self.base, self.base, true);
+        let value = self.call_leaf(&[], true);
 
         self.height -= count;
 
@@ -792,9 +795,17 @@ impl<'a> Compiler<'a> {
         right,
         to,
       } => {
-        let right = (intrinsic.arity() == 2).then(|| self.operand(right));
+        let last = (intrinsic.arity() == 3).then(|| self.pop());
+        let right = (intrinsic.arity() > 1).then(|| self.operand(right));
         let left = self.operand(left);
-        let value = self.intrinsic(intrinsic, left, right);
+
+        let operands = iter::once(left)
+          .chain(right)
+          .chain(last)
+          .collect::<Vec<Value>>();
+
+        let value = self.intrinsic(intrinsic, &operands);
+
         self.assign(to, value);
       }
       Instruction::Iterate(target) => {
@@ -887,12 +898,12 @@ impl<'a> Compiler<'a> {
       Instruction::StoreCapture(capture) => {
         let value = self.pop();
         let cell = self.capture(capture);
-        self.call_leaf(cell, value, false);
+        self.call_leaf(&[cell, value], false);
       }
       Instruction::StoreCell(slot) => {
         let value = self.pop();
         let cell = self.read(slot);
-        self.call_leaf(cell, value, false);
+        self.call_leaf(&[cell, value], false);
       }
       Instruction::Supplied(slot) => {
         let value = self.read(slot);
@@ -982,16 +993,15 @@ impl<'a> Compiler<'a> {
     self.tagged(value)
   }
 
-  fn intrinsic(
-    &mut self,
-    intrinsic: Intrinsic,
-    left: Value,
-    right: Option<Value>,
-  ) -> Value {
+  fn intrinsic(&mut self, intrinsic: Intrinsic, operands: &[Value]) -> Value {
+    let left = operands[0];
+
     match intrinsic {
-      Intrinsic::Cons | Intrinsic::Get | Intrinsic::Length => {
-        self.call_leaf(left, right.unwrap_or(left), false)
-      }
+      Intrinsic::Cons
+      | Intrinsic::Get
+      | Intrinsic::GetOr
+      | Intrinsic::Length
+      | Intrinsic::Put => self.call_leaf(operands, false),
       Intrinsic::Empty => {
         let (pair, _, other) = self.split(left);
 
@@ -1007,7 +1017,7 @@ impl<'a> Compiler<'a> {
 
         self.continue_in(other);
 
-        let value = self.call_leaf(left, left, false);
+        let value = self.call_leaf(operands, false);
 
         self.builder.ins().jump(done, &[value.into()]);
 

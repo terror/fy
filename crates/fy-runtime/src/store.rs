@@ -665,8 +665,7 @@ impl Store {
   pub(crate) fn intrinsic(
     &mut self,
     intrinsic: Intrinsic,
-    value: Value,
-    other: Value,
+    [value, other, last]: [Value; 3],
   ) -> Result<Value> {
     Ok(match intrinsic {
       Intrinsic::Cons => {
@@ -710,6 +709,7 @@ impl Store {
             key: self.excerpt(other, false),
           })?
       }
+      Intrinsic::GetOr => self.lookup(value, other)?.unwrap_or(last),
       Intrinsic::Length => {
         let length = self.length(value)?;
 
@@ -717,7 +717,26 @@ impl Store {
       }
       Intrinsic::Nil => Value::boolean(value == Value::NIL),
       Intrinsic::Not => Value::boolean(!value.is_truthy()),
+      Intrinsic::Put => {
+        self.map_kind(value)?;
+        self.map_put(value, other, last)?
+      }
     })
+  }
+
+  pub(crate) fn intrinsic_words(intrinsic: Intrinsic) -> Option<usize> {
+    match intrinsic {
+      Intrinsic::Cons => Some(Header::Pair.size()),
+      Intrinsic::Empty
+      | Intrinsic::First
+      | Intrinsic::Get
+      | Intrinsic::GetOr
+      | Intrinsic::Length
+      | Intrinsic::Nil
+      | Intrinsic::Not
+      | Intrinsic::Rest => None,
+      Intrinsic::Put => Some(Self::MAP_WORDS),
+    }
   }
 
   pub(crate) fn is_assignable(&self, place: Place) -> bool {

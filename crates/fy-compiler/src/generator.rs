@@ -853,6 +853,20 @@ impl<'a, E: Environment> Generator<'a, E> {
     Self::prototype(environment, lambda, captures, script, Position::Value)
   }
 
+  fn held(&mut self, expression: Expression, settled: bool) -> Operand {
+    let direct = match &expression.kind {
+      ExpressionKind::Variable(variable) => !variable.assigned.get(),
+      _ => true,
+    } && self.next.index() < Self::MAX_OPERAND;
+
+    if settled || direct {
+      self.operand(expression)
+    } else {
+      self.expression(expression, Position::Value);
+      Operand::Stack
+    }
+  }
+
   fn inline(&mut self, named: NamedLoop, position: Position) {
     let NamedLoop {
       arguments,
@@ -895,11 +909,24 @@ impl<'a, E: Environment> Generator<'a, E> {
 
       let left = arguments.next().unwrap();
 
-      if let Some(right) = arguments.next() {
-        this.operands(left, right)
-      } else {
-        let operand = this.operand(left);
-        (operand, operand)
+      match (arguments.next(), arguments.next()) {
+        (None, _) => {
+          let operand = this.operand(left);
+          (operand, operand)
+        }
+        (Some(right), None) => this.operands(left, right),
+        (Some(right), Some(last)) => {
+          let simple = this.is_simple(&last);
+
+          let left_simple = simple && this.is_simple(&right);
+
+          let left = this.held(left, left_simple);
+          let right = this.held(right, simple);
+
+          this.expression(last, Position::Value);
+
+          (left, right)
+        }
       }
     });
 
@@ -931,6 +958,15 @@ impl<'a, E: Environment> Generator<'a, E> {
 
   fn is_local(&self, variable: &Rc<Variable>) -> bool {
     !variable.is_boxed() && self.captured(variable).is_none()
+  }
+
+  fn is_simple(&self, expression: &Expression) -> bool {
+    self.next.index() < Self::MAX_OPERAND
+      && match &expression.kind {
+        ExpressionKind::Constant(_) => true,
+        ExpressionKind::Variable(variable) => self.is_local(variable),
+        _ => false,
+      }
   }
 
   fn jump(&mut self, instruction: Instruction) -> Jump {
@@ -1263,25 +1299,9 @@ impl<'a, E: Environment> Generator<'a, E> {
     left: Expression,
     right: Expression,
   ) -> (Operand, Operand) {
-    let simple = match &right.kind {
-      ExpressionKind::Constant(_) => true,
-      ExpressionKind::Variable(variable) => self.is_local(variable),
-      _ => false,
-    } && self.next.index() < Self::MAX_OPERAND;
+    let simple = self.is_simple(&right);
 
-    let direct = match &left.kind {
-      ExpressionKind::Variable(variable) => !variable.assigned.get(),
-      _ => true,
-    } && self.next.index() < Self::MAX_OPERAND;
-
-    let left = if simple || direct {
-      self.operand(left)
-    } else {
-      self.expression(left, Position::Value);
-      Operand::Stack
-    };
-
-    (left, self.operand(right))
+    (self.held(left, simple), self.operand(right))
   }
 
   fn or_pattern(

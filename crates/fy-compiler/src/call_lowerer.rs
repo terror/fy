@@ -40,8 +40,7 @@ impl<'r, 'a, E: Environment> CallLowerer<'r, 'a, E> {
       });
     }
 
-    let intrinsic = Intrinsic::from_name(&name.text)
-      .filter(|intrinsic| arguments.len() == intrinsic.arity())?;
+    let intrinsic = Intrinsic::new(&name.text, arguments.len())?;
 
     self.lowerer.resolver.occurrence(name, function.span, false);
 

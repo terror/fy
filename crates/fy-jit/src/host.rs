@@ -8,7 +8,7 @@ pub trait Host {
     prototype: PrototypeId,
     address: Address,
     window: &[u64],
-    operands: [u64; 2],
+    operands: [u64; 3],
   ) -> Option<u64>;
 
   fn registers(&mut self) -> Registers<'_, Self::Value>;

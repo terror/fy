@@ -8,6 +8,7 @@ pub(crate) extern "C" fn leaf<H: Host>(
   length: usize,
   left: u64,
   right: u64,
+  last: u64,
 ) -> u64 {
   let context = unsafe { &mut *context };
 
@@ -22,7 +23,7 @@ pub(crate) extern "C" fn leaf<H: Host>(
     PrototypeId::new(usize::try_from(place >> u32::BITS).unwrap());
 
   let result = panic::catch_unwind(AssertUnwindSafe(|| {
-    let value = host.leaf(prototype, address, window, [left, right]);
+    let value = host.leaf(prototype, address, window, [left, right, last]);
 
     (Jit::heap(&host.registers()), value)
   }));

@@ -145,7 +145,7 @@ impl Jit {
   fn leaf_signature(module: &JITModule) -> Signature {
     let mut signature = module.make_signature();
 
-    signature.params.extend([AbiParam::new(I64); 6]);
+    signature.params.extend([AbiParam::new(I64); 7]);
     signature.returns.push(AbiParam::new(I64));
 
     signature

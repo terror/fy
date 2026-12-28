@@ -37,7 +37,7 @@ use {
     any::Any,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::c_void,
-    io,
+    io, iter,
     mem::{self, offset_of},
     panic::{self, AssertUnwindSafe},
     ptr, slice,

@@ -251,7 +251,11 @@ impl<'a> Verifier<'a> {
         right,
         to,
       } => {
-        if intrinsic.arity() == 2 {
+        if intrinsic.arity() == 3 {
+          self.pop(1)?;
+        }
+
+        if intrinsic.arity() > 1 {
           self.operand(right)?;
         }
 

@@ -4,9 +4,11 @@ pub enum Intrinsic {
   Empty,
   First,
   Get,
+  GetOr,
   Length,
   Nil,
   Not,
+  Put,
   Rest,
 }
 
@@ -16,9 +18,11 @@ impl Intrinsic {
     Self::Empty,
     Self::First,
     Self::Get,
+    Self::GetOr,
     Self::Length,
     Self::Nil,
     Self::Not,
+    Self::Put,
     Self::Rest,
   ];
 
@@ -31,14 +35,8 @@ impl Intrinsic {
       | Self::Nil
       | Self::Not
       | Self::Rest => 1,
+      Self::GetOr | Self::Put => 3,
     }
-  }
-
-  pub fn from_name(name: &str) -> Option<Self> {
-    Self::ALL
-      .iter()
-      .copied()
-      .find(|intrinsic| intrinsic.name() == name)
   }
 
   pub fn name(self) -> &'static str {
@@ -46,11 +44,19 @@ impl Intrinsic {
       Self::Cons => "cons",
       Self::Empty => "empty?",
       Self::First => "first",
-      Self::Get => "get",
+      Self::Get | Self::GetOr => "get",
       Self::Length => "length",
       Self::Nil => "nil?",
       Self::Not => "not",
+      Self::Put => "put",
       Self::Rest => "rest",
     }
+  }
+
+  pub fn new(name: &str, arity: usize) -> Option<Self> {
+    Self::ALL
+      .iter()
+      .copied()
+      .find(|intrinsic| intrinsic.name() == name && intrinsic.arity() == arity)
   }
 }
