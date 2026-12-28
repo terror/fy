@@ -118,3 +118,16 @@ None of these ever change. `with` copies a map or a struct with some fields repl
 ```output
 true
 ```
+
+A number that couldn't be worked out, like `(sqrt -1)`, equals nothing, not even itself. A list, map or struct that holds one still equals itself.
+
+```fy
+(define unknown (sqrt -1))
+(define readings [1 unknown])
+
+(print (= unknown unknown) (= readings readings))
+```
+
+```output
+false true
+```
