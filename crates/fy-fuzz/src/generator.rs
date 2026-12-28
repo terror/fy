@@ -35,6 +35,65 @@ impl<'a, 'b> Generator<'a, 'b> {
     self.variables[index].clone()
   }
 
+  fn binding(&mut self, depth: usize) -> Binding {
+    let choice = self.choose(8);
+
+    if choice > 2 {
+      let (name, value, kind) = self.variable(depth);
+
+      return Binding {
+        fallback: self.leaf(kind),
+        names: vec![(name.clone(), kind)],
+        pattern: name,
+        value,
+      };
+    }
+
+    let (first, second) = (self.name(), self.name());
+
+    let value = self.expression(Kind::Integer, depth);
+
+    let (fallback, kind, pattern, value) = match choice {
+      0 => {
+        let other = self.expression(Kind::Integer, depth);
+
+        (
+          "[0 1]",
+          Kind::Integer,
+          format!("[{first} {second}]"),
+          format!("[{value} {other}]"),
+        )
+      }
+      1 => {
+        let rest = self.expression(Kind::List, depth);
+
+        (
+          "[0]",
+          Kind::List,
+          format!("[{first} & {second}]"),
+          format!("[{value} & {rest}]"),
+        )
+      }
+      _ => {
+        let map = self.expression(Kind::Map, depth);
+
+        (
+          "{a: 0}",
+          Kind::Map,
+          format!("{{a: {first} & {second}}}"),
+          format!("{{& {map} a: {value}}}"),
+        )
+      }
+    };
+
+    Binding {
+      fallback: fallback.into(),
+      names: vec![(first, Kind::Integer), (second, kind)],
+      pattern,
+      value,
+    }
+  }
+
   fn body(
     &mut self,
     names: Vec<(String, Kind)>,
@@ -45,7 +104,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn boolean(&mut self, depth: usize) -> String {
-    match self.choose(14) {
+    match self.choose(17) {
       0 => self.leaf(Kind::Boolean),
       1 => {
         let operator = self.pick(&["<", "<=", ">", ">="]);
@@ -93,6 +152,8 @@ impl<'a, 'b> Generator<'a, 'b> {
           "nil?",
           "number?",
           "string?",
+          "symbol?",
+          "Unit?",
         ]);
 
         self.call(name, &[kind], depth)
@@ -102,12 +163,30 @@ impl<'a, 'b> Generator<'a, 'b> {
         self.call("empty?", &[kind], depth)
       }
       12 => self.call("<", &[Kind::Integer; 3], depth),
+      13 => {
+        let kind = self.kind();
+        let left = self.expression(kind, depth);
+        let right = self.expression(kind, depth);
+        format!("(= [{{a: {left}}}] [{{a: {right}}}])")
+      }
+      14 => {
+        let left = self.pick(&["'a", "'b", ".a", ".b"]);
+        let right = self.pick(&["'a", "`a", ".a", "\"a\""]);
+        format!("(= {left} {right})")
+      }
       _ => self.call("empty?", &[Kind::List], depth),
     }
   }
 
   fn call(&mut self, name: &str, kinds: &[Kind], depth: usize) -> String {
-    kinds.iter().fold(format!("({name}"), |call, kind| {
+    let head = if Interpreter::BUILTINS.contains(&name) && self.choose(12) == 11
+    {
+      format!("((begin {name})")
+    } else {
+      format!("({name}")
+    };
+
+    kinds.iter().fold(head, |call, kind| {
       format!("{call} {}", self.expression(*kind, depth))
     }) + ")"
   }
@@ -118,23 +197,54 @@ impl<'a, 'b> Generator<'a, 'b> {
       name,
       parameters,
       recursive,
+      rest,
       result: _,
     } = function;
 
-    let call = if recursive {
-      let count = self.choose(20);
-      self.call(&format!("{name} {count}"), &parameters[1..], depth)
-    } else {
-      self.call(&name, &parameters, depth)
-    };
+    let mut arguments = Vec::new();
 
-    match label {
-      Some(kind) if self.choose(2) == 1 => {
-        let value = self.expression(kind, depth);
-        format!("{} label: {value})", &call[..call.len() - 1])
-      }
-      _ => call,
+    for (index, kind) in parameters.into_iter().enumerate() {
+      arguments.push(if recursive && index == 0 {
+        self.choose(20).to_string()
+      } else {
+        self.expression(kind, depth)
+      });
     }
+
+    match self.choose(12) {
+      0 => arguments = vec![format!("& [{}]", arguments.join(" "))],
+      1 if !recursive => {
+        arguments = vec![self.spread(depth)];
+      }
+      _ => {}
+    }
+
+    if rest && !arguments.iter().any(|argument| argument.contains(':')) {
+      if self.choose(2) == 0 {
+        arguments.push(format!("& {}", self.expression(Kind::List, depth)));
+      } else {
+        for _ in 0..self.choose(3) {
+          arguments.push(self.expression(Kind::Integer, depth));
+        }
+      }
+    }
+
+    if let Some(kind) = label {
+      match self.choose(6) {
+        0 | 1 => {}
+        2 => arguments.push(self.spread(depth)),
+        3 => {
+          let value = self.expression(kind, depth);
+          arguments.push(format!("label: {value}"));
+        }
+        _ => {
+          let value = self.expression(kind, depth);
+          arguments.push(format!("& {{label: {value}}}"));
+        }
+      }
+    }
+
+    format!("({name} {})", arguments.join(" "))
   }
 
   fn choose(&mut self, count: usize) -> usize {
@@ -177,9 +287,16 @@ impl<'a, 'b> Generator<'a, 'b> {
         format!("(if {test} {then} {otherwise})")
       }
       4 => {
-        let (name, value, inner) = self.variable(depth);
-        let body = self.body(vec![(name.clone(), inner)], kind, depth);
-        format!("(let ({name} {value}) {body})")
+        let Binding {
+          names,
+          pattern,
+          value,
+          ..
+        } = self.binding(depth);
+
+        let body = self.body(names, kind, depth);
+
+        format!("(let ({pattern} {value}) {body})")
       }
       5 | 6 => self.user_call(kind, depth),
       7 => self.recovery(kind, depth),
@@ -245,7 +362,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn integer(&mut self, depth: usize) -> String {
-    match self.choose(22) {
+    match self.choose(28) {
       0 => self.call("+", &[Kind::Integer, Kind::Integer], depth),
       1 => self.call("-", &[Kind::Integer, Kind::Integer], depth),
       2 => self.call("*", &[Kind::Integer, Kind::Integer], depth),
@@ -321,6 +438,44 @@ impl<'a, 'b> Generator<'a, 'b> {
       20 => self.call("parse-number", &[Kind::String], depth),
       18 => self.call("/", &[Kind::Integer, Kind::Integer], depth),
       19 => self.member(depth),
+      21 => {
+        let list = self.expression(Kind::List, depth);
+
+        let index = if self.choose(4) == 0 {
+          self.expression(Kind::Integer, depth)
+        } else {
+          self.choose(4).to_string()
+        };
+
+        let default = if self.choose(2) == 0 {
+          String::new()
+        } else {
+          format!(" {}", self.expression(Kind::Integer, depth))
+        };
+
+        format!("(get {list} {index}{default})")
+      }
+      22 => {
+        let name = self.name();
+        let function = self.expression(Kind::Function, depth);
+        let argument = self.expression(Kind::Integer, depth);
+        format!("(let ({name} {{call: {function}}}) ({name}.call {argument}))")
+      }
+      23 => {
+        let list = self.expression(Kind::List, depth);
+        let start = self.expression(Kind::Integer, depth);
+        let name = self.pick(&["+", "-", "*", "/", "div", "max", "min"]);
+        format!("(fold {list} {start} {name})")
+      }
+      24 => {
+        let point = self.expression(Kind::Point, depth);
+        let field = self.pick(&["x", "y"]);
+        format!("(.{field} {point})")
+      }
+      25 => {
+        let name = self.pick(&["+", "*", "max", "min"]);
+        format!("({name} {})", self.spread(depth))
+      }
       _ => {
         let map = self.expression(Kind::Map, depth);
         let key = self.key();
@@ -350,10 +505,16 @@ impl<'a, 'b> Generator<'a, 'b> {
 
   fn large_map(&mut self, depth: usize) -> String {
     let map = self.expression(Kind::Map, depth);
-    let count = self.choose(41);
+    let count = self.map_length();
     let key = self.map_key("i");
 
-    format!("(fold (range 0 {count}) {map} (fn (m i) (put m {key} i)))")
+    let keys = if self.choose(4) == 3 {
+      format!("(append (range 0 {count}) (range 0 {count}))")
+    } else {
+      format!("(range 0 {count})")
+    };
+
+    format!("(fold {keys} {map} (fn (m i) (put m {key} i)))")
   }
 
   fn leaf(&mut self, kind: Kind) -> String {
@@ -370,7 +531,13 @@ impl<'a, 'b> Generator<'a, 'b> {
 
     let leaves: &[&str] = match kind {
       Kind::Boolean => &["false", "true"],
-      Kind::Function => &["(fn (x) x)", "abs", "(fn (x) (* x 2))", "round"],
+      Kind::Function => &[
+        "(fn (x) x)",
+        "abs",
+        "(fn (x) (* x 2))",
+        "round",
+        "(fn (x & _) x)",
+      ],
       Kind::Integer => &[
         "0",
         "1",
@@ -388,9 +555,17 @@ impl<'a, 'b> Generator<'a, 'b> {
         "9007199254740993",
         "9223372036854775807",
       ],
-      Kind::List => &["[]", "[1]", "[1 2 3]", "[3 1 2 1]"],
-      Kind::Map => &["{}", "{a: 1}", "{b: 2 a: 3}"],
-      Kind::Point => &["(Point 1)", "(Point 2 y: 3)"],
+      Kind::List => &["[]", "[1]", "[1 2 3]", "[3 1 2 1]", "'(2 1)"],
+      Kind::Map => &[
+        "{}",
+        "{a: 1}",
+        "{b: 2 a: 3}",
+        "{1: 2 \"a b\": 3}",
+        "'{a: 4}",
+      ],
+      Kind::Point => {
+        &["(Point 1)", "(Point 2 y: 3)", "(Point y: 4 x: 5)", "Unit"]
+      }
       Kind::String => &[
         r#""""#,
         r#""foo""#,
@@ -405,7 +580,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn list(&mut self, depth: usize) -> String {
-    match self.choose(15) {
+    match self.choose(20) {
       0 => {
         let first = self.expression(Kind::Integer, depth);
         let second = self.expression(Kind::Integer, depth);
@@ -468,6 +643,26 @@ impl<'a, 'b> Generator<'a, 'b> {
         let change = self.expression(Kind::Function, depth);
         format!("(map {list} {change})")
       }
+      14 => {
+        let first = self.expression(Kind::Point, depth);
+        let second = self.expression(Kind::Point, depth);
+        let field = self.pick(&["x", "y"]);
+        format!("(map [{first} {second}] .{field})")
+      }
+      15 => {
+        let value = self.expression(Kind::Integer, depth);
+        let list = self.expression(Kind::List, depth);
+        format!("`(1 ,{value} ,@{list})")
+      }
+      16 => {
+        let list = self.expression(Kind::List, depth);
+        let name = self.pick(&["abs", "-", "floor"]);
+        format!("(sort-by {list} {name})")
+      }
+      17 => {
+        let pairs = self.call("zip", &[Kind::List, Kind::List], depth);
+        format!("(map {pairs} first)")
+      }
       _ => self.call("values", &[Kind::Map], depth),
     }
   }
@@ -495,7 +690,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn map(&mut self, depth: usize) -> String {
-    match self.choose(8) {
+    match self.choose(9) {
       0 => {
         let first = self.expression(Kind::Integer, depth);
         let second = self.expression(Kind::Integer, depth);
@@ -521,7 +716,7 @@ impl<'a, 'b> Generator<'a, 'b> {
       4 => self.large_map(depth),
       5 => {
         let map = self.expression(Kind::Map, depth);
-        let count = self.choose(41);
+        let count = self.map_length();
         let key = self.map_key("i");
         format!("(fold (range 0 {count}) {map} (fn (m i) (remove m {key})))")
       }
@@ -529,6 +724,13 @@ impl<'a, 'b> Generator<'a, 'b> {
         let first = self.expression(Kind::Map, depth);
         let second = self.expression(Kind::Map, depth);
         format!("{{& {first} & {second}}}")
+      }
+      7 => {
+        let map = self.leaf(Kind::Map);
+        let count = self.choose(20) + 60;
+        format!(
+          "{{& {map} & (fold (range 0 {count}) {{}} (fn (m i) (put m i i)))}}"
+        )
       }
       _ => {
         let map = self.expression(Kind::Map, depth);
@@ -540,7 +742,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   fn map_key(&mut self, name: &str) -> String {
-    match self.choose(8) {
+    match self.choose(12) {
       0 => name.into(),
       1 => format!("(* {name} 1.0)"),
       2 => format!("(* {name} 0.5)"),
@@ -548,7 +750,18 @@ impl<'a, 'b> Generator<'a, 'b> {
       4 => format!("(mod {name} 20)"),
       5 => format!("(append (range 0 32) [{name}])"),
       6 => format!("(Point {name} y: [{name}])"),
+      7 | 11 => format!("(append (range 0 130) [{name}])"),
+      8 => format!("[Unit 'a (> {name} 5)]"),
+      9 => format!("(> {name} 5)"),
       _ => format!("(string \"k\" {name})"),
+    }
+  }
+
+  fn map_length(&mut self) -> usize {
+    if self.choose(6) == 5 {
+      self.choose(100)
+    } else {
+      self.choose(41)
     }
   }
 
@@ -608,20 +821,40 @@ impl<'a, 'b> Generator<'a, 'b> {
 
     let start = self.expression(kind, depth);
 
-    let step = self.body(
-      vec![
-        (index.clone(), Kind::Integer),
-        (kept.clone(), inner),
-        (value.clone(), kind),
-      ],
-      kind,
-      depth,
-    );
+    let names = vec![
+      (index.clone(), Kind::Integer),
+      (kept.clone(), inner),
+      (value.clone(), kind),
+    ];
+
+    let next = self.scoped(names, |this| {
+      let step = this.expression(kind, depth);
+
+      let next = format!("(loop (+ {index} 1) {kept} {step})");
+
+      match this.choose(8) {
+        0 => {
+          let effect = this.statement(depth);
+          format!("(begin {effect} {next})")
+        }
+        1 => {
+          let (name, other, _) = this.variable(depth);
+          format!("(let ({name} {other}) {next})")
+        }
+        2 => format!("((fn () {next}))"),
+        3 => {
+          let name = this.name();
+          let body = this.body(vec![(name.clone(), kind)], kind, depth);
+          format!("(let ({name} {next}) {body})")
+        }
+        _ => next,
+      }
+    });
 
     let count = self.choose(8);
 
     format!(
-      "(let loop ({index} 0 {kept} {initial} {value} {start}) (if (>= {index} {count}) {value} (loop (+ {index} 1) {kept} {step})))"
+      "(let loop ({index} 0 {kept} {initial} {value} {start}) (if (>= {index} {count}) {value} {next}))"
     )
   }
 
@@ -683,14 +916,24 @@ impl<'a, 'b> Generator<'a, 'b> {
       Kind::Map => {
         let first = self.pattern(Kind::Integer, depth, names);
 
-        if self.choose(2) == 0 {
-          format!("{{{}: {first}}}", self.key())
-        } else {
-          let second = self.pattern(Kind::Integer, depth, names);
-          format!("{{b: {first} a: {second}}}")
+        match self.choose(5) {
+          0 | 1 => format!("{{{}: {first}}}", self.key()),
+          2 => {
+            let rest = self.pattern(Kind::Map, depth, names);
+            format!("{{{}: {first} & {rest}}}", self.key())
+          }
+          3 => format!("{{1: {first}}}"),
+          _ => {
+            let second = self.pattern(Kind::Integer, depth, names);
+            format!("{{b: {first} a: {second}}}")
+          }
         }
       }
       Kind::Point => {
+        if self.choose(5) == 4 {
+          return "Unit".into();
+        }
+
         let x = self.pattern(Kind::Integer, depth, names);
 
         if self.choose(2) == 0 {
@@ -713,12 +956,13 @@ impl<'a, 'b> Generator<'a, 'b> {
   fn point(&mut self, depth: usize) -> String {
     let value = self.expression(Kind::Integer, depth);
 
-    match self.choose(3) {
+    match self.choose(4) {
       0 => format!("(Point {value})"),
       1 => {
         let other = self.expression(Kind::Integer, depth);
         format!("(Point {value} y: {other})")
       }
+      2 => format!("(Point {})", self.spread(depth)),
       _ => {
         let point = self.expression(Kind::Point, depth);
         let field = self.pick(&["x", "y"]);
@@ -728,7 +972,7 @@ impl<'a, 'b> Generator<'a, 'b> {
   }
 
   pub(crate) fn program(mut self) -> String {
-    let mut source = String::from("(struct Point x y: 0)\n");
+    let mut source = String::from("(struct Point x y: 0)\n(struct Unit)\n");
 
     for _ in 0..=self.choose(Self::STATEMENTS) {
       source.push_str(&self.top_level());
@@ -828,6 +1072,7 @@ impl<'a, 'b> Generator<'a, 'b> {
         name,
         parameters: vec![Kind::Integer, result],
         recursive: true,
+        rest: false,
         result,
       });
     }
@@ -859,6 +1104,12 @@ impl<'a, 'b> Generator<'a, 'b> {
     }
   }
 
+  fn spread(&mut self, depth: usize) -> String {
+    let kind = self.pick(&[Kind::List, Kind::List, Kind::List, Kind::Map]);
+
+    format!("& {}", self.expression(kind, depth))
+  }
+
   fn statement(&mut self, depth: usize) -> String {
     let depth = depth.saturating_sub(1);
 
@@ -872,10 +1123,27 @@ impl<'a, 'b> Generator<'a, 'b> {
       }
       2 => {
         let list = self.expression(Kind::List, depth);
-        let name = self.name();
-        let body =
-          self.body(vec![(name.clone(), Kind::Integer)], Kind::String, depth);
-        format!("(for ({name} {list}) (print {body}))")
+
+        let (first, second) = (self.name(), self.name());
+
+        let mut names = vec![(first.clone(), Kind::Integer)];
+
+        let (pattern, list) = if self.choose(3) == 2 {
+          let other = self.expression(Kind::List, depth);
+
+          names.push((second.clone(), Kind::Integer));
+
+          (
+            format!("[{first} {second}]"),
+            format!("(zip {list} {other})"),
+          )
+        } else {
+          (first, list)
+        };
+
+        let body = self.body(names, Kind::String, depth);
+
+        format!("(for ({pattern} {list}) (print {body}))")
       }
       3 => {
         let test = self.expression(Kind::Boolean, depth);
@@ -965,7 +1233,18 @@ impl<'a, 'b> Generator<'a, 'b> {
       .map(|kind| (self.name(), *kind))
       .collect::<Vec<(String, Kind)>>();
 
-    let parameters = Self::list_names(&names);
+    let mut parameters = names
+      .iter()
+      .map(|(name, _)| name.clone())
+      .collect::<Vec<String>>();
+
+    let rest = self.choose(4) == 3;
+
+    if rest {
+      let name = self.name();
+      parameters.push(format!("& {name}"));
+      names.push((name, Kind::List));
+    }
 
     let label = (self.choose(3) == 2).then(|| self.kind());
 
@@ -974,20 +1253,31 @@ impl<'a, 'b> Generator<'a, 'b> {
 
       names.push(("label".into(), kind));
 
-      format!(" label: {default}")
+      if self.choose(4) == 3 {
+        " label:".into()
+      } else {
+        format!(" label: {default}")
+      }
     });
 
     let body = self.scoped(names, |this| {
-      let (local, value, kind) = this.variable(Self::DEPTH - 1);
+      let Binding {
+        names,
+        pattern,
+        value,
+        ..
+      } = this.binding(Self::DEPTH - 1);
 
-      this.scoped(vec![(local.clone(), kind)], |this| {
+      this.scoped(names, |this| {
         let effect = this.statement(2);
 
         let body = this.expression(result, Self::DEPTH - 1);
 
-        format!("(define {local} {value}) {effect} {body}")
+        format!("(define {pattern} {value}) {effect} {body}")
       })
     });
+
+    let parameters = parameters.join(" ");
 
     let definition = format!("(define ({name} {parameters}{default}) {body})");
 
@@ -996,6 +1286,7 @@ impl<'a, 'b> Generator<'a, 'b> {
       name,
       parameters: kinds,
       recursive: false,
+      rest,
       result,
     });
 
@@ -1010,10 +1301,22 @@ impl<'a, 'b> Generator<'a, 'b> {
         self.shown(&value)
       }
       1 => {
-        let (name, value, kind) = self.variable(Self::DEPTH);
-        let other = self.leaf(kind);
-        self.variables.push((name.clone(), kind));
-        format!("(define {name} (try {value} (catch _ => {other})))")
+        let Binding {
+          fallback,
+          names,
+          pattern,
+          value,
+        } = self.binding(Self::DEPTH);
+
+        let form = if names.len() == 1 && self.choose(4) == 3 {
+          "define-once"
+        } else {
+          "define"
+        };
+
+        self.variables.extend(names);
+
+        format!("({form} {pattern} (try {value} (catch _ => {fallback})))")
       }
       2 => {
         let definition = self.top_function();

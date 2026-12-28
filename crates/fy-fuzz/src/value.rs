@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
+  Accessor(String),
   Boolean(bool),
   Builtin(String),
   Constructor(Rc<Structure>),
@@ -14,6 +15,7 @@ pub(crate) enum Value {
   Nil,
   Predicate(Rc<Structure>),
   String(String),
+  Symbol(String),
 }
 
 impl Value {
@@ -48,9 +50,13 @@ impl Value {
   pub(crate) fn equal(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Boolean(a), Self::Boolean(b)) => a == b,
+      (Self::Constructor(a), Self::Constructor(b))
+      | (Self::Predicate(a), Self::Predicate(b)) => Rc::ptr_eq(a, b),
       (Self::Function(a), Self::Function(b)) => Rc::ptr_eq(a, b),
-      (Self::Builtin(a), Self::Builtin(b))
-      | (Self::String(a), Self::String(b)) => a == b,
+      (Self::Accessor(a), Self::Accessor(b))
+      | (Self::Builtin(a), Self::Builtin(b))
+      | (Self::String(a), Self::String(b))
+      | (Self::Symbol(a), Self::Symbol(b)) => a == b,
       (Self::Instance(a, fields), Self::Instance(b, others)) => {
         a.name == b.name && fields.iter().zip(others).all(|(a, b)| a.equal(b))
       }
@@ -104,6 +110,23 @@ impl Value {
     }
   }
 
+  pub(crate) fn is_nested_nan(&self) -> bool {
+    let is_nan = |value: &Self| match value {
+      Self::Float(value) => value.is_nan(),
+      value => value.is_nested_nan(),
+    };
+
+    match self {
+      Self::Instance(_, values) | Self::List(values) => {
+        values.iter().any(is_nan)
+      }
+      Self::Map(entries) => entries
+        .iter()
+        .any(|(key, value)| is_nan(key) || is_nan(value)),
+      _ => false,
+    }
+  }
+
   pub(crate) fn is_truthy(&self) -> bool {
     !matches!(self, Self::Boolean(false) | Self::Nil)
   }
@@ -111,7 +134,8 @@ impl Value {
   pub(crate) fn kind(&self) -> &'static str {
     match self {
       Self::Boolean(_) => "boolean",
-      Self::Builtin(_)
+      Self::Accessor(_)
+      | Self::Builtin(_)
       | Self::Constructor(_)
       | Self::Function(_)
       | Self::Predicate(_) => "function",
@@ -122,6 +146,7 @@ impl Value {
       Self::Map(_) => "map",
       Self::Nil => "nil",
       Self::String(_) => "string",
+      Self::Symbol(_) => "symbol",
     }
   }
 
@@ -135,14 +160,16 @@ impl Value {
 
   pub(crate) fn size(&self) -> usize {
     match self {
-      Self::Boolean(_)
+      Self::Accessor(_)
+      | Self::Boolean(_)
       | Self::Builtin(_)
       | Self::Constructor(_)
       | Self::Float(_)
       | Self::Function(_)
       | Self::Integer(_)
       | Self::Nil
-      | Self::Predicate(_) => 1,
+      | Self::Predicate(_)
+      | Self::Symbol(_) => 1,
       Self::Instance(_, values) | Self::List(values) => {
         1 + values.iter().map(Self::size).sum::<usize>()
       }
@@ -180,6 +207,7 @@ impl Value {
 impl Display for Value {
   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
     match self {
+      Self::Accessor(name) => write!(f, ".{name}"),
       Self::Boolean(value) => write!(f, "{value}"),
       Self::Builtin(name) => write!(f, "<{name}>"),
       Self::Float(value) if value.is_nan() => write!(f, "+nan"),
@@ -190,6 +218,9 @@ impl Display for Value {
       Self::Constructor(structure) => write!(f, "{}", structure.name),
       Self::Function(closure) if closure.name.is_empty() => write!(f, "<fn>"),
       Self::Function(closure) => write!(f, "<{}>", closure.name),
+      Self::Instance(structure, fields) if fields.is_empty() => {
+        write!(f, "{}", structure.name)
+      }
       Self::Instance(structure, fields) => {
         write!(f, "({}", structure.name)?;
 
@@ -215,7 +246,12 @@ impl Display for Value {
       Self::Map(entries) => {
         let entries = entries
           .iter()
-          .map(|(key, value)| format!("{}: {value}", key.text()))
+          .map(|(key, value)| match key {
+            Self::String(name) if !name.contains(' ') => {
+              format!("{name}: {value}")
+            }
+            key => format!("{key}: {value}"),
+          })
           .collect::<Vec<String>>();
 
         write!(f, "{{{}}}", entries.join(" "))
@@ -234,6 +270,7 @@ impl Display for Value {
 
         write!(f, "\"")
       }
+      Self::Symbol(name) => write!(f, "{name}"),
     }
   }
 }

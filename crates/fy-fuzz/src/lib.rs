@@ -1,5 +1,7 @@
 use {
   arbitrary::Unstructured,
+  binding::Binding,
+  bound::Bound,
   closure::Closure,
   frame::Frame,
   fy_bytecode::Origin,
@@ -8,7 +10,7 @@ use {
     Call, Config, Context, Error, Interrupt, Monitor, Restart, Scope, Variable,
     Vm,
   },
-  fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Segment, Span},
+  fy_syntax::{Datum, DatumKind, Edit, Key, Parse, Prefix, Segment, Span},
   generator::Generator,
   interpreter::Interpreter,
   kind::Kind,
@@ -39,6 +41,8 @@ pub use {
   functions::{edit, format, generate, run, syntax},
 };
 
+mod binding;
+mod bound;
 mod check;
 mod closure;
 mod failure;

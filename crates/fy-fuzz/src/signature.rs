@@ -6,5 +6,6 @@ pub(crate) struct Signature {
   pub(crate) name: String,
   pub(crate) parameters: Vec<Kind>,
   pub(crate) recursive: bool,
+  pub(crate) rest: bool,
   pub(crate) result: Kind,
 }

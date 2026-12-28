@@ -8,7 +8,7 @@ pub(crate) struct Interpreter {
 }
 
 impl Interpreter {
-  const BUILTINS: [&'static str; 70] = [
+  pub(crate) const BUILTINS: [&'static str; 71] = [
     "*",
     "+",
     "-",
@@ -73,6 +73,7 @@ impl Interpreter {
     "starts-with?",
     "string",
     "string?",
+    "symbol?",
     "take",
     "trim",
     "uppercase",
@@ -90,20 +91,63 @@ impl Interpreter {
     function: &Value,
     arguments: Vec<Value>,
   ) -> Result<Value> {
+    self.apply_with(function, arguments, Vec::new())
+  }
+
+  fn apply_with(
+    &mut self,
+    function: &Value,
+    arguments: Vec<Value>,
+    labels: Vec<(String, Value)>,
+  ) -> Result<Value> {
     self.charge(1)?;
 
     match function {
-      Value::Builtin(name) => self.builtin(name, &arguments),
-      Value::Function(closure) => {
-        let frame = self.enter(closure, arguments)?;
-
-        self.body(&closure.body, &frame)
+      Value::Constructor(structure) => {
+        return self.construct(structure, arguments, labels);
       }
-      Value::Predicate(structure) => Ok(Value::Boolean(matches!(
-        &arguments[0],
+      Value::Function(closure) => {
+        let frame = self.enter(closure, arguments, labels)?;
+
+        return self.body(&closure.body, &frame);
+      }
+      _ => {}
+    }
+
+    if let Value::Instance(structure, fields) = function
+      && fields.is_empty()
+    {
+      return Raised::error(format!(
+        "`{}` has no fields, write it without parentheses",
+        structure.name
+      ));
+    }
+
+    if function.kind() != "function" {
+      return Raised::kind("function", function);
+    }
+
+    if let Some((label, _)) = labels.first() {
+      return Raised::error(match function {
+        Value::Builtin(name) if matches!(name.as_str(), "max" | "min") => {
+          format!("`{name}` takes no `{label}:`")
+        }
+        _ => {
+          format!(
+            "built-in and host functions take no labels, found `{label}:`"
+          )
+        }
+      });
+    }
+
+    match (function, arguments.as_slice()) {
+      (Value::Accessor(name), [value]) => Self::member(value, name),
+      (Value::Builtin(name), arguments) => self.builtin(name, arguments),
+      (Value::Predicate(structure), [value]) => Ok(Value::Boolean(matches!(
+        value,
         Value::Instance(other, _) if Rc::ptr_eq(structure, other)
       ))),
-      value => Raised::kind("function", value),
+      _ => unreachable!("{function:?} is never called with {arguments:?}"),
     }
   }
 
@@ -147,6 +191,77 @@ impl Interpreter {
     }))
   }
 
+  fn bind(
+    name: &str,
+    names: &[Option<&str>],
+    rest: bool,
+    labels: &[&str],
+    arguments: Vec<Value>,
+    given: Vec<(String, Value)>,
+  ) -> Result<Bound> {
+    let (actual, expected) = (arguments.len(), names.len());
+
+    let noun = if expected == 1 {
+      "argument"
+    } else {
+      "arguments"
+    };
+
+    let least = if rest { "at least " } else { "" };
+
+    let count = || {
+      Raised::error(format!(
+        "expected {least}{expected} {noun}, found {actual}"
+      ))
+    };
+
+    if actual > expected && !rest {
+      return count();
+    }
+
+    let mut arguments = arguments.into_iter();
+
+    let mut slots = (0..expected)
+      .map(|_| arguments.next())
+      .chain(labels.iter().map(|_| None))
+      .collect::<Vec<Option<Value>>>();
+
+    for (label, value) in given {
+      let position = labels
+        .iter()
+        .position(|other| **other == label)
+        .map(|index| expected + index)
+        .or_else(|| names.iter().position(|other| *other == Some(&label)));
+
+      let Some(index) = position else {
+        return Raised::error(format!("`{name}` takes no `{label}:`"));
+      };
+
+      if slots[index].is_some() {
+        return Raised::error(format!("`{label}:` is given more than once"));
+      }
+
+      slots[index] = Some(value);
+    }
+
+    let labels = slots.split_off(expected);
+
+    if let Some(index) = slots.iter().position(Option::is_none) {
+      return match names[index] {
+        Some(name) if actual == 0 => {
+          Raised::error(format!("missing `{name}:`"))
+        }
+        _ => count(),
+      };
+    }
+
+    Ok(Bound {
+      labels,
+      positional: slots.into_iter().flatten().collect(),
+      rest: arguments.collect(),
+    })
+  }
+
   fn body(&mut self, data: &[Datum], frame: &Rc<Frame>) -> Result<Value> {
     if self.depth == Self::MAX_DEPTH {
       self.charge(Self::LIMIT + 1)?;
@@ -164,8 +279,22 @@ impl Interpreter {
   }
 
   fn builtin(&mut self, name: &str, arguments: &[Value]) -> Result<Value> {
+    if let ("=" | "contains?" | "get" | "put" | "remove", [_, value, ..]) =
+      (name, arguments)
+      && value.is_nested_nan()
+    {
+      self.charge(Self::LIMIT + 1)?;
+    }
+
     Ok(match (name, arguments) {
-      ("-", [value]) => Self::arithmetic(name, &Value::Integer(0), value)?,
+      ("+", []) => Value::Integer(0),
+      ("*", []) => Value::Integer(1),
+      ("+" | "-", [value]) => {
+        Self::arithmetic(name, &Value::Integer(0), value)?
+      }
+      ("*" | "/", [value]) => {
+        Self::arithmetic(name, &Value::Integer(1), value)?
+      }
       ("*" | "+" | "-" | "/", [first, second, rest @ ..]) => iter::once(second)
         .chain(rest)
         .try_fold(first.clone(), |total, value| {
@@ -207,7 +336,7 @@ impl Interpreter {
       }
       (
         "boolean?" | "float?" | "function?" | "integer?" | "list?" | "map?"
-        | "nil?" | "string?",
+        | "nil?" | "string?" | "symbol?",
         [value],
       ) => Value::Boolean(name.strip_suffix('?') == Some(value.kind())),
       ("ceiling" | "floor" | "round", [value]) => match Self::number(value)? {
@@ -307,11 +436,15 @@ impl Interpreter {
 
         total
       }
-      ("get", [Value::List(_), key, ..]) => {
-        return Raised::kind("integer", key);
-      }
-      ("get", [map, key, default @ ..]) => {
-        match (Value::find(Self::map(map)?, key), default) {
+      ("get", [collection, key, default @ ..]) => {
+        let value = match collection {
+          Value::List(items) => usize::try_from(Self::integer(key)?)
+            .ok()
+            .and_then(|index| items.get(index)),
+          map => Value::find(Self::map(map)?, key),
+        };
+
+        match (value, default) {
           (Some(value), _) => value.clone(),
           (None, [default]) => default.clone(),
           (None, _) => {
@@ -356,6 +489,9 @@ impl Interpreter {
           .map(|item| self.apply(change, vec![item.clone()]))
           .collect::<Result<Vec<Value>>>()?,
       ),
+      ("max" | "min", []) => {
+        return Raised::error("expected at least 1 argument, found 0");
+      }
       ("max" | "min", [first, rest @ ..]) => {
         let operator = if name == "max" { ">" } else { "<" };
 
@@ -513,53 +649,39 @@ impl Interpreter {
 
     let function = self.evaluate(function, frame)?;
 
-    let mut labels = BTreeMap::new();
+    let mut values = Vec::new();
+
+    for argument in arguments {
+      values.push(match &argument.kind {
+        DatumKind::Pair {
+          value: Some(value), ..
+        }
+        | DatumKind::Spread(value) => self.evaluate(value, frame)?,
+        _ => self.evaluate(argument, frame)?,
+      });
+    }
 
     let mut positional = Vec::new();
 
-    for argument in arguments {
-      if let DatumKind::Pair {
-        key: Key::Symbol(name),
-        value: Some(value),
-        ..
-      } = &argument.kind
-      {
-        labels.insert(name.text.clone(), self.evaluate(value, frame)?);
-      } else {
-        positional.push(self.evaluate(argument, frame)?);
+    let mut labels = Vec::new();
+
+    for (argument, value) in arguments.iter().zip(values) {
+      match (&argument.kind, value) {
+        (DatumKind::Pair { key, .. }, value) => {
+          labels.push((Self::key(key).text(), value));
+        }
+        (DatumKind::Spread(_), Value::List(items)) => positional.extend(items),
+        (DatumKind::Spread(_), Value::Map(entries)) => {
+          for (key, value) in entries {
+            labels.push((Self::text(&key)?.into(), value));
+          }
+        }
+        (DatumKind::Spread(_), value) => return Self::unspreadable(&value),
+        (_, value) => positional.push(value),
       }
     }
 
-    if let Value::Constructor(structure) = &function {
-      return self.construct(structure, positional, labels);
-    }
-
-    if let Value::Function(closure) = &function
-      && let Some(Datum {
-        kind:
-          DatumKind::Pair {
-            key: Key::Symbol(name),
-            value: Some(default),
-            ..
-          },
-        ..
-      }) = closure.parameters.last()
-    {
-      self.charge(1)?;
-
-      let frame = self.enter(closure, positional)?;
-
-      let value = match labels.remove(&name.text) {
-        Some(value) => value,
-        None => self.evaluate(default, &frame)?,
-      };
-
-      frame.define(&name.text, value);
-
-      return self.body(&closure.body, &frame);
-    }
-
-    self.apply(&function, positional)
+    self.apply_with(&function, positional, labels)
   }
 
   fn charge(&mut self, steps: usize) -> Result {
@@ -578,44 +700,121 @@ impl Interpreter {
     Value::Function(Rc::new(closure))
   }
 
+  fn collect(&mut self, items: Vec<(bool, Value)>) -> Result<Value> {
+    let mut values = Vec::new();
+
+    for (spread, value) in items {
+      if spread {
+        values.extend_from_slice(Self::spread(&value)?);
+      } else {
+        values.push(value);
+      }
+    }
+
+    self.charge(values.len())?;
+
+    Ok(Value::List(values))
+  }
+
   fn construct(
     &mut self,
     structure: &Rc<Structure>,
-    mut fields: Vec<Value>,
-    mut labels: BTreeMap<String, Value>,
+    arguments: Vec<Value>,
+    labels: Vec<(String, Value)>,
   ) -> Result<Value> {
-    self.charge(1)?;
+    let names = structure
+      .fields
+      .iter()
+      .map(String::as_str)
+      .collect::<Vec<&str>>();
 
-    for datum in &structure.labels {
-      let DatumKind::Pair {
-        key: Key::Symbol(name),
-        value: Some(default),
-        ..
-      } = &datum.kind
-      else {
-        unreachable!("{datum} is never generated");
-      };
+    let (positional, labelled) = names.split_at(structure.positional());
 
-      fields.push(match labels.remove(&name.text) {
-        Some(value) => value,
-        None => self.evaluate(default, &structure.frame)?,
-      });
+    let positional = positional
+      .iter()
+      .copied()
+      .map(Some)
+      .collect::<Vec<Option<&str>>>();
+
+    let Bound {
+      labels,
+      positional: mut fields,
+      ..
+    } = Self::bind(
+      &structure.name,
+      &positional,
+      false,
+      labelled,
+      arguments,
+      labels,
+    )?;
+
+    for (datum, value) in structure.labels.iter().zip(labels) {
+      fields.push(self.fallback(datum, value, &structure.frame)?);
     }
 
     Ok(Value::Instance(structure.clone(), fields))
+  }
+
+  fn destructure(
+    &mut self,
+    pattern: &Datum,
+    value: &Value,
+    frame: &Rc<Frame>,
+  ) -> Result {
+    if self.pattern(pattern, value, frame)? {
+      Ok(())
+    } else {
+      Raised::mismatch(value)
+    }
   }
 
   fn enter(
     &mut self,
     closure: &Closure,
     arguments: Vec<Value>,
+    given: Vec<(String, Value)>,
   ) -> Result<Rc<Frame>> {
+    let mut positional = Vec::new();
+
+    let mut rest = None;
+
+    let mut labels = Vec::new();
+
+    for parameter in &closure.parameters {
+      match &parameter.kind {
+        DatumKind::Pair {
+          key: Key::Symbol(name),
+          ..
+        } => labels.push((name.text.as_str(), parameter)),
+        DatumKind::Spread(pattern) => rest = Some(pattern),
+        _ => positional.push(parameter),
+      }
+    }
+
+    let bound = Self::bind(
+      &closure.name,
+      &vec![None; positional.len()],
+      rest.is_some(),
+      &labels.iter().map(|(name, _)| *name).collect::<Vec<&str>>(),
+      arguments,
+      given,
+    )?;
+
     let frame = Frame::child(&closure.frame);
 
-    for (parameter, value) in closure.parameters.iter().zip(arguments) {
-      if !self.pattern(parameter, &value, &frame)? {
-        return Raised::mismatch(&value);
-      }
+    for (parameter, value) in positional.into_iter().zip(bound.positional) {
+      self.destructure(parameter, &value, &frame)?;
+    }
+
+    if let Some(rest) = rest {
+      self.destructure(rest, &Value::List(bound.rest), &frame)?;
+    }
+
+    for ((name, datum), value) in labels.into_iter().zip(bound.labels) {
+      let value = self.fallback(datum, value, &frame)?;
+
+      frame.define(name, value);
     }
 
     Ok(frame)
@@ -625,35 +824,22 @@ impl Interpreter {
     self.charge(1)?;
 
     Ok(match &datum.kind {
+      DatumKind::Accessor(name) => Value::Accessor(name.clone()),
       DatumKind::Boolean(value) => Value::Boolean(*value),
       DatumKind::Float(value) => Value::Float(*value),
       DatumKind::Form(items) => self.form(items, frame)?,
       DatumKind::Integer(value) => Value::Integer(*value),
       DatumKind::List(items) => {
-        let mut list = Vec::new();
-
-        for item in items {
-          if let DatumKind::Spread(datum) = &item.kind {
-            let value = self.evaluate(datum, frame)?;
-
-            list.push(Err(value));
-          } else {
-            list.push(Ok(self.evaluate(item, frame)?));
-          }
-        }
-
         let mut values = Vec::new();
 
-        for item in list {
-          match item {
-            Err(value) => values.extend_from_slice(Self::spread(&value)?),
-            Ok(value) => values.push(value),
-          }
+        for item in items {
+          values.push(match &item.kind {
+            DatumKind::Spread(datum) => (true, self.evaluate(datum, frame)?),
+            _ => (false, self.evaluate(item, frame)?),
+          });
         }
 
-        self.charge(values.len())?;
-
-        Value::List(values)
+        self.collect(values)?
       }
       DatumKind::Map(items) => self.map_literal(Vec::new(), items, frame)?,
       DatumKind::Nil => Value::Nil,
@@ -665,6 +851,9 @@ impl Interpreter {
         }
 
         value
+      }
+      DatumKind::Prefixed { datum, prefix } => {
+        self.quote(datum, *prefix == Prefix::Quasiquote, frame)?
       }
       DatumKind::String(segments) => {
         let mut text = String::new();
@@ -694,6 +883,28 @@ impl Interpreter {
       },
       kind => unreachable!("{kind:?} is never generated"),
     })
+  }
+
+  fn fallback(
+    &mut self,
+    datum: &Datum,
+    value: Option<Value>,
+    frame: &Rc<Frame>,
+  ) -> Result<Value> {
+    match (&datum.kind, value) {
+      (_, Some(value)) => Ok(value),
+      (
+        DatumKind::Pair {
+          value: Some(default),
+          ..
+        },
+        None,
+      ) => self.evaluate(default, frame),
+      (DatumKind::Pair { key, .. }, None) => {
+        Raised::error(format!("missing `{}:`", Self::key(key).text()))
+      }
+      (_, None) => unreachable!("{datum} is not a label"),
+    }
   }
 
   fn form(&mut self, items: &[Datum], frame: &Rc<Frame>) -> Result<Value> {
@@ -742,22 +953,33 @@ impl Interpreter {
           );
         } else {
           let value = match &body[0].kind {
-            DatumKind::Form(items) if matches!(&items[0].kind, DatumKind::Symbol(name) if name.text == "fn") => {
-              self.lambda(Self::symbol(target), &items[1], &items[2..], frame)
+            DatumKind::Form(items) if matches!(&items[0].kind, DatumKind::Symbol(name) if name.text == "fn") =>
+            {
+              let name = match &target.kind {
+                DatumKind::Symbol(name) => &name.text,
+                _ => "",
+              };
+
+              self.lambda(name, &items[1], &items[2..], frame)
             }
             _ => self.evaluate(&body[0], frame)?,
           };
 
-          frame.define(Self::symbol(target), value);
+          self.destructure(target, &value, frame)?;
         }
 
+        Value::Nil
+      }
+      ("define-once", [target, value]) => {
+        let value = self.evaluate(value, frame)?;
+        frame.define(Self::symbol(target), value);
         Value::Nil
       }
       ("fn", [parameters, body @ ..]) => {
         self.lambda("", parameters, body, frame)
       }
       ("for", [binding, body @ ..]) => {
-        let [name, list] = Self::items(binding) else {
+        let [pattern, list] = Self::items(binding) else {
           unreachable!("loops have one binding");
         };
 
@@ -765,7 +987,7 @@ impl Interpreter {
 
         for item in Self::list(&list)? {
           let frame = Frame::child(frame);
-          frame.define(Self::symbol(name), item.clone());
+          self.destructure(pattern, item, &frame)?;
           self.body(body, &frame)?;
         }
 
@@ -808,7 +1030,13 @@ impl Interpreter {
 
         frame.define(&format!("{name}?"), Value::Predicate(structure.clone()));
 
-        frame.define(Self::symbol(name), Value::Constructor(structure));
+        let value = if structure.fields.is_empty() {
+          Value::Instance(structure, Vec::new())
+        } else {
+          Value::Constructor(structure)
+        };
+
+        frame.define(Self::symbol(name), value);
 
         Value::Nil
       }
@@ -895,6 +1123,14 @@ impl Interpreter {
     }
   }
 
+  fn key(key: &Key) -> Value {
+    match key {
+      Key::Integer(key) => Value::Integer(*key),
+      Key::String(key) => Value::String(key.clone()),
+      Key::Symbol(key) => Value::String(key.text.clone()),
+    }
+  }
+
   fn lambda(
     &mut self,
     name: &str,
@@ -974,13 +1210,10 @@ impl Interpreter {
     for item in items {
       match &item.kind {
         DatumKind::Pair {
-          key: Key::Symbol(name),
+          key,
           value: Some(value),
           ..
-        } => entries.push((
-          Some(Value::String(name.text.clone())),
-          self.evaluate(value, frame)?,
-        )),
+        } => entries.push((Some(Self::key(key)), self.evaluate(value, frame)?)),
         DatumKind::Spread(datum) => {
           entries.push((None, self.evaluate(datum, frame)?));
         }
@@ -1144,20 +1377,28 @@ impl Interpreter {
         }
       }
       (DatumKind::Map(patterns), Value::Map(entries)) => {
+        let mut others = entries.clone();
+
         for item in patterns {
-          let DatumKind::Pair {
-            key: Key::Symbol(name),
-            value: Some(pattern),
-            ..
-          } = &item.kind
-          else {
-            unreachable!("{item} is never generated");
+          let (key, pattern) = match &item.kind {
+            DatumKind::Pair { key, value, .. } => (key, value),
+            DatumKind::Spread(rest) => {
+              return self.pattern(rest, &Value::Map(others), frame);
+            }
+            _ => unreachable!("{item} is never generated"),
           };
 
-          let Some(value) =
-            Value::find(entries, &Value::String(name.text.clone()))
-          else {
+          let name = Self::key(key);
+
+          let Some(value) = Value::find(entries, &name) else {
             return Ok(false);
+          };
+
+          others.retain(|(other, _)| !other.equal(&name));
+
+          let Some(pattern) = pattern else {
+            frame.define(&name.text(), value.clone());
+            continue;
           };
 
           if !self.pattern(pattern, value, frame)? {
@@ -1175,6 +1416,12 @@ impl Interpreter {
           segments => unreachable!("{segments:?} is never generated"),
         }
       }
+      (DatumKind::Symbol(name), value) if name.text == "Unit" => {
+        matches!(
+          value,
+          Value::Instance(structure, _) if structure.name == "Unit"
+        )
+      }
       (DatumKind::Symbol(name), value) => {
         if *name != *"_" {
           frame.define(&name.text, value.clone());
@@ -1183,6 +1430,37 @@ impl Interpreter {
         true
       }
       _ => false,
+    })
+  }
+
+  fn quote(
+    &mut self,
+    datum: &Datum,
+    quasi: bool,
+    frame: &Rc<Frame>,
+  ) -> Result<Value> {
+    Ok(match &datum.kind {
+      DatumKind::Form(items) | DatumKind::List(items) => {
+        let mut values = Vec::new();
+
+        for item in items {
+          values.push(match &item.kind {
+            DatumKind::Prefixed {
+              datum,
+              prefix: Prefix::Splice,
+            } if quasi => (true, self.evaluate(datum, frame)?),
+            _ => (false, self.quote(item, quasi, frame)?),
+          });
+        }
+
+        self.collect(values)?
+      }
+      DatumKind::Prefixed {
+        datum,
+        prefix: Prefix::Unquote,
+      } if quasi => self.evaluate(datum, frame)?,
+      DatumKind::Symbol(name) => Value::Symbol(name.text.clone()),
+      _ => self.evaluate(datum, frame)?,
     })
   }
 
@@ -1281,10 +1559,7 @@ impl Interpreter {
     match value {
       Value::List(items) => Ok(items),
       Value::Map(_) => Raised::error("maps can't be spread into lists"),
-      value => Raised::error(format!(
-        "only lists and maps can be spread, found {}",
-        value.kind()
-      )),
+      value => Self::unspreadable(value),
     }
   }
 
@@ -1372,6 +1647,13 @@ impl Interpreter {
     }
 
     result
+  }
+
+  fn unspreadable<T>(value: &Value) -> Result<T> {
+    Raised::error(format!(
+      "only lists and maps can be spread, found {}",
+      value.kind()
+    ))
   }
 
   #[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
