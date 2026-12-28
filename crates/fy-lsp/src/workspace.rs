@@ -15,6 +15,20 @@ impl Workspace {
       .map(|(_, document)| document)
   }
 
+  pub(crate) fn files(&self) -> BTreeSet<PathBuf> {
+    self
+      .roots
+      .iter()
+      .flat_map(Walk::new)
+      .filter_map(Result::ok)
+      .filter(|entry| {
+        entry.file_type().is_some_and(|kind| kind.is_file())
+          && entry.path().extension().is_some_and(|name| name == "fy")
+      })
+      .map(DirEntry::into_path)
+      .collect()
+  }
+
   pub(crate) fn folder(&self, path: &Path, module: &Module) -> Option<PathBuf> {
     let folder = path.parent()?;
 

@@ -15,6 +15,7 @@ use {
     Note, Parse, Severity, Span, SyntaxElement, SyntaxKind, SyntaxNode,
     SyntaxToken, format,
   },
+  ignore::{DirEntry, Walk},
   lsp_types as lsp,
   module_file::ModuleFile,
   module_state::ModuleState,
@@ -27,7 +28,8 @@ use {
   serde::Deserialize,
   server::Server,
   std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs, io, iter,
     path::{Path, PathBuf},
     sync::Arc,

@@ -67,18 +67,8 @@ impl Server {
       return Ok(serde_json::Value::Null);
     };
 
-    let source = self
-      .workspace
-      .documents
-      .iter()
-      .find(|(uri, _)| Self::document_path(uri) == path)
-      .map_or_else(
-        || fs::read_to_string(&path),
-        |(_, document)| Ok(document.source().to_string()),
-      )?;
-
     Ok(serde_json::to_value(lsp::Location {
-      range: Text::new(source).range(span),
+      range: Text::new(self.source(&path)?).range(span),
       uri: self.uri(&path)?,
     })?)
   }
@@ -104,18 +94,7 @@ impl Server {
           document.completions(params.text_document_position.position)
         })
       }
-      request::DocumentHighlightRequest::METHOD => {
-        self.locate(params, true, |uri, locations| {
-          locations
-            .into_iter()
-            .filter(|location| location.uri.as_str() == uri)
-            .map(|location| lsp::DocumentHighlight {
-              kind: None,
-              range: location.range,
-            })
-            .collect::<Vec<lsp::DocumentHighlight>>()
-        })
-      }
+      request::DocumentHighlightRequest::METHOD => self.highlights(params),
       request::DocumentSymbolRequest::METHOD => {
         self.read(params, |document, _: lsp::DocumentSymbolParams| {
           lsp::DocumentSymbolResponse::Nested(document.symbols())
@@ -141,11 +120,7 @@ impl Server {
           document.renameable(params.position).ok()
         },
       ),
-      request::References::METHOD => {
-        let declaration = params["context"]["includeDeclaration"] != false;
-
-        self.locate(params, declaration, |_, locations| locations)
-      }
+      request::References::METHOD => self.references(params),
       request::Rename::METHOD => self.rename(params),
       request::SelectionRangeRequest::METHOD => {
         self.read(params, |document, params: lsp::SelectionRangeParams| {
@@ -216,42 +191,25 @@ impl Server {
     functions::path(uri).unwrap_or_else(|| uri.into())
   }
 
-  fn locate<T: Serialize>(
-    &self,
-    params: serde_json::Value,
-    declaration: bool,
-    f: impl FnOnce(&str, Vec<lsp::Location>) -> T,
-  ) -> Result<serde_json::Value> {
-    let (uri, _) = self.document(&params)?;
+  fn highlights(&self, params: serde_json::Value) -> Result<serde_json::Value> {
+    let (uri, document) = self.document(&params)?;
 
-    let Some((path, span)) = self.target(&params)? else {
-      return Ok(serde_json::to_value(f(uri, Vec::new()))?);
+    let (Some(program), Some((path, span))) =
+      (document.current(), self.target(&params)?)
+    else {
+      return Ok(serde_json::json!([]));
     };
 
-    let mut locations = Vec::new();
+    let highlights = program
+      .uses(&Self::document_path(uri), (&path, span))
+      .into_iter()
+      .map(|span| lsp::DocumentHighlight {
+        kind: None,
+        range: document.range(span),
+      })
+      .collect::<Vec<lsp::DocumentHighlight>>();
 
-    for (uri, document) in &self.workspace.documents {
-      let Some(program) = document.current() else {
-        continue;
-      };
-
-      let document_path = Self::document_path(uri);
-
-      for span in program
-        .uses(&document_path, (&path, span))
-        .into_iter()
-        .filter(|other| {
-          declaration || (&document_path, *other) != (&path, span)
-        })
-      {
-        locations.push(lsp::Location {
-          range: document.range(span),
-          uri: uri.parse::<lsp::Uri>()?,
-        });
-      }
-    }
-
-    Ok(serde_json::to_value(f(uri, locations))?)
+    Ok(serde_json::to_value(highlights)?)
   }
 
   fn notify(&mut self, notification: lsp_server::Notification) -> Result {
@@ -339,6 +297,82 @@ impl Server {
       document,
       serde_json::from_value::<P>(params.clone())?,
     ))?)
+  }
+
+  fn references(&self, params: serde_json::Value) -> Result<serde_json::Value> {
+    let (uri, document) = self.document(&params)?;
+
+    let Some((path, span)) = self.target(&params)? else {
+      return Ok(serde_json::json!([]));
+    };
+
+    let declaration = params["context"]["includeDeclaration"] != false;
+
+    let mut locations = Vec::new();
+
+    let mut add = |other: &Path, uri: &lsp::Uri, document: &Document| {
+      let spans = document
+        .current()
+        .map_or_default(|program| program.uses(other, (&path, span)));
+
+      for other_span in spans {
+        if declaration || (other, other_span) != (&path, span) {
+          locations.push(lsp::Location {
+            range: document.range(other_span),
+            uri: uri.clone(),
+          });
+        }
+      }
+    };
+
+    let mut open = BTreeSet::new();
+
+    for (uri, document) in &self.workspace.documents {
+      let other = Self::document_path(uri);
+
+      add(&other, &uri.parse::<lsp::Uri>()?, document);
+
+      open.insert(other);
+    }
+
+    let is_private = Self::document_path(uri) == path
+      && document
+        .current()
+        .is_some_and(|program| program.is_private(span));
+
+    if is_private {
+      return Ok(serde_json::to_value(locations)?);
+    }
+
+    let source = self.source(&path)?;
+
+    let name = if span == Span::default() {
+      path.file_stem().and_then(OsStr::to_str).unwrap_or_default()
+    } else {
+      span.text(&source)
+    };
+
+    for other in self.workspace.files().difference(&open) {
+      let Some(uri) = functions::uri(other) else {
+        continue;
+      };
+
+      let Ok(source) = fs::read_to_string(other) else {
+        continue;
+      };
+
+      if !source.contains(name) {
+        continue;
+      }
+
+      let mut document = Document::new(source, 0);
+
+      document.set_program(document.analyze(Some(other), &self.workspace));
+
+      add(other, &uri, &document);
+    }
+
+    Ok(serde_json::to_value(locations)?)
   }
 
   fn refresh(&mut self, uri: lsp::Uri) -> Result {
@@ -461,6 +495,18 @@ impl Server {
     }
 
     Ok(())
+  }
+
+  fn source(&self, path: &Path) -> io::Result<String> {
+    self
+      .workspace
+      .documents
+      .iter()
+      .find(|(uri, _)| Self::document_path(uri) == path)
+      .map_or_else(
+        || fs::read_to_string(path),
+        |(_, document)| Ok(document.source().into()),
+      )
   }
 
   fn target(
@@ -1037,6 +1083,69 @@ mod tests {
         "kind": 3,
         "label": "baz",
       }])
+    );
+
+    client.finish();
+  }
+
+  #[test]
+  fn references_in_closed_files() {
+    let directory = tempfile::tempdir().unwrap();
+
+    let uri = |name: &str| {
+      functions::uri(&directory.path().join(name))
+        .unwrap()
+        .to_string()
+    };
+
+    let bar = "(import foo)\n(foo.a)";
+
+    for (name, source) in [
+      (".baz.fy", bar),
+      ("bar.fy", bar),
+      ("bar.txt", bar),
+      ("bob.fy", "(foo.a"),
+      ("foo.fy", ""),
+      ("qux.fy", "(define (a) 1)\n(a)"),
+    ] {
+      fs::write(directory.path().join(name), source).unwrap();
+    }
+
+    let mut client = Client::start(json!({
+      "capabilities": {},
+      "rootUri": uri(""),
+    }));
+
+    client.open_file(
+      &uri("foo.fy"),
+      "(define (a) 1)\n(define (b) (a))\n(b)\n(export a)",
+    );
+
+    let mut case = |position: (u32, u32), expected: serde_json::Value| {
+      assert_eq!(
+        client.result(
+          "textDocument/references",
+          &json!({
+            "context": { "includeDeclaration": false },
+            "position": { "character": position.1, "line": position.0 },
+            "textDocument": { "uri": uri("foo.fy") },
+          }),
+        ),
+        expected
+      );
+    };
+
+    case(
+      (0, 9),
+      json!([
+        { "range": range((1, 13), (1, 14)), "uri": uri("foo.fy") },
+        { "range": range((3, 8), (3, 9)), "uri": uri("foo.fy") },
+        { "range": range((1, 5), (1, 6)), "uri": uri("bar.fy") },
+      ]),
+    );
+    case(
+      (1, 9),
+      json!([{ "range": range((2, 1), (2, 2)), "uri": uri("foo.fy") }]),
     );
 
     client.finish();

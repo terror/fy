@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Finding every use of a name in the editor searches the whole project, not only
+  the files you have open
+
 ## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-27
 
 ### Added

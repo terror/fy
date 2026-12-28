@@ -115,6 +115,14 @@ impl Program {
     Some((text, span))
   }
 
+  pub(crate) fn is_private(&self, definition: Span) -> bool {
+    self
+      .index
+      .symbols
+      .iter()
+      .any(|symbol| symbol.definition == definition && !symbol.exported)
+  }
+
   fn item(symbol: &Symbol, source: &str) -> lsp::CompletionItem {
     let documentation = functions::comment(source, symbol.definition.start);
 

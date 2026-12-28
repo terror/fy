@@ -92,7 +92,7 @@ It covers the next expression and everything inside it, and wins over `--deny`.
 - the warnings of `fy check`, with unused code faded
 - completion, for your names, exported names after `module.`, and everything built in
 - the parameters of a function as you call it, and its comment when you hover
-- go to definition across files, and every use of a name in the files you have open
+- go to definition across files, and every use of a name in the project, except in files that git ignores
 - renaming inside a file, which refuses when the new name would clash
 - fixes for warnings: remove an unused import, start an unused name with `_`, or allow the warning there
 - formatting
