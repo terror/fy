@@ -19,7 +19,7 @@ impl Form for ExportForm {
 
       let Some(binding) = lowerer.resolver.namespace.bindings.get(name) else {
         return Err(CompileError::new(
-          lowerer.resolver.undefined(name),
+          lowerer.resolver.undefined(name, datum.span),
           datum.span,
         ));
       };

@@ -8,6 +8,7 @@ pub(crate) struct Resolver<'a, E: Environment> {
   pub(crate) namespace: Namespace,
   pub(crate) origin: Origin,
   pub(crate) scopes: Scopes,
+  suggestions: BTreeMap<(usize, usize, String), Suggestion>,
 }
 
 impl<'a, E: Environment> Resolver<'a, E> {
@@ -200,6 +201,7 @@ impl<'a, E: Environment> Resolver<'a, E> {
       namespace,
       origin,
       scopes: Scopes::default(),
+      suggestions: BTreeMap::new(),
     }
   }
 
@@ -279,7 +281,10 @@ impl<'a, E: Environment> Resolver<'a, E> {
             ));
           }
           None => {
-            return Err(CompileError::new(self.undefined(name), datum.span));
+            return Err(CompileError::new(
+              self.undefined(name, datum.span),
+              datum.span,
+            ));
           }
         }
       }
@@ -292,6 +297,19 @@ impl<'a, E: Environment> Resolver<'a, E> {
       Binding::Structure(index) => Ok(index),
       _ => Err(CompileError::new(CompileErrorKind::Pattern, datum.span)),
     }
+  }
+
+  fn suggestion(&self, name: &str) -> Suggestion {
+    let names = self
+      .scopes
+      .names()
+      .chain(self.namespace.bindings.keys())
+      .filter(|name| name.marks.is_empty())
+      .map(Name::to_string)
+      .chain(self.environment.known())
+      .chain(CoreForm::ALL.iter().map(|form| form.name().into()));
+
+    Suggestion::closest(name, names)
   }
 
   pub(crate) fn symbol_global(
@@ -370,19 +388,23 @@ impl<'a, E: Environment> Resolver<'a, E> {
     }
   }
 
-  pub(crate) fn undefined(&self, name: &Name) -> CompileErrorKind {
-    let names = self
-      .scopes
-      .names()
-      .chain(self.namespace.bindings.keys())
-      .filter(|name| name.marks.is_empty())
-      .map(Name::to_string)
-      .chain(self.environment.known())
-      .chain(CoreForm::ALL.iter().map(|form| form.name().into()));
+  pub(crate) fn undefined(
+    &mut self,
+    name: &Name,
+    span: Span,
+  ) -> CompileErrorKind {
+    let key = (span.start, span.end, name.text.clone());
+
+    let suggestion = match self.suggestions.get(&key) {
+      Some(suggestion) => suggestion.clone(),
+      None => self.suggestion(&name.text),
+    };
+
+    self.suggestions.insert(key, suggestion.clone());
 
     CompileErrorKind::Undefined {
       name: name.to_string(),
-      suggestion: Suggestion::closest(&name.text, names),
+      suggestion,
     }
   }
 }

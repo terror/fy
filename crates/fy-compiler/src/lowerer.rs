@@ -453,7 +453,7 @@ impl<'a, E: Environment> Lowerer<'a, E> {
           Some(form) => CompileErrorKind::Malformed {
             usage: form.usage(),
           },
-          None => self.resolver.undefined(name),
+          None => self.resolver.undefined(name, span),
         },
         span,
       ),

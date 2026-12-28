@@ -19,6 +19,8 @@
 
 - `set!` while paused on an error changes the variable, not a copy of it, and
   `:stack` shows the new value
+- A macro that repeats a misspelled name thousands of times is reported in a
+  fraction of a second, instead of several seconds
 - Replaying a run that was interrupted ends where the run did, instead of never
 - Replaying a run that ran out of fuel ends in the same place, also when it
   used large maps

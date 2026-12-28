@@ -65,7 +65,7 @@ impl SetForm {
             })
           }
           None => Err(CompileError::new(
-            lowerer.resolver.undefined(name),
+            lowerer.resolver.undefined(name, target.span),
             target.span,
           )),
         }
