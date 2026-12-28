@@ -1186,11 +1186,10 @@ impl Vm {
       prototype,
       ..
     } = vm
-      .compile(
-        "prelude.fy",
-        include_str!("prelude.fy"),
+      .compile_module(
+        &Prelude::script().into(),
+        Prelude::module(),
         Namespace::default(),
-        Origin::Prelude,
         &[],
       )
       .unwrap();

@@ -12,6 +12,7 @@
 
 - Built-in functions are faster to call, above all `get` with a default and `put`,
   which take half the time they did or less
+- Starting another `Vm` in the same process takes about half the time
 - Finding every use of a name in the editor searches the whole project, not only
   the files you have open
 

@@ -36,6 +36,7 @@ use {
   object::Object,
   piece::Piece,
   place::Place,
+  prelude::Prelude,
   printer::Printer,
   progress::Progress,
   projection::Projection,
@@ -59,7 +60,7 @@ use {
     slice,
     str::FromStr,
     sync::{
-      Arc,
+      Arc, LazyLock,
       atomic::{self, AtomicBool, AtomicU64},
     },
   },
@@ -142,6 +143,7 @@ mod object;
 mod piece;
 mod place;
 mod plain;
+mod prelude;
 mod present;
 mod printer;
 mod progress;
