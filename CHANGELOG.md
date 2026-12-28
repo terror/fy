@@ -10,6 +10,8 @@
 
 ### Changed
 
+- Built-in functions are faster to call: `get` takes about two thirds of the time
+  it did, and `put` on a small map less than half
 - Finding every use of a name in the editor searches the whole project, not only
   the files you have open
 

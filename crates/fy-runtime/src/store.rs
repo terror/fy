@@ -1039,11 +1039,21 @@ impl Store {
         }))
       }
       Object::Map(entries) => {
-        let mut entries = entries.to_vec();
+        let length = entries.len();
 
-        self.insert(&mut entries, key, value)?;
+        let mut small = [key; Self::FLAT_WORDS + 2];
 
-        self.allocate_map(&entries)
+        small[..length].copy_from_slice(entries);
+
+        let keys = entries.iter().copied().step_by(2);
+
+        let index = Self::position(keys, |other| self.equal(other, key))?;
+
+        small[index.map_or(length, |index| 2 * index) + 1] = value;
+
+        let length = length + if index.is_none() { 2 } else { 0 };
+
+        self.allocate_map(&small[..length])
       }
       object => unreachable!("{object:?} is not a map"),
     }
@@ -1198,10 +1208,8 @@ impl Store {
     match value.unpack() {
       Unpacked::Float(value) => Some(Number::Float(value)),
       Unpacked::Integer(value) => Some(Number::Integer(value)),
-      Unpacked::Object(address)
-        if let Object::Integer(value) = self.heap.get(address) =>
-      {
-        Some(Number::Integer(value))
+      Unpacked::Object(address) => {
+        self.heap.integer(address).map(Number::Integer)
       }
       _ => None,
     }

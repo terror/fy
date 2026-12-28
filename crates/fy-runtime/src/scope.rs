@@ -88,12 +88,13 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     native: &Native,
     start: usize,
   ) -> Result<Handle<'scope>> {
-    match self.vm.store.roots.len() - start {
-      1 => native.call(self, &[self.handle_at(start)]),
-      2 => {
-        native.call(self, &[self.handle_at(start), self.handle_at(start + 1)])
-      }
-      _ => native.call(self, &self.handles(start)),
+    let count = self.vm.store.roots.len() - start;
+
+    let few = [0, 1, 2, 3].map(|offset| self.handle_at(start + offset));
+
+    match few.get(..count) {
+      None => native.call(self, &self.handles(start)),
+      Some(handles) => native.call(self, handles),
     }
   }
 

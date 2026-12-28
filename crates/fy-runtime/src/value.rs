@@ -41,10 +41,11 @@ impl Value {
   }
 
   pub(crate) fn address(self) -> u64 {
-    match self.unpack() {
-      Unpacked::Object(address) => address,
-      unpacked => unreachable!("{unpacked:?} is not an object"),
-    }
+    let Some(address) = self.as_object() else {
+      unreachable!("{:?} is not an object", self.unpack());
+    };
+
+    address
   }
 
   pub(crate) fn as_float(self) -> Option<f64> {

@@ -263,6 +263,13 @@ impl Heap {
       .unwrap()
   }
 
+  pub(crate) fn integer(&self, address: u64) -> Option<i64> {
+    let start = self.index(address);
+
+    matches!(Header::decode(self.words[start]), Header::Integer)
+      .then(|| self.words[start + 1].cast_signed())
+  }
+
   pub(crate) fn is_bloated(&self) -> bool {
     self.old > self.live * 2
   }

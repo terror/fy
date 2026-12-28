@@ -10,7 +10,7 @@ pub struct Jit {
   layout: Layout,
   leaf: *const u8,
   module: Option<JITModule>,
-  resumes: BTreeMap<PrototypeId, BTreeSet<Address>>,
+  resumes: Vec<Vec<bool>>,
 }
 
 impl Jit {
@@ -40,10 +40,16 @@ impl Jit {
       Ok((entry, resumes)) => {
         if self.entries.len() <= id.index() {
           self.entries.resize(id.index() + 1, Entry::EMPTY);
+          self.resumes.resize(id.index() + 1, Vec::new());
         }
 
         self.entries[id.index()] = entry;
-        self.resumes.insert(id, resumes);
+
+        self.resumes[id.index()] = prototype
+          .code
+          .entries()
+          .map(|(address, _)| resumes.contains(&address))
+          .collect();
       }
     }
   }
@@ -125,8 +131,11 @@ impl Jit {
   }
 
   pub fn is_entry(&self, frame: &Frame) -> bool {
-    self.is_compiled(frame.prototype)
-      && self.resumes[&frame.prototype].contains(&frame.position)
+    self
+      .resumes
+      .get(frame.prototype.index())
+      .and_then(|resumes| resumes.get(frame.position.index()))
+      .is_some_and(|resume| *resume)
   }
 
   pub fn is_full(&self) -> bool {
@@ -220,7 +229,7 @@ impl Jit {
       layout,
       leaf: leaf::<H> as *const u8,
       module: Some(module),
-      resumes: BTreeMap::new(),
+      resumes: Vec::new(),
     })
   }
 
