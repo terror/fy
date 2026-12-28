@@ -2456,6 +2456,14 @@ mod tests {
   #[test]
   fn control() {
     case(
+      "(let (f (fn (x y) [(and (= x 1) y) (or (not (= x 1)) y)])) [(f 1 2) (f 2 2)])",
+      "[[2 2] [false true]]",
+    );
+    case(
+      "(let (x 1) (match x y => (begin (set! x 2) [x y])))",
+      "[2 1]",
+    );
+    case(
       "[(and) (and 1 2) (and nil 2) (or) (or nil 2) (or 1 2)]",
       "[true 2 nil false 2 1]",
     );

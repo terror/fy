@@ -35,6 +35,22 @@ impl Operator {
       .find(|operator| operator.name() == name)
   }
 
+  pub fn is_comparison(self) -> bool {
+    match self {
+      Self::Add
+      | Self::Divide
+      | Self::Multiply
+      | Self::Quotient
+      | Self::Remainder
+      | Self::Subtract => false,
+      Self::Equal
+      | Self::Greater
+      | Self::GreaterOrEqual
+      | Self::Less
+      | Self::LessOrEqual => true,
+    }
+  }
+
   pub fn is_variadic(self) -> bool {
     match self {
       Self::Add | Self::Divide | Self::Multiply | Self::Subtract => true,

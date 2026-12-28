@@ -141,13 +141,7 @@ impl<'a, E: Environment> Generator<'a, E> {
       }
 
       for (temporary, slot) in moves {
-        if let Some(to) = Short::new(slot) {
-          let from = this.local(temporary);
-          this.emit(Instruction::Move { from, to });
-        } else {
-          this.emit(Instruction::Load(temporary));
-          this.emit(Instruction::Store(slot));
-        }
+        this.copy(temporary, slot);
       }
     });
   }
@@ -369,6 +363,33 @@ impl<'a, E: Environment> Generator<'a, E> {
       .collect()
   }
 
+  fn conclude(&mut self, expression: Expression, position: Position) {
+    if position == Position::Value {
+      self.expression(expression, Position::Value);
+      return;
+    }
+
+    let operand = self.temporary(|this| {
+      let simple = match &expression.kind {
+        ExpressionKind::Binary { .. }
+        | ExpressionKind::Constant(_)
+        | ExpressionKind::Fold { .. }
+        | ExpressionKind::Intrinsic { .. } => true,
+        ExpressionKind::Variable(variable) => this.is_local(variable),
+        _ => false,
+      };
+
+      if simple {
+        this.operand(expression)
+      } else {
+        this.expression(expression, Position::Tail);
+        Operand::Stack
+      }
+    });
+
+    self.emit(Instruction::Return(operand));
+  }
+
   fn conditional(
     &mut self,
     test: Expression,
@@ -381,15 +402,24 @@ impl<'a, E: Environment> Generator<'a, E> {
     let end = self.finish(then, position);
 
     self.patch_all(failures);
-    let other = self.finish(otherwise, position);
-
-    self.patch_all(end.into_iter().chain(other).collect());
+    self.conclude(otherwise, position);
+    self.patch_all(end.into_iter().collect());
   }
 
   fn constant(&mut self, literal: &Literal) {
     let constant = self.environment.constant(literal);
 
     self.emit(Instruction::Constant(constant));
+  }
+
+  fn copy(&mut self, from: Slot, to: Slot) {
+    if let Some(to) = Short::new(to) {
+      let from = self.local(from);
+      self.emit(Instruction::Move { from, to });
+    } else {
+      self.emit(Instruction::Load(from));
+      self.emit(Instruction::Store(to));
+    }
   }
 
   fn declare(&mut self, variables: &[Rc<Variable>]) {
@@ -749,33 +779,10 @@ impl<'a, E: Environment> Generator<'a, E> {
     expression: Expression,
     position: Position,
   ) -> Option<Jump> {
-    if position == Position::Value {
-      self.expression(expression, Position::Value);
+    self.conclude(expression, position);
 
-      return Some(self.jump(Instruction::Jump(Address::UNPATCHED)));
-    }
-
-    let operand = self.temporary(|this| {
-      let simple = match &expression.kind {
-        ExpressionKind::Binary { .. }
-        | ExpressionKind::Constant(_)
-        | ExpressionKind::Fold { .. }
-        | ExpressionKind::Intrinsic { .. } => true,
-        ExpressionKind::Variable(variable) => this.is_local(variable),
-        _ => false,
-      };
-
-      if simple {
-        this.operand(expression)
-      } else {
-        this.expression(expression, Position::Tail);
-        Operand::Stack
-      }
-    });
-
-    self.emit(Instruction::Return(operand));
-
-    None
+    (position == Position::Value)
+      .then(|| self.jump(Instruction::Jump(Address::UNPATCHED)))
   }
 
   fn fold(
@@ -956,6 +963,17 @@ impl<'a, E: Environment> Generator<'a, E> {
     });
   }
 
+  fn is_boolean(expression: &Expression) -> bool {
+    match &expression.kind {
+      ExpressionKind::Binary { operator, .. } => operator.is_comparison(),
+      ExpressionKind::Intrinsic { intrinsic, .. } => matches!(
+        intrinsic,
+        Intrinsic::Empty | Intrinsic::Nil | Intrinsic::Not
+      ),
+      _ => false,
+    }
+  }
+
   fn is_local(&self, variable: &Rc<Variable>) -> bool {
     !variable.is_boxed() && self.captured(variable).is_none()
   }
@@ -1055,10 +1073,14 @@ impl<'a, E: Environment> Generator<'a, E> {
 
       slot
     } else {
-      let list = self.slot();
+      let list = match rest.as_deref() {
+        Some(Pattern::Variable(variable)) if !variable.is_boxed() => {
+          variable.slot()
+        }
+        _ => self.slot(),
+      };
 
-      self.emit(Instruction::Load(slot));
-      self.emit(Instruction::Store(list));
+      self.copy(slot, list);
 
       list
     };
@@ -1088,7 +1110,14 @@ impl<'a, E: Environment> Generator<'a, E> {
       |rest| *rest,
     );
 
-    self.pattern(rest, list, failures);
+    match rest {
+      Pattern::Variable(variable)
+        if !variable.is_boxed() && variable.slot() == list =>
+      {
+        self.live(&variable);
+      }
+      rest => self.pattern(rest, list, failures),
+    }
   }
 
   fn live(&mut self, variable: &Rc<Variable>) {
@@ -1125,40 +1154,63 @@ impl<'a, E: Environment> Generator<'a, E> {
 
   fn logical(
     &mut self,
-    expressions: Vec<Expression>,
+    mut expressions: Vec<Expression>,
     connective: Connective,
     position: Position,
   ) {
-    let mut ends = Vec::new();
-
-    let count = expressions.len();
-
-    if count == 0 {
+    let Some(last) = expressions.pop() else {
       self.constant(&Literal::Boolean(connective == Connective::And));
-    }
+      return;
+    };
 
-    for (i, expression) in expressions.into_iter().enumerate() {
-      let last = i + 1 == count;
+    let mut ends = Vec::new();
+    let mut shortcuts = Vec::new();
 
-      self
-        .expression(expression, if last { position } else { Position::Value });
+    for expression in expressions {
+      if Self::is_boolean(&expression) {
+        let failures = self.branch(expression);
 
-      if last {
-        break;
+        match connective {
+          Connective::And => shortcuts.extend(failures),
+          Connective::Or => {
+            shortcuts.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
+            self.patch_all(failures);
+          }
+        }
+
+        continue;
       }
 
+      self.expression(expression, Position::Value);
       self.emit(Instruction::Duplicate);
 
       let test = self.jump_if_false(Operand::Stack);
 
-      if connective == Connective::And {
-        ends.push(test);
-      } else {
-        ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
-        self.patch(test);
+      match connective {
+        Connective::And => ends.push(test),
+        Connective::Or => {
+          ends.push(self.jump(Instruction::Jump(Address::UNPATCHED)));
+          self.patch(test);
+        }
       }
 
       self.emit(Instruction::Pop);
+    }
+
+    if shortcuts.is_empty() {
+      self.expression(last, position);
+    } else {
+      let shortcut = Expression {
+        kind: ExpressionKind::Constant(Literal::Boolean(
+          connective == Connective::Or,
+        )),
+        span: self.span,
+      };
+
+      ends.extend(self.finish(last, position));
+
+      self.patch_all(shortcuts);
+      self.conclude(shortcut, position);
     }
 
     self.patch_all(ends);
@@ -1202,11 +1254,17 @@ impl<'a, E: Environment> Generator<'a, E> {
     position: Position,
   ) {
     self.temporary(|this| {
-      this.expression(value, Position::Value);
-
-      let slot = this.slot();
-
-      this.emit(Instruction::Store(slot));
+      let slot = match &value.kind {
+        ExpressionKind::Variable(variable)
+          if this.is_local(variable) && !variable.assigned.get() =>
+        {
+          variable.slot()
+        }
+        _ => {
+          this.assign(value, this.next);
+          this.slot()
+        }
+      };
 
       let ends = this.arms(arms, slot, position);
 
@@ -1406,6 +1464,10 @@ impl<'a, E: Environment> Generator<'a, E> {
       }
       Pattern::Or(patterns) => {
         self.or_pattern(patterns, slot, failures);
+      }
+      Pattern::Variable(variable) if !variable.is_boxed() => {
+        self.copy(slot, variable.slot());
+        self.live(&variable);
       }
       Pattern::Variable(variable) => {
         self.emit(Instruction::Load(slot));
