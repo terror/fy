@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-25
+## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-27
 
 ### Added
 
