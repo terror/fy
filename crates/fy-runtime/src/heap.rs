@@ -366,6 +366,16 @@ impl Heap {
     self.words.len()
   }
 
+  pub(crate) fn text(&self, address: u64) -> Option<&[u8]> {
+    let start = self.index(address);
+
+    let Header::String(length) = Header::decode(self.words[start]) else {
+      return None;
+    };
+
+    Some(&bytemuck::cast_slice(&self.words[start + 1..])[..length])
+  }
+
   #[cfg(feature = "jit")]
   pub(crate) fn words(&self) -> (u64, &[u64]) {
     (self.base, &self.words)

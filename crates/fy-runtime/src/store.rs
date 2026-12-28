@@ -332,9 +332,11 @@ impl Store {
       return Ok(self.equal_scalars(left, right));
     };
 
-    if let (Object::String(left), Object::String(right)) =
-      (self.heap.get(a), self.heap.get(b))
-    {
+    if a == b {
+      return Ok(true);
+    }
+
+    if let (Some(left), Some(right)) = (self.heap.text(a), self.heap.text(b)) {
       return Ok(left == right);
     }
 
@@ -986,7 +988,7 @@ impl Store {
   ) -> Result<Option<Value>> {
     self.search(
       map,
-      || Ok(Digest::of_text(self, text)),
+      || Ok(Digest::of_text(self, text.as_bytes())),
       |other| Ok(self.string_value(other) == Some(text)),
     )
   }

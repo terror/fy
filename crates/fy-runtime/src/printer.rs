@@ -157,9 +157,11 @@ impl<'a> Printer<'a> {
   }
 
   pub(crate) fn print(&mut self, value: Value, quoted: bool) -> Result {
-    let mut pieces = vec![Piece::Value { quoted, value }];
+    let mut next = Some(Piece::Value { quoted, value });
 
-    while let Some(piece) = pieces.pop() {
+    let mut pieces = Vec::new();
+
+    while let Some(piece) = next {
       self.store.meter.work(1)?;
 
       match piece {
@@ -200,6 +202,8 @@ impl<'a> Printer<'a> {
         self.output.len() <= self.limit,
         error::OutOfMemory { vm: self.store.id },
       }
+
+      next = pieces.pop();
     }
 
     Ok(())

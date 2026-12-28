@@ -105,7 +105,9 @@ impl<'a> Digest<'a> {
   }
 
   pub(crate) fn of(store: &'a Store, value: Value) -> Result<u64> {
-    if let Some(text) = store.string_value(value) {
+    if let Some(address) = value.as_object()
+      && let Some(text) = store.heap.text(address)
+    {
       return Ok(Self::of_text(store, text));
     }
 
@@ -116,9 +118,9 @@ impl<'a> Digest<'a> {
     Ok(digest.hasher.finish())
   }
 
-  pub(crate) fn of_text(store: &'a Store, text: &str) -> u64 {
+  pub(crate) fn of_text(store: &'a Store, text: &[u8]) -> u64 {
     let mut hasher = store.hasher.build_hasher();
-    hasher.write(text.as_bytes());
+    hasher.write(text);
     hasher.finish()
   }
 
