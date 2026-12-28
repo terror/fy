@@ -4,6 +4,8 @@
 
 ### Added
 
+- Ctrl-C ends a program that runs with `--record` and notes where it was, so an
+  endless loop can be replayed
 - `Entry` has two new variants, `Interrupt` and `Start`
 
 ### Changed

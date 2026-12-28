@@ -29,4 +29,4 @@ A script is interpreted from start to finish while any of these is on:
 
 A memory limit and [recording](recording.md) are fine.
 
-The `fy` command has the feature on for ordinary runs. The REPL and the playground on this website interpret everything.
+The `fy` command has the feature on for ordinary runs. The REPL, `--record` and the playground on this website interpret everything.

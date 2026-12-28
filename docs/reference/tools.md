@@ -45,6 +45,8 @@ step 9 of 11, top level at program.fy:7:2
 
 The file holds your program, the input it read, and what `sleep` and other functions from Rust returned. A replay reads those from the file, so it needs nothing else and doesn't wait. Don't share a recording of a program that read something secret.
 
+If the program is stuck in a loop, press Ctrl-C. The replay then ends at the line it was on. Press it twice to stop a program that is waiting for input.
+
 Every move runs the program again from the start, so moving through a long run takes about as long as the run did.
 
 Your own program can record too. [Recording](../embedding/recording.md) shows how.

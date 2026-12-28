@@ -627,6 +627,82 @@ fn replay() {
     .success();
 }
 
+#[cfg(unix)]
+#[test]
+fn replay_of_interrupted_run() {
+  use io::{BufRead, BufReader};
+
+  let tempdir = TempDir::new().unwrap();
+
+  fs::write(
+    tempdir.path().join("foo.fy"),
+    "(print \"foo\")\n(while true nil)",
+  )
+  .unwrap();
+
+  let mut program = Command::new(executable_path("fy"))
+    .args(["foo.fy", "--record", "foo"])
+    .current_dir(tempdir.path())
+    .stdin(Stdio::null())
+    .stderr(Stdio::piped())
+    .stdout(Stdio::piped())
+    .spawn()
+    .unwrap();
+
+  let mut line = String::new();
+
+  BufReader::new(program.stdout.take().unwrap())
+    .read_line(&mut line)
+    .unwrap();
+
+  assert_eq!(line, "foo\n");
+
+  let status = Command::new("kill")
+    .args(["-INT", &program.id().to_string()])
+    .status()
+    .unwrap();
+
+  assert!(status.success());
+
+  let output = program.wait_with_output().unwrap();
+
+  assert_eq!(
+    str::from_utf8(&output.stderr).unwrap(),
+    "error: interrupted\n"
+  );
+  assert_eq!(output.status.code(), Some(1));
+
+  let commands = tempdir.path().join("commands");
+
+  fs::write(&commands, ":goto 1\n").unwrap();
+
+  let output = Command::new(executable_path("fy"))
+    .args(["replay", "foo"])
+    .current_dir(tempdir.path())
+    .stdin(File::open(commands).unwrap())
+    .output()
+    .unwrap();
+
+  assert_eq!(
+    str::from_utf8(&output.stderr).unwrap(),
+    "error: interrupted\n"
+  );
+
+  let stdout = str::from_utf8(&output.stdout).unwrap();
+
+  let total = stdout.split([' ', ',']).nth(3).unwrap();
+
+  assert_eq!(
+    stdout.replace(total, "bar"),
+    indoc! {"
+      step bar of bar, top level at foo.fy:2:8
+      2 │ (while true nil)
+      step 1 of bar, top level at foo.fy:1:2
+      1 │ (print \"foo\")
+    "}
+  );
+}
+
 #[test]
 fn replay_of_nothing() {
   Test::new()

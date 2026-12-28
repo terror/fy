@@ -55,11 +55,23 @@ impl Arguments {
           fy_live::attach(&mut vm, live)?;
         }
 
-        if let Some(record) = record {
+        let interrupt = if let Some(record) = record {
           fy_live::record(&mut vm, record)?;
-        }
 
-        vm.scope(|scope| scope.run(path.as_str(), &source).map(|_| ()))?;
+          Some(interrupt()?)
+        } else {
+          None
+        };
+
+        vm.scope(|scope| {
+          let run =
+            |scope: &mut Scope| scope.run(path.as_str(), &source).map(|_| ());
+
+          match &interrupt {
+            Some(interrupt) => scope.interruptible(interrupt, run),
+            None => run(scope),
+          }
+        })?;
 
         Ok(())
       }

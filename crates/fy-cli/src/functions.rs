@@ -25,6 +25,25 @@ pub(crate) fn describe(err: &Error, color: bool) -> String {
   text
 }
 
+pub(crate) fn interrupt() -> Result<Interrupt> {
+  let interrupt = Interrupt::default();
+
+  let handled = interrupt.clone();
+
+  let pressed = AtomicBool::new(false);
+
+  ctrlc::set_handler(move || {
+    if pressed.swap(true, atomic::Ordering::Relaxed) {
+      process::exit(130);
+    }
+
+    handled.trigger();
+  })
+  .context(error::Signal)?;
+
+  Ok(interrupt)
+}
+
 fn is_note(line: &str) -> bool {
   line
     .split('\x1b')
