@@ -716,6 +716,7 @@ impl<'scope, 'env> Scope<'scope, 'env> {
           | Error::Interrupted { .. }
           | Error::RecordingEnd { .. },
         ) => break,
+        Err(Error::OutOfMemory { .. }) if self.vm.tape.end().is_some() => break,
         Err(_) | Ok(()) => {}
       }
     }

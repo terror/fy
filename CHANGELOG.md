@@ -33,6 +33,8 @@
   used large maps
 - Asking for a missing field of a struct without fields names the struct, like it
   does for every other struct
+- Replaying a run that was interrupted says so when it runs out of memory first,
+  instead of claiming that the program changed
 
 ## [0.2.0](https://github.com/terror/fy/releases/tag/0.2.0) - 2026-12-27
 

@@ -2555,6 +2555,21 @@ mod tests {
       &[Entry::Return(Plain::Nil), Entry::Return(Plain::Nil)],
       "the program doesn't match its recording",
     );
+
+    let entries = [
+      Entry::Limits {
+        fuel: None,
+        memory: Some(1 << 16),
+      },
+      Entry::Run {
+        module: None,
+        name: "foo".into(),
+        source: "(define foo []) (while true (set! foo [foo foo]))".into(),
+      },
+      Entry::Interrupt(Some(u64::MAX)),
+    ];
+
+    assert_eq!(replay(&entries, None).0, Err("out of memory".into()));
   }
 
   #[cfg_attr(miri, ignore)]
