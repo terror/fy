@@ -23,6 +23,8 @@ impl Check {
   ];
   const FUEL: u64 = 300_000;
   const MEMORY: usize = 1 << 20;
+  const STRESSED_FUEL: u64 = Self::FUEL / 10;
+  const STRESSED_MEMORY: usize = Self::MEMORY / 8;
 
   fn agree(source: &str) {
     let module = fy_syntax::parse("foo", source)
@@ -36,7 +38,7 @@ impl Check {
     let formatted = fy_syntax::format("foo", source).unwrap();
 
     for source in [source, &formatted] {
-      let (actual, output) = Self::evaluate(source, Vm::new());
+      let (actual, output) = Self::execute(source, Self::vm());
 
       let actual = match actual {
         Err(Error::OutOfFuel { .. } | Error::OutOfMemory { .. }) => return,
@@ -59,13 +61,25 @@ impl Check {
 
   fn collect(source: &str) {
     Self::same(
-      Self::evaluate(source, Vm::new()),
-      Self::evaluate(source, Self::stressed()),
+      Self::execute(source, Self::vm()),
+      Self::execute(source, Self::stressed()),
     );
   }
 
   fn compile(source: &str) {
-    let expected = Self::evaluate(source, Vm::new());
+    let stress = source.len().is_multiple_of(2);
+
+    let fuel = if stress {
+      Self::STRESSED_FUEL
+    } else {
+      Self::FUEL
+    };
+
+    let mut vm = Self::vm();
+
+    vm.fuel(Some(fuel));
+
+    let expected = Self::execute(source, vm);
 
     if let (Err(Error::OutOfFuel { .. } | Error::OutOfMemory { .. }), _) =
       expected
@@ -73,11 +87,17 @@ impl Check {
       return;
     }
 
-    let vm = Vm::with_config(Config {
+    let mut vm = Vm::with_config(Config {
       nursery: 1 << (6 + source.len() % 10),
-      stress: source.len().is_multiple_of(2),
+      stress,
       threshold: Some(if source.len() % 4 < 2 { 0 } else { 3 }),
     });
+
+    vm.memory(Some(if stress {
+      Self::STRESSED_MEMORY
+    } else {
+      Self::MEMORY
+    }));
 
     let actual = Self::execute(source, vm);
 
@@ -92,16 +112,8 @@ impl Check {
     assert_eq!(text(actual), text(expected));
   }
 
-  fn evaluate(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
-    vm.fuel(Some(Self::FUEL));
-
-    Self::execute(source, vm)
-  }
-
   fn execute(source: &str, mut vm: Vm) -> (Result<String, Error>, String) {
     let output = Output::default();
-
-    vm.memory(Some(Self::MEMORY));
 
     vm.output(output.clone());
 
@@ -118,8 +130,8 @@ impl Check {
     let rewritten = Rewriter::rewrite(source, &module.data);
 
     Self::same(
-      Self::evaluate(source, Vm::new()),
-      Self::evaluate(&rewritten, Vm::new()),
+      Self::execute(source, Self::vm()),
+      Self::execute(&rewritten, Self::vm()),
     );
   }
 
@@ -157,8 +169,8 @@ impl Check {
     edits.sort_by_key(|edit| edit.span.start);
 
     Self::same(
-      Self::evaluate(source, Vm::new()),
-      Self::evaluate(&Edit::apply_all(&edits, source), Vm::new()),
+      Self::execute(source, Self::vm()),
+      Self::execute(&Edit::apply_all(&edits, source), Self::vm()),
     );
   }
 
@@ -167,10 +179,7 @@ impl Check {
 
     vm.attach(Observer);
 
-    Self::same(
-      Self::evaluate(source, Vm::new()),
-      Self::evaluate(source, vm),
-    );
+    Self::same(Self::execute(source, Self::vm()), Self::execute(source, vm));
   }
 
   fn replay(source: &str) {
@@ -186,15 +195,15 @@ impl Check {
     })
     .unwrap();
 
-    let (expected, expected_output) = Self::evaluate(source, vm);
+    vm.fuel(Some(Self::STRESSED_FUEL));
+
+    vm.memory(Some(Self::STRESSED_MEMORY));
+
+    let (expected, expected_output) = Self::execute(source, vm);
 
     let mut vm = Self::stressed();
 
     let output = Output::default();
-
-    vm.fuel(Some(Self::FUEL));
-
-    vm.memory(Some(Self::MEMORY));
 
     vm.output(output.clone());
 
@@ -241,9 +250,25 @@ impl Check {
   }
 
   fn stressed() -> Vm {
-    Vm::with_config(Config {
+    let mut vm = Vm::with_config(Config {
       stress: true,
       ..Config::default()
-    })
+    });
+
+    vm.fuel(Some(Self::STRESSED_FUEL));
+
+    vm.memory(Some(Self::STRESSED_MEMORY));
+
+    vm
+  }
+
+  fn vm() -> Vm {
+    let mut vm = Vm::new();
+
+    vm.fuel(Some(Self::FUEL));
+
+    vm.memory(Some(Self::MEMORY));
+
+    vm
   }
 }

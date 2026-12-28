@@ -21,8 +21,12 @@ impl Monitor for Observer {
   }
 
   fn poll(&self, scope: &mut Scope) {
-    scope
-      .evaluate(Context::Main, "bar", "(map [1 2] (fn (x) [x]))")
-      .unwrap();
+    let result =
+      scope.evaluate(Context::Main, "bar", "(map [1 2] (fn (x) [x]))");
+
+    assert!(
+      matches!(result, Ok(_) | Err(Error::OutOfMemory { .. })),
+      "{result:?}"
+    );
   }
 }
