@@ -323,15 +323,19 @@ impl Interpreter {
         }
       }
       ("join", [list, separator]) => {
-        let text = Self::list(list)?
+        let texts = Self::list(list)?
           .iter()
           .map(Value::text)
-          .collect::<Vec<String>>()
-          .join(&separator.text());
+          .collect::<Vec<String>>();
 
-        self.charge(text.len())?;
+        let separator = separator.text();
 
-        Value::String(text)
+        self.charge(
+          texts.iter().map(String::len).sum::<usize>()
+            + texts.len() * separator.len(),
+        )?;
+
+        Value::String(texts.join(&separator))
       }
       ("keys", [map]) => Value::List(
         Self::map(map)?.iter().map(|(key, _)| key.clone()).collect(),
@@ -410,12 +414,12 @@ impl Interpreter {
           .collect(),
       ),
       ("replace", [text, from, to]) => {
-        let text =
-          Self::text(text)?.replace(Self::text(from)?, Self::text(to)?);
+        let (text, from, to) =
+          (Self::text(text)?, Self::text(from)?, Self::text(to)?);
 
-        self.charge(text.len())?;
+        self.charge(text.len() + text.matches(from).count() * to.len())?;
 
-        Value::String(text)
+        Value::String(text.replace(from, to))
       }
       ("rest", [list]) => match Self::list(list)?.split_first() {
         Some((_, rest)) => Value::List(rest.to_vec()),
