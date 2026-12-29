@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 fy-runtime = { version = "0.3.0", path = "../fy-runtime" }
+fy-std = { version = "0.3.0", path = "../fy-std", default-features = false }
 fy-syntax = { version = "0.3.0", path = "../fy-syntax" }
 js-sys = "0.3.107"
 serde = { version = "1.0.230", features = ["derive"] }

@@ -42,6 +42,10 @@ fn execute(
 
   vm.output(output.clone());
 
+  for package in fy_std::contained() {
+    vm.package(package);
+  }
+
   let screen = output.clone();
 
   vm.function("clear", move || screen.clear()).unwrap();
