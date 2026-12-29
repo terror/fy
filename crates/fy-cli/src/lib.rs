@@ -7,8 +7,11 @@ use {
   functions::{interrupt, print_error, report, use_color, vm},
   fy_lint::{Level, Levels, lints},
   fy_live::{Call, Client, Event, Request},
-  fy_runtime::{Interrupt, Scope, Vm},
-  fy_syntax::{Diagnostic, Parse, Severity, SyntaxError, SyntaxErrorKind},
+  fy_runtime::{Interrupt, Package, Scope, Vm},
+  fy_std::Tests,
+  fy_syntax::{
+    DatumKind, Diagnostic, Parse, Severity, SyntaxError, SyntaxErrorKind,
+  },
   lint_name::LintName,
   lint_name_error::LintNameError,
   repl::Repl,
@@ -26,6 +29,7 @@ use {
     fs::{self, File},
     io::{self, IsTerminal, Write},
     iter,
+    path::Path,
     process::{self, ExitCode},
     str::FromStr,
     sync::{

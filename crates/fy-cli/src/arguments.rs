@@ -14,7 +14,11 @@ pub(crate) struct Arguments {
     value_name = "FILE"
   )]
   live: Option<Utf8PathBuf>,
-  #[arg(help = "Run <PATH>, or start a REPL without it", value_name = "PATH")]
+  #[arg(
+    help = "Run <PATH>, or start a REPL without it",
+    index = 1,
+    value_name = "PATH"
+  )]
   path: Option<Utf8PathBuf>,
   #[arg(
     conflicts_with = "live",
@@ -24,6 +28,13 @@ pub(crate) struct Arguments {
     value_name = "FILE"
   )]
   record: Option<Utf8PathBuf>,
+  #[arg(
+    help = "Pass <ARGUMENT> to the program",
+    index = 2,
+    requires = "path",
+    value_name = "ARGUMENT"
+  )]
+  rest: Vec<String>,
   #[command(subcommand)]
   subcommand: Option<Subcommand>,
 }
@@ -34,6 +45,7 @@ impl Arguments {
       live,
       path,
       record,
+      rest,
       subcommand,
     } = self;
 
@@ -41,41 +53,42 @@ impl Arguments {
       return subcommand.run();
     }
 
-    match path {
-      Some(path) => {
-        let source = filesystem::read_to_string(&path)?;
+    let Some(path) = path else {
+      let vm = || vm(vec![Utf8PathBuf::new()], fy_std::all(Vec::new()));
 
-        let directory = path.parent().unwrap_or(Utf8Path::new(""));
+      return Repl::new(fy_live::spawn(vm))?.run();
+    };
 
-        let mut vm = vm(directory);
+    let source = filesystem::read_to_string(&path)?;
 
-        vm.input(io::stdin().lock());
+    let folder = path.parent().unwrap_or(Utf8Path::new(""));
 
-        if let Some(live) = live {
-          fy_live::attach(&mut vm, live)?;
-        }
+    let mut vm = vm(vec![folder.into()], fy_std::all(rest));
 
-        let interrupt = if let Some(record) = record {
-          fy_live::record(&mut vm, record)?;
+    vm.input(io::stdin().lock());
 
-          Some(interrupt()?)
-        } else {
-          None
-        };
-
-        vm.scope(|scope| {
-          let run =
-            |scope: &mut Scope| scope.run(path.as_str(), &source).map(|_| ());
-
-          match &interrupt {
-            Some(interrupt) => scope.interruptible(interrupt, run),
-            None => run(scope),
-          }
-        })?;
-
-        Ok(())
-      }
-      None => Repl::new(fy_live::spawn(|| vm(Utf8Path::new(""))))?.run(),
+    if let Some(live) = live {
+      fy_live::attach(&mut vm, live)?;
     }
+
+    let interrupt = if let Some(record) = record {
+      fy_live::record(&mut vm, record)?;
+
+      Some(interrupt()?)
+    } else {
+      None
+    };
+
+    vm.scope(|scope| {
+      let run =
+        |scope: &mut Scope| scope.run(path.as_str(), &source).map(|_| ());
+
+      match &interrupt {
+        Some(interrupt) => scope.interruptible(interrupt, run),
+        None => run(scope),
+      }
+    })?;
+
+    Ok(())
   }
 }

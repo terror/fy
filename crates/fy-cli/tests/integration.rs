@@ -107,6 +107,18 @@ impl Test {
 }
 
 #[test]
+fn arguments() {
+  Test::new()
+    .write("foo.fy", "(import fy/process) (print process.arguments)")
+    .argument("foo.fy")
+    .argument("bar")
+    .argument("--")
+    .argument("--baz")
+    .stdout("[\"bar\" \"--baz\"]\n")
+    .success();
+}
+
+#[test]
 fn attach() {
   let tempdir = TempDir::new().unwrap();
 
@@ -161,7 +173,7 @@ fn clear_and_sleep() {
 fn documentation_runs() {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
 
-  let pages = ["start", "language"]
+  let pages = ["start", "language", "reference"]
     .iter()
     .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
     .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap());
@@ -749,6 +761,77 @@ fn run_error() {
          │       ╰────── expected number, found nil
          │ 
          │ note: in `foo`, reached from foo.fy:3:1
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
+fn tests() {
+  let tempdir = TempDir::new().unwrap();
+
+  fs::create_dir(tempdir.path().join("foo")).unwrap();
+
+  Test::with_tempdir(tempdir)
+    .write("bar.fy", "(define bar 1) (export bar)")
+    .write("baz.fy", "(print \"baz\")")
+    .write(
+      "foo/foo.fy",
+      indoc! {"
+        (import fy/test only: [check test])
+        (import bar)
+
+        (define (double x) (* x 2))
+
+        (test \"doubles\"
+          (check (double bar.bar) 2))
+        (test \"adds\"
+          (check (+ 1 1) 3))
+      "},
+    )
+    .argument("test")
+    .stdout(indoc! {"
+      pass foo/foo.fy doubles
+      fail foo/foo.fy adds
+      1 passed, 1 failed
+    "})
+    .stderr(indoc! {"
+      error: expected 3, found 2
+         ╭─[ foo/foo.fy:9:3 ]
+         │
+       9 │   (check (+ 1 1) 3))
+         │   ────────┬────────  
+         │           ╰────────── expected 3, found 2
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
+fn tests_do_nothing_when_run() {
+  Test::new()
+    .write(
+      "foo.fy",
+      "(import fy/test) (test.test \"bar\" (error \"baz\")) (print \"foo\")",
+    )
+    .argument("foo.fy")
+    .stdout("foo\n")
+    .success();
+}
+
+#[test]
+fn tests_of_broken_files() {
+  Test::new()
+    .write("foo.fy", "(import fy/test")
+    .argument("test")
+    .stdout("0 passed, 1 failed\n")
+    .stderr(indoc! {"
+      error: `(` is never closed
+         ╭─[ foo.fy:1:1 ]
+         │
+       1 │ (import fy/test
+         │ ┬  
+         │ ╰── `(` is never closed
       ───╯
     "})
     .failure();

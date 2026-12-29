@@ -4,6 +4,7 @@ mod attach;
 mod check;
 mod fmt;
 mod replay;
+mod test;
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Subcommand {
@@ -17,6 +18,8 @@ pub(crate) enum Subcommand {
   Replay(replay::Replay),
   #[command(about = "Run language server over stdio")]
   Server,
+  #[command(about = "Run tests")]
+  Test(test::Test),
 }
 
 impl Subcommand {
@@ -29,6 +32,7 @@ impl Subcommand {
       Self::Server => {
         fy_lsp::run().map_err(|source| error::Server.into_error(source))
       }
+      Self::Test(test) => test.run(),
     }
   }
 }

@@ -72,6 +72,12 @@ pub(crate) enum Error {
     backtrace: Option<Backtrace>,
     path: String,
   },
+  #[snafu(display("failed to look for files in `{path}`"))]
+  Walk {
+    backtrace: Option<Backtrace>,
+    path: Utf8PathBuf,
+    source: ignore::Error,
+  },
 }
 
 impl Error {

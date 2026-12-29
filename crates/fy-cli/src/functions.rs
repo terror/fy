@@ -144,8 +144,12 @@ pub(crate) fn use_color() -> bool {
   io::stderr().is_terminal() && env::var_os("NO_COLOR").is_none()
 }
 
-pub(crate) fn vm(directory: &Utf8Path) -> Vm {
+pub(crate) fn vm(folders: Vec<Utf8PathBuf>, packages: Vec<Package>) -> Vm {
   let mut vm = Vm::new();
+
+  for package in packages {
+    vm.package(package);
+  }
 
   vm.function("clear", || {
     if io::stdout().is_terminal() {
@@ -176,15 +180,19 @@ pub(crate) fn vm(directory: &Utf8Path) -> Vm {
   })
   .unwrap();
 
-  let directory = directory.to_owned();
-
   vm.loader(move |module| {
-    fs::read_to_string(directory.join(format!("{module}.fy"))).map_err(
-      |error| match error.kind() {
-        io::ErrorKind::NotFound => fy_runtime::Error::undefined_module(module),
-        _ => fy_runtime::Error::unreadable_module(module, error),
-      },
-    )
+    let missing = || fy_runtime::Error::undefined_module(module);
+
+    folders
+      .iter()
+      .map(|folder| fs::read_to_string(folder.join(format!("{module}.fy"))))
+      .find(|result| {
+        !result
+          .as_ref()
+          .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+      })
+      .ok_or_else(missing)?
+      .map_err(|error| fy_runtime::Error::unreadable_module(module, error))
   });
 
   vm

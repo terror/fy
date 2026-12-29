@@ -25,7 +25,9 @@ fy-lint = { version = "0.3.0", path = "../fy-lint" }
 fy-live = { version = "0.3.0", path = "../fy-live" }
 fy-lsp = { version = "0.3.0", path = "../fy-lsp" }
 fy-runtime = { version = "0.3.0", path = "../fy-runtime" }
+fy-std = { version = "0.3.0", path = "../fy-std" }
 fy-syntax = { version = "0.3.0", path = "../fy-syntax" }
+ignore = "0.4.35"
 rustyline = { version = "19", features = ["derive"] }
 snafu = "0.9.2"
 tempfile = "3.27.0"
