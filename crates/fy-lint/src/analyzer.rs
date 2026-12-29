@@ -5,6 +5,7 @@ pub(crate) struct Analyzer;
 impl Analyzer {
   pub(crate) const LINTS: &[&dyn Lint] = &[
     &HiddenBuiltin,
+    &HiddenModule,
     &UnreachableCode,
     &UnusedImport,
     &UnusedVariable,

@@ -47,16 +47,17 @@ mod tests {
     assert_eq!(
       error,
       LintNameError::Unknown {
-        expected: "`all`, `hidden-builtin`, `unreachable-code`, \
+        expected:
+          "`all`, `hidden-builtin`, `hidden-module`, `unreachable-code`, \
           `unused-import`, `unused-variable`"
-          .into(),
+            .into(),
         lint: "foo".into(),
       }
     );
     assert_eq!(
       error.to_string(),
       "unknown lint `foo`, expected `all`, `hidden-builtin`, \
-        `unreachable-code`, `unused-import`, `unused-variable`"
+        `hidden-module`, `unreachable-code`, `unused-import`, `unused-variable`"
     );
   }
 }

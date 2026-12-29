@@ -12,6 +12,8 @@
 - The editor knows the library: completion, parameters and descriptions
 - Rust programs turn the library on with the `std` feature, one module at a time
   for those that reach files, commands or the clock
+- A warning, `hidden-module`, for a variable that is used as if it were the module
+  with the same name
 - `Package` and `Vm::package` add a module together with Rust functions that only
   it can see
 - `Scope::entries`, `file`, `items` and `map` read and build collections without

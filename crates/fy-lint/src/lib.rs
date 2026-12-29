@@ -8,7 +8,10 @@ use {
     Pattern, Referent, Symbol, SymbolKind,
   },
   fy_syntax::{Datum, DatumKind, Module, Span},
-  lint::{HiddenBuiltin, Lint, UnreachableCode, UnusedImport, UnusedVariable},
+  lint::{
+    HiddenBuiltin, HiddenModule, Lint, UnreachableCode, UnusedImport,
+    UnusedVariable,
+  },
   lint_context::LintContext,
   serde::Deserialize,
   std::{

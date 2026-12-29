@@ -65,6 +65,7 @@ Your own program can record too. [Recording](../embedding/recording.md) shows ho
 | `unused-import` | an import that nothing uses |
 | `unreachable-code` | an arm whose cases an earlier arm already takes, or code after something that always raises |
 | `hidden-builtin` | a definition at the top of a file that replaces a built-in function |
+| `hidden-module` | a field read from a variable that has the name of an import, such as `path.name` in `(fn (path) path.name)` |
 
 Start a name with `_` to say that you don't need it: `(fn (_key value) value)`. Labels and exported names are never reported, since other code may use them.
 
