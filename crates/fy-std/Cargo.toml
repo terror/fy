@@ -1,0 +1,25 @@
+[package]
+name = "fy-std"
+version = "0.3.0"
+description = "Standard library for the fy language"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fy-runtime = { version = "0.3.0", path = "../fy-runtime" }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+serde = "1.0.230"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+tempfile = "3.27.0"
+
+[features]
+default = ["fast-regex"]
+fast-regex = ["regex/perf", "regex/unicode"]

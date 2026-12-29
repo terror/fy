@@ -114,7 +114,7 @@ jobs:
     - uses: Swatinem/rust-cache@v2
 
     - name: Test
-      run: cargo test --all --features jit,live
+      run: cargo test --all --features jit,live,std
 
     - name: Test Interpreter
       run: cargo test --package fy-runtime

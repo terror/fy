@@ -658,6 +658,7 @@ version = "0.3.0"
 dependencies = [
  "fy-live",
  "fy-runtime",
+ "fy-std",
 ]
 
 [[package]]
@@ -681,7 +682,9 @@ dependencies = [
  "fy-live",
  "fy-lsp",
  "fy-runtime",
+ "fy-std",
  "fy-syntax",
+ "ignore",
  "indoc",
  "pretty_assertions",
  "rustyline",
@@ -760,6 +763,7 @@ dependencies = [
  "fy-compiler",
  "fy-lint",
  "fy-runtime",
+ "fy-std",
  "fy-syntax",
  "ignore",
  "lsp-server",
@@ -787,6 +791,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fy-std"
+version = "0.3.0"
+dependencies = [
+ "fy-runtime",
+ "pretty_assertions",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fy-syntax"
 version = "0.3.0"
 dependencies = [
@@ -801,6 +817,7 @@ name = "fy-wasm"
 version = "0.3.0"
 dependencies = [
  "fy-runtime",
+ "fy-std",
  "fy-syntax",
  "js-sys",
  "serde",
@@ -1229,6 +1246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1412,6 +1441,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

@@ -68,7 +68,7 @@ soak *args:
 
 [group: 'test']
 test:
-  cargo test --all --features jit,live
+  cargo test --all --features jit,live,std
   cargo test --package fy-runtime
 
 [group: 'test']

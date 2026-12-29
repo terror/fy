@@ -9,3 +9,9 @@ pub mod live {
   #[doc(inline)]
   pub use fy_live::*;
 }
+
+#[cfg(feature = "std")]
+pub mod library {
+  #[doc(inline)]
+  pub use fy_std::*;
+}
