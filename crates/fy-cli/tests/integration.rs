@@ -6,7 +6,7 @@ use {
     ffi::OsStr,
     fs::{self, File},
     io,
-    path::Path,
+    path::{MAIN_SEPARATOR, Path},
     process::{Command, Stdio},
     str, thread,
     time::Duration,
@@ -768,6 +768,10 @@ fn run_error() {
 
 #[test]
 fn tests() {
+  fn path(text: &str) -> String {
+    text.replace("foo/foo.fy", &format!("foo{MAIN_SEPARATOR}foo.fy"))
+  }
+
   let tempdir = TempDir::new().unwrap();
 
   fs::create_dir(tempdir.path().join("foo")).unwrap();
@@ -790,12 +794,12 @@ fn tests() {
       "},
     )
     .argument("test")
-    .stdout(indoc! {"
+    .stdout(&path(indoc! {"
       pass foo/foo.fy doubles
       fail foo/foo.fy adds
       1 passed, 1 failed
-    "})
-    .stderr(indoc! {"
+    "}))
+    .stderr(&path(indoc! {"
       error: expected 3, found 2
          ╭─[ foo/foo.fy:9:3 ]
          │
@@ -803,7 +807,7 @@ fn tests() {
          │   ────────┬────────  
          │           ╰────────── expected 3, found 2
       ───╯
-    "})
+    "}))
     .failure();
 }
 
