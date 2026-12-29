@@ -29,4 +29,5 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 
 - [Benchmarks](reference/benchmarks.md): How fast it is, next to Steel, Rhai and Lua.
 - [Built-in functions](reference/builtins.md): Everything that is there before you define anything.
-- [Tools](reference/tools.md): The REPL, recordings, the formatter, `fy check` and the language server.
+- [Library](reference/library.md): JSON, text, files, tests and more, ready to import.
+- [Tools](reference/tools.md): The REPL, recordings, the formatter, tests, `fy check` and the language server.

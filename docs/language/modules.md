@@ -26,4 +26,6 @@ Each file is a module. `export` lists the names other files may use.
 
 Paths start from the folder of the file you ran. Two files can't import each other in a circle.
 
+`(import fy/json)` loads a module from the [library](../reference/library.md), which has JSON, text, files, tests and more.
+
 `(import host/app)` is special. It names something your Rust program [lends](../embedding/lending.md).

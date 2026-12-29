@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A library to import from: `fy/array`, `fy/files`, `fy/json`, `fy/math`,
+  `fy/path`, `fy/process`, `fy/random`, `fy/regex`, `fy/set`, `fy/test`,
+  `fy/text` and `fy/time`
+- `fy test` runs the tests in your files
+- `fy program.fy foo bar` passes arguments to the program
+- The editor knows the library: completion, parameters and descriptions
+- Rust programs turn the library on with the `std` feature, one module at a time
+  for those that reach files, commands or the clock
+- `Package` and `Vm::package` add a module together with Rust functions that only
+  it can see
+- `Scope::entries`, `file`, `items` and `map` read and build collections without
+  converting what is in them, and `Error::new` makes an error from any message
+
+### Changed
+
+- `Entry::Module` also holds the names of the module's Rust functions
+
 ## [0.3.0](https://github.com/terror/fy/releases/tag/0.3.0) - 2026-12-28
 
 ### Added

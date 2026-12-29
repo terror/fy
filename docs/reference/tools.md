@@ -2,7 +2,7 @@
 
 ## Run
 
-`fy program.fy` runs a file. The program reads your input with `(read-line)`, so you can pipe text into it: `fy program.fy < input.txt`. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D. Ctrl-C stops code that takes too long.
+`fy program.fy` runs a file. The program reads your input with `(read-line)`, so you can pipe text into it: `fy program.fy < input.txt`. Anything after the file name is in `process.arguments` once you `(import fy/process)`. Write `--` before arguments that start with a dash. `fy` starts a REPL, where definitions stay until you leave with Ctrl-D. Ctrl-C stops code that takes too long.
 
 When a function fails in the REPL, it waits for you. Fix it and type `:retry`, or `:abort` to let the error go. `:help` lists the rest.
 
@@ -85,6 +85,18 @@ To turn a warning off in one place, say so in a `#;` comment before the code it 
 ```
 
 It covers the next expression and everything inside it, and wins over `--deny`.
+
+## Test
+
+`fy test` runs the tests in every file under the current folder that imports [`fy/test`](library.md#fytest), except in files that git ignores. Name files or folders to run only those.
+
+```text
+pass shapes.fy area of a square
+fail shapes.fy area of a circle
+1 passed, 1 failed
+```
+
+What went wrong is printed below each failure, with the line it is about. The command fails if a test does, so it works in CI. Every file starts fresh. Its imports are looked up in its own folder first, then in the folders around it, up to the one you named.
 
 ## Editor
 

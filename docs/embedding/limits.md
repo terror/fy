@@ -102,3 +102,58 @@ assert_eq!(red, "f00");
 # Ok(())
 # }
 ```
+
+A module can also bring Rust functions that only its own code can see. Put them in a `Package`:
+
+```rust
+use fy::{Package, Vm};
+
+# fn main() -> fy::Result {
+let mut vm = Vm::new();
+
+let source = "(export area) (define (area side) (multiply side side))";
+
+vm.package(
+  Package::new("shapes", source)
+    .function("multiply", |a: i64, b: i64| a * b),
+);
+
+let area = vm.scope(|scope| {
+  let value = scope.run("main", "(import shapes) (shapes.area 3)")?;
+
+  scope.extract::<i64>(value)
+})?;
+
+assert_eq!(area, 9);
+# Ok(())
+# }
+```
+
+## Library
+
+The [library](../reference/library.md) is behind the `std` feature, and nothing in it is there until you add it. `contained` gives you every module that only computes. Those that reach outside are separate, so you decide on each one.
+
+```rust
+use fy::{Vm, library};
+
+# fn main() -> fy::Result {
+let mut vm = Vm::new();
+
+for package in library::contained() {
+  vm.package(package);
+}
+
+vm.package(library::time());
+
+let text = vm.scope(|scope| {
+  let value = scope.run("main", "(import fy/json) (json.write [1 nil])")?;
+
+  scope.extract::<String>(value)
+})?;
+
+assert_eq!(text, "[1,null]");
+# Ok(())
+# }
+```
+
+`library::files()` lets a script read, change and remove any file your program can. `library::process(arguments)` lets it run any command.

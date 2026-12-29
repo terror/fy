@@ -35,6 +35,11 @@ const GROUPS = [
         text: 'Record a run and step backwards from a bug.',
       },
       {
+        name: 'Library',
+        page: 'reference/library',
+        text: 'JSON, text, files, tests and more, ready to import.',
+      },
+      {
         name: 'Tools',
         page: 'reference/tools',
         text: 'A REPL, a formatter with no options and a language server.',
