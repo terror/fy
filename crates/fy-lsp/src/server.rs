@@ -994,6 +994,36 @@ mod tests {
   }
 
   #[test]
+  fn library() {
+    let mut client = Client::new();
+
+    client.open("(import fy/json)\n(json.parse \"1\")");
+
+    let position = json!({
+      "position": { "character": 7, "line": 1 },
+      "textDocument": { "uri": "file:///foo.fy" },
+    });
+
+    assert_eq!(
+      client.result("textDocument/definition", &position),
+      json!(null)
+    );
+
+    assert_eq!(
+      client.result("textDocument/hover", &position),
+      json!({
+        "contents": {
+          "kind": "markdown",
+          "value": "```fy\n(parse text)\n```\n\nthe value that some JSON stands for",
+        },
+        "range": range((1, 6), (1, 11)),
+      })
+    );
+
+    client.finish();
+  }
+
+  #[test]
   fn modules() {
     let mut client = Client::new();
 

@@ -42,7 +42,9 @@ impl Workspace {
       .filter(|root| folder.starts_with(root))
       .max_by_key(|root| root.components().count());
 
-    let imports = functions::imports(module).collect::<Vec<&str>>();
+    let imports = functions::imports(module)
+      .filter(|import| !import.starts_with("fy/"))
+      .collect::<Vec<&str>>();
 
     folder
       .ancestors()
@@ -125,6 +127,16 @@ mod tests {
     );
     case(&[("a/b", "(export) (import c as: _c)"), ("c", "")], &[]);
     case(&[("a/b", "(export) (import c as: _c)"), ("a/c", "")], &[]);
+    case(
+      &[
+        (
+          "a/b",
+          "(export) (import fy/json) (import c as: _c) (json.parse 1) (json.foo)",
+        ),
+        ("a/c", ""),
+      ],
+      &["`fy/json` does not export `foo`"],
+    );
     case(
       &[
         ("a/b", "(export) (import c) c.x"),

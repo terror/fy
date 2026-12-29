@@ -14,6 +14,7 @@ workspace = true
 fy-bytecode = { version = "0.3.0", path = "../fy-bytecode" }
 fy-compiler = { version = "0.3.0", path = "../fy-compiler" }
 fy-lint = { version = "0.3.0", path = "../fy-lint" }
+fy-std = { version = "0.3.0", path = "../fy-std" }
 fy-syntax = { version = "0.3.0", path = "../fy-syntax" }
 ignore = "0.4.35"
 lsp-server = "0.10.0"

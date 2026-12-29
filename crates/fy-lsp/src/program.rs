@@ -458,12 +458,19 @@ impl Program {
     if let Referent::Symbol(symbol) = referent
       && let SymbolKind::Module { path } = &self.index.symbols[*symbol].kind
     {
-      return Some((&self.modules.get(path)?.path, Span::default()));
+      let path = self.modules.get(path)?.path.as_deref()?;
+
+      return Some((path, Span::default()));
     }
 
     let (file, symbol) = self.symbol(referent)?;
 
-    Some((file.map_or(path, |file| &file.path), symbol.definition))
+    let path = match file {
+      None => path,
+      Some(file) => file.path.as_deref()?,
+    };
+
+    Some((path, symbol.definition))
   }
 
   pub(crate) fn uses(&self, path: &Path, target: (&Path, Span)) -> Vec<Span> {

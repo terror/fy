@@ -30,7 +30,7 @@ use {
   std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs, io, iter,
+    fs, io, iter, mem,
     path::{Path, PathBuf},
     sync::Arc,
   },

@@ -5,6 +5,7 @@ pub(crate) struct Project<'a> {
   globals: usize,
   modules: BTreeMap<String, ModuleState>,
   names: Table<NameId, String>,
+  natives: BTreeSet<String>,
   origins: Vec<Origin>,
   structures: Table<StructureId, Structure>,
   workspace: &'a Workspace,
@@ -23,23 +24,28 @@ impl<'a> Project<'a> {
   }
 
   fn load(&mut self, module: &str) -> Result<ModuleFile, String> {
-    let missing = || format!("module `{module}` was not found");
+    let library = fy_std::all(Vec::new())
+      .into_iter()
+      .find(|package| package.name() == module);
 
-    let path =
-      functions::module_path(self.folder.as_ref().ok_or_else(missing)?, module);
+    let (natives, path, source) = match library {
+      None => {
+        let (path, source) = self.read(module)?;
 
-    let source =
-      self
-        .workspace
-        .read(&path)
-        .map_err(|error| match error.kind() {
-          io::ErrorKind::NotFound => missing(),
-          _ => format!("module `{module}` can't be read: {error}"),
-        })?;
+        (BTreeSet::new(), Some(path), source)
+      }
+      Some(package) => (
+        package.functions().map(Into::into).collect(),
+        None,
+        package.source().into(),
+      ),
+    };
 
     let data = Parse::new(&source)
       .module()
       .ok_or_else(|| format!("module `{module}` has errors"))?;
+
+    let outer = mem::replace(&mut self.natives, natives);
 
     let Analysis {
       failures,
@@ -47,6 +53,8 @@ impl<'a> Project<'a> {
       namespace,
       ..
     } = fy_compiler::analyze(&data, Origin::Module(module.into()), self);
+
+    self.natives = outer;
 
     Ok(ModuleFile {
       failure: failures.into_iter().next().map(|(_, failure)| failure),
@@ -67,6 +75,7 @@ impl<'a> Project<'a> {
       globals: 0,
       modules: BTreeMap::new(),
       names: iter::once("message".into()).collect(),
+      natives: BTreeSet::new(),
       origins: Vec::new(),
       structures: iter::once(Structure {
         constructor: None,
@@ -77,6 +86,24 @@ impl<'a> Project<'a> {
       .collect(),
       workspace,
     }
+  }
+
+  fn read(&self, module: &str) -> Result<(PathBuf, String), String> {
+    let missing = || format!("module `{module}` was not found");
+
+    let path =
+      functions::module_path(self.folder.as_ref().ok_or_else(missing)?, module);
+
+    let source =
+      self
+        .workspace
+        .read(&path)
+        .map_err(|error| match error.kind() {
+          io::ErrorKind::NotFound => missing(),
+          _ => format!("module `{module}` can't be read: {error}"),
+        })?;
+
+    Ok((path, source))
   }
 }
 
@@ -176,7 +203,9 @@ impl Environment for Project<'_> {
       return Some(Binding::Structure(StructureId::FIRST));
     }
 
-    self.is_builtin(name).then_some(Binding::Global {
+    let is_known = self.natives.contains(name) || self.is_builtin(name);
+
+    is_known.then_some(Binding::Global {
       assignable: false,
       index: GlobalId::FIRST,
     })
