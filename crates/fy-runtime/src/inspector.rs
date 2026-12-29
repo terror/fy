@@ -13,7 +13,10 @@ impl<'a> Inspector<'a> {
     iter::once(*frame)
       .chain(self.frames.iter().rev().copied())
       .filter(|frame| {
-        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
+        !self.store.prototypes[frame.prototype]
+          .script
+          .origin
+          .is_builtin()
       })
   }
 
@@ -23,7 +26,10 @@ impl<'a> Inspector<'a> {
     iter::once((innermost, frame))
       .chain(self.frames.iter().enumerate().rev())
       .filter(|(_, frame)| {
-        self.store.prototypes[frame.prototype].script.origin != Origin::Prelude
+        !self.store.prototypes[frame.prototype]
+          .script
+          .origin
+          .is_builtin()
       })
       .take(Self::MAX_SHOWN)
       .map(|(index, frame)| {

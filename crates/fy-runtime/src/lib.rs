@@ -91,8 +91,8 @@ pub use {
   from_value::FromValue, function::Function, functions::arguments,
   handle::Handle, host_type::HostType, interrupt::Interrupt,
   into_value::IntoValue, kind::Kind, method::Method, monitor::Monitor,
-  plain::Plain, present::Present, restart::Restart, root::Root, scope::Scope,
-  shape::Shape, variable::Variable, vm::Vm,
+  package::Package, plain::Plain, present::Present, restart::Restart,
+  root::Root, scope::Scope, shape::Shape, variable::Variable, vm::Vm,
 };
 
 type Loader = Rc<dyn Fn(&str) -> Result<String>>;
@@ -140,6 +140,7 @@ mod monitor;
 mod native;
 mod number;
 mod object;
+mod package;
 mod piece;
 mod place;
 mod plain;

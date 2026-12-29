@@ -959,6 +959,15 @@ impl Vm {
     Ok(value)
   }
 
+  pub(crate) fn host_function(&mut self, name: &str, native: Native) -> Value {
+    Value::function(self.store.functions.push((
+      name.into(),
+      Native::new(move |scope, arguments| {
+        scope.host(|scope| native.call(scope, arguments))
+      }),
+    )))
+  }
+
   pub fn input(&mut self, input: impl BufRead + 'static) {
     self.input = Box::new(input);
   }
@@ -1124,24 +1133,43 @@ impl Vm {
     self.tier.is_entry(frame)
   }
 
-  pub(crate) fn load(&mut self, module: &str) -> Result<String> {
+  pub(crate) fn load(&mut self, module: &str) -> Result<Package> {
     let undefined = || error::UndefinedModule { module }.build();
 
     match self.play()? {
       None => {}
-      Some(Entry::Module { name, source }) if name == module => {
-        return source.ok_or_else(undefined);
+      Some(Entry::Module {
+        functions,
+        name,
+        source,
+      }) if name == module => {
+        let package = Package::new(module, &source.ok_or_else(undefined)?);
+
+        return Ok(functions.iter().fold(package, |package, name| {
+          package.raw_function(name, |_, _| Err(error::Unavailable.build()))
+        }));
       }
       Some(_) => return Err(error::Diverged.build()),
     }
 
-    let loader = self.modules.loader.clone().ok_or_else(undefined)?;
+    let result = if let Some(package) = self.modules.packages.get(module) {
+      Ok(package.clone())
+    } else {
+      let loader = self.modules.loader.clone().ok_or_else(undefined)?;
 
-    let result = loader(module).map_err(|error| self.store.adopt(error));
+      loader(module)
+        .map(|source| Package::new(module, &source))
+        .map_err(|error| self.store.adopt(error))
+    };
 
     self.tape.record(|| Entry::Module {
+      functions: result
+        .iter()
+        .flat_map(Package::functions)
+        .map(Into::into)
+        .collect(),
       name: module.into(),
-      source: result.as_ref().ok().cloned(),
+      source: result.as_ref().ok().map(|package| package.source().into()),
     })?;
 
     result
@@ -1319,6 +1347,10 @@ impl Vm {
     self.output = Box::new(output);
   }
 
+  pub fn package(&mut self, package: Package) {
+    self.modules.packages.insert(package.name().into(), package);
+  }
+
   fn pause(
     &mut self,
     error: &Error,
@@ -1472,12 +1504,7 @@ impl Vm {
   ) -> Result {
     self.define(name, Value::function(self.store.functions.next()))?;
 
-    self.store.functions.push((
-      name.into(),
-      Native::new(move |scope, arguments| {
-        scope.host(|scope| function(scope, arguments))
-      }),
-    ));
+    self.host_function(name, Native::new(function));
 
     self.tape.record(|| Entry::Function(name.into()))
   }
@@ -1880,7 +1907,7 @@ impl Vm {
       return Ok(());
     };
 
-    if prototype.script.origin == Origin::Prelude
+    if prototype.script.origin.is_builtin()
       || !tracer.advance(
         self.frames.len(),
         frame.prototype,
@@ -3763,6 +3790,51 @@ bar
   }
 
   #[cfg(feature = "jit")]
+  #[cfg_attr(miri, ignore)]
+  #[test]
+  fn packages() {
+    #[track_caller]
+    fn case(package: Package, source: &str, expected: Result<&str, &str>) {
+      let (entries, result) = record(source, |vm| vm.package(package));
+
+      assert_eq!(
+        result.as_ref().map(String::as_str).map_err(String::as_str),
+        expected
+          .map_err(|message| message.replace('~', "`"))
+          .as_deref()
+          .map_err(String::as_str)
+      );
+
+      assert_eq!(replay(&entries, None).0, result.map(|_| ()));
+    }
+
+    let package = || {
+      Package::new(
+        "foo",
+        "(define (bar x) (baz [x])) (define bob 1) (export bar bob)",
+      )
+      .function("baz", |list: Vec<i64>| list.len())
+    };
+
+    case(package(), "(import foo) [(foo.bar 5) foo.bob]", Ok("[1 1]"));
+    case(
+      package(),
+      "(import foo) foo.baz",
+      Err("foo:1:14: ~foo~ does not export ~baz~"),
+    );
+    case(package(), "baz", Err("foo:1:1: ~baz~ is not defined"));
+    case(
+      package(),
+      "(import foo) (foo.bar nil)",
+      Err("foo.fy:1:17: expected integer, found nil"),
+    );
+    case(
+      Package::new("fy/foo", "(define (bar x) (+ x 1)) (export bar)"),
+      "(import fy/foo) (foo.bar nil)",
+      Err("foo:1:17: expected number, found nil"),
+    );
+  }
+
   #[cfg_attr(miri, ignore)]
   #[test]
   fn panics_unwind() {

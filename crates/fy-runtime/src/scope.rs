@@ -161,6 +161,22 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     })
   }
 
+  pub fn entries(
+    &mut self,
+    map: Handle,
+  ) -> Result<Vec<(Handle<'scope>, Handle<'scope>)>> {
+    let entries = self.vm.store.map_entries(self.resolve(map))?.into_owned();
+
+    Ok(
+      entries
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[key, value]| (self.push(*key), self.push(*value)))
+        .collect(),
+    )
+  }
+
   pub fn escape(
     &mut self,
     f: impl for<'inner> FnOnce(&mut Scope<'inner, '_>) -> Result<Handle<'inner>>,
@@ -240,6 +256,17 @@ impl<'scope, 'env> Scope<'scope, 'env> {
 
   pub fn extract<T: FromValue>(&mut self, handle: Handle) -> Result<T> {
     T::from_value(handle, self)
+  }
+
+  pub fn file(&self, function: Handle) -> Option<&str> {
+    let address = self.resolve(function).as_object()?;
+
+    let Object::Closure { prototype, .. } = self.vm.store.heap.get(address)
+    else {
+      return None;
+    };
+
+    Some(&self.vm.store.prototypes[prototype].script.name)
   }
 
   pub fn first(&mut self, list: Handle) -> Result<Handle<'scope>> {
@@ -392,6 +419,12 @@ impl<'scope, 'env> Scope<'scope, 'env> {
     Ok(matches!(class.member(name)?, Member::Method(_)))
   }
 
+  pub fn items(&mut self, list: Handle) -> Result<Vec<Handle<'scope>>> {
+    let items = self.vm.store.items(self.resolve(list))?;
+
+    Ok(items.into_iter().map(|item| self.push(item)).collect())
+  }
+
   pub(crate) fn join(
     &self,
     handles: &[Handle],
@@ -503,6 +536,31 @@ impl<'scope, 'env> Scope<'scope, 'env> {
       loan,
       projections,
     })
+  }
+
+  pub fn map(
+    &mut self,
+    entries: &[(Handle, Handle)],
+  ) -> Result<Handle<'scope>> {
+    self.vm.store.reserve(Store::MAP_WORDS)?;
+
+    let map = self.vm.store.allocate_map(&[])?;
+
+    let map = self.push(map);
+
+    for (key, value) in entries {
+      self.vm.store.reserve(Store::MAP_WORDS)?;
+
+      let value = self.vm.store.map_put(
+        self.resolve(map),
+        self.resolve(*key),
+        self.resolve(*value),
+      )?;
+
+      self.replace(map, value);
+    }
+
+    Ok(map)
   }
 
   pub(crate) fn pair(&self, list: Handle) -> Result<Option<(Value, Value)>> {
@@ -936,6 +994,61 @@ mod tests {
     case(i64::MAX, "integer");
     case(true, "boolean");
     case(vec![0], "list");
+  }
+
+  #[cfg_attr(miri, ignore)]
+  #[test]
+  fn files() {
+    Vm::new().scope(|scope| {
+      let foo = scope.run("bar", "(fn () 1)").unwrap();
+
+      assert_eq!(scope.file(foo), Some("bar"));
+
+      let foo = scope.value(1).unwrap();
+
+      assert_eq!(scope.file(foo), None);
+    });
+  }
+
+  #[test]
+  fn collections() {
+    Vm::stress().scope(|scope| {
+      let entries = (0..100)
+        .map(|i| (scope.value(i % 90).unwrap(), scope.value(i).unwrap()))
+        .collect::<Vec<(Handle, Handle)>>();
+
+      let map = scope.map(&entries).unwrap();
+
+      let entries = scope
+        .entries(map)
+        .unwrap()
+        .into_iter()
+        .map(|(key, value)| {
+          (
+            scope.extract::<i32>(key).unwrap(),
+            scope.extract::<i32>(value).unwrap(),
+          )
+        })
+        .collect::<Vec<(i32, i32)>>();
+
+      assert_eq!(
+        entries,
+        (0..90)
+          .map(|i| (i, if i < 10 { i + 90 } else { i }))
+          .collect::<Vec<(i32, i32)>>()
+      );
+
+      let list = scope.value(vec![1, 2]).unwrap();
+
+      let items = scope
+        .items(list)
+        .unwrap()
+        .into_iter()
+        .map(|item| scope.extract::<i32>(item).unwrap())
+        .collect::<Vec<i32>>();
+
+      assert_eq!(items, [1, 2]);
+    });
   }
 
   #[test]

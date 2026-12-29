@@ -19,6 +19,8 @@ pub enum Entry {
   },
   Loans(Vec<(String, usize)>),
   Module {
+    #[cfg_attr(feature = "serde", serde(default))]
+    functions: Vec<String>,
     name: String,
     source: Option<String>,
   },

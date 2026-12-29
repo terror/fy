@@ -290,6 +290,13 @@ impl Error {
     )
   }
 
+  pub fn new(message: impl Display) -> Self {
+    error::Host {
+      message: message.to_string(),
+    }
+    .build()
+  }
+
   pub fn undefined_module(module: &str) -> Self {
     error::UndefinedModule { module }.build()
   }

@@ -46,18 +46,40 @@ impl Environment for Vm {
       None => {}
     }
 
-    let source = self.load(module)?;
+    let package = self.load(module)?;
 
     self
       .modules
       .states
       .insert(module.into(), ModuleState::Loading);
 
+    let bindings = package
+      .functions
+      .iter()
+      .map(|(name, native)| {
+        let value = self.host_function(name, native.clone());
+
+        let index = self.global(name);
+
+        self.store.globals[index] = value;
+
+        let binding = Binding::Global {
+          assignable: false,
+          index,
+        };
+
+        (name.as_str().into(), binding)
+      })
+      .collect();
+
     let result = self
       .compile(
         &format!("{module}.fy"),
-        &source,
-        Namespace::default(),
+        package.source(),
+        Namespace {
+          bindings,
+          ..Namespace::default()
+        },
         Origin::Module(module.into()),
         &[],
       )

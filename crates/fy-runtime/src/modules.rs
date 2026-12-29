@@ -5,6 +5,7 @@ pub(crate) struct Modules {
   pub(crate) definitions: BTreeMap<GlobalId, (Rc<Script>, Definition)>,
   pub(crate) loader: Option<Loader>,
   pub(crate) main: Namespace,
+  pub(crate) packages: BTreeMap<String, Package>,
   pub(crate) states: BTreeMap<String, ModuleState>,
 }
 
