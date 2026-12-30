@@ -113,6 +113,13 @@ mod tests {
       );
     }
 
+    case(
+      &[(
+        "a",
+        "(import fy/test only: [test]) (test \"b\" 1) (add-test 1)",
+      )],
+      &["`add-test` is not defined"],
+    );
     case(&[("bar", "(import bar) bar.x")], &["`bar` imports itself"]);
     case(
       &[("bar", "(import baz) baz.x"), ("baz", "(import bar)")],

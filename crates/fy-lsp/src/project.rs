@@ -50,11 +50,20 @@ impl<'a> Project<'a> {
     let Analysis {
       failures,
       index,
-      namespace,
+      mut namespace,
       ..
     } = fy_compiler::analyze(&data, Origin::Module(module.into()), self);
 
-    self.natives = outer;
+    let natives = mem::replace(&mut self.natives, outer);
+
+    namespace.bindings.extend(natives.iter().map(|name| {
+      let binding = Binding::Global {
+        assignable: false,
+        index: GlobalId::FIRST,
+      };
+
+      (name.as_str().into(), binding)
+    }));
 
     Ok(ModuleFile {
       failure: failures.into_iter().next().map(|(_, failure)| failure),
