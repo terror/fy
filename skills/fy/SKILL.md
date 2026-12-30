@@ -9,7 +9,7 @@ fy is a small lisp that lives inside Rust programs. It looks like Scheme or
 Clojure and isn't either one, so don't write it from memory of those. Read
 [Write this](#write-this) before your first line.
 
-It is pre-alpha and changes often. This skill describes 0.5.0. If
+It is pre-alpha and changes often. This skill describes 0.6.0. If
 `fy --version` says something newer, believe `fy check` and the
 [documentation](https://terror.github.io/fy/docs/) over this page.
 
@@ -230,7 +230,7 @@ The library is imported the same way: `fy/array`, `fy/files`, `fy/json`,
 [Library](https://raw.githubusercontent.com/terror/fy/master/docs/reference/library.md)
 page before you write a helper, since it may be there already.
 
-Versions after 0.5.0 also have packages. `fy add <git address>` puts one in
+Code from others comes in packages. `fy add <git address>` puts one in
 `packages.fy`, and `fy install` fetches those listed there. Ask before you add
 one, since its code can do whatever the program can. See
 [Packages](https://raw.githubusercontent.com/terror/fy/master/docs/language/packages.md).

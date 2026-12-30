@@ -1,6 +1,6 @@
 [package]
 name = "fy-lsp"
-version = "0.5.0"
+version = "0.6.0"
 description = "Language server for the fy language"
 authors.workspace = true
 edition.workspace = true
@@ -11,11 +11,11 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-fy-bytecode = { version = "0.5.0", path = "../fy-bytecode" }
-fy-compiler = { version = "0.5.0", path = "../fy-compiler" }
-fy-lint = { version = "0.5.0", path = "../fy-lint" }
-fy-std = { version = "0.5.0", path = "../fy-std" }
-fy-syntax = { version = "0.5.0", path = "../fy-syntax" }
+fy-bytecode = { version = "0.6.0", path = "../fy-bytecode" }
+fy-compiler = { version = "0.6.0", path = "../fy-compiler" }
+fy-lint = { version = "0.6.0", path = "../fy-lint" }
+fy-std = { version = "0.6.0", path = "../fy-std" }
+fy-syntax = { version = "0.6.0", path = "../fy-syntax" }
 ignore = "0.4.35"
 lsp-server = "0.10.0"
 lsp-types = "0.97.0"
