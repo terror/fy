@@ -171,12 +171,14 @@ fn clear_and_sleep() {
 
 #[test]
 fn documentation_runs() {
-  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+  let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 
-  let pages = ["start", "language", "reference"]
+  let pages = ["docs/start", "docs/language", "docs/reference"]
     .iter()
     .flat_map(|directory| fs::read_dir(root.join(directory)).unwrap())
-    .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap());
+    .map(|entry| entry.unwrap().path())
+    .chain([root.join("skills/fy/SKILL.md")])
+    .map(|path| fs::read_to_string(path).unwrap());
 
   for page in pages {
     let page = page.replace("\r\n", "\n");

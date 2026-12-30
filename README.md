@@ -58,3 +58,12 @@ Otherwise, see below for the complete package list:
 
 Pre-built binaries for Linux, MacOS, and Windows can be found on
 [the releases page](https://github.com/terror/fy/releases).
+
+### Coding agents
+
+Give your agent this, and it learns fy from the [skill](skills/fy/SKILL.md) in
+this repository:
+
+```text
+Set up fy from https://github.com/terror/fy and read its skill, skills/fy/SKILL.md.
+```

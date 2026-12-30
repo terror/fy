@@ -6,6 +6,7 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 
 - [A quick tour](start/tour.md): The whole language in ten minutes.
 - [Install](start/install.md): Get the `fy` command and run a file.
+- [Work with an agent](start/agents.md): Teach your coding agent to write fy.
 
 ## Language
 

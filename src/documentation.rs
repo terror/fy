@@ -6,4 +6,5 @@
   feature = "live",
   doc = include_str!("../docs/embedding/recording.md")
 )]
+#[doc = include_str!("../skills/fy/references/embedding.md")]
 pub struct Documentation;

@@ -7,6 +7,7 @@
 - `fy fmt` and `fy check` take folders
 - `fy check --define foo,bar` names functions that your Rust program adds, so
   that using them isn't an error
+- A skill in `skills/fy` teaches coding agents to write fy
 
 ## [0.4.0](https://github.com/terror/fy/releases/tag/0.4.0) - 2026-12-29
 
