@@ -1,6 +1,6 @@
 [package]
 name = "fy-std"
-version = "0.3.0"
+version = "0.4.0"
 description = "Standard library for the fy language"
 authors.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-fy-runtime = { version = "0.3.0", path = "../fy-runtime" }
+fy-runtime = { version = "0.4.0", path = "../fy-runtime" }
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 serde = "1.0.230"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
