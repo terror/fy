@@ -833,6 +833,7 @@ impl<'a> Compiler<'a> {
       Instruction::Access(_)
       | Instruction::IsList
       | Instruction::IsMap
+      | Instruction::IsRecord
       | Instruction::Test(_) => {
         let value = self.pop();
         let result = self.call_leaf(&[value], false);

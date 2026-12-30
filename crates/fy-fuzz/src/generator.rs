@@ -936,11 +936,17 @@ impl<'a, 'b> Generator<'a, 'b> {
 
         let x = self.pattern(Kind::Integer, depth, names);
 
-        if self.choose(2) == 0 {
-          format!("(Point {x})")
-        } else {
-          let y = self.pattern(Kind::Integer, depth, names);
-          format!("(Point {x} y: {y})")
+        match self.choose(5) {
+          0 | 1 => format!("(Point {x})"),
+          2 => format!("{{x: {x}}}"),
+          3 => {
+            let y = self.pattern(Kind::Integer, depth, names);
+            format!("{{y: {x} x: {y}}}")
+          }
+          _ => {
+            let y = self.pattern(Kind::Integer, depth, names);
+            format!("(Point {x} y: {y})")
+          }
         }
       }
       Kind::String => self

@@ -44,6 +44,7 @@ impl From<Instruction> for Flow {
       | Instruction::Intrinsic { .. }
       | Instruction::IsList
       | Instruction::IsMap
+      | Instruction::IsRecord
       | Instruction::Iterate(_)
       | Instruction::JumpUnless { .. }
       | Instruction::JumpUnlessBinary { .. }

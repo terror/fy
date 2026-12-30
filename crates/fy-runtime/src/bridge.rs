@@ -76,6 +76,9 @@ impl Bridge<'_> {
       Instruction::IsMap => {
         Some(Value::boolean(self.vm.store.kind(left) == Kind::Map))
       }
+      Instruction::IsRecord => {
+        Some(Value::boolean(self.vm.store.is_record(left)))
+      }
       Instruction::List(count) => {
         if self.vm.store.heap.is_full(count * Header::Pair.size()) {
           return None;

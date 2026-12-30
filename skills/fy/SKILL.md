@@ -189,8 +189,8 @@ Loops, state and errors:
 - **`first` and `rest` fail on an empty list.** Match on `[]` instead.
 - **Only `false` and `nil` count as false.** `0`, `""` and `[]` are true.
 - **`/` gives a float**, so `(/ 6 2)` is `3.0`. Use `div` and `mod` to stay whole.
-- **Structs start with a capital** and match with `(Point x y)` or `(Point x: a)`,
-  not with `{x: y:}`, which is for maps.
+- **Structs start with a capital** and match with `(Point x y)` or `(Point x: a)`.
+  Up to 0.4.0, `{x: y:}` only fits maps. Later versions let it fit structs too.
 - **An arm holds one expression.** Wrap several in `(begin ...)`.
 - **Top-level code runs from top to bottom.** Functions may call ones defined
   further down, but a value must be defined before the line that uses it runs.

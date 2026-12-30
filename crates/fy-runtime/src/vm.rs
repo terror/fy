@@ -429,9 +429,9 @@ impl Vm {
           }
           Instruction::Find(target) => {
             let key = self.store.pop();
-            let map = self.store.pop();
+            let record = self.store.pop();
 
-            match self.store.map_get(map, key)? {
+            match self.store.record_get(record, key)? {
               Some(value) => self.store.roots.push(value),
               None => position = target,
             }
@@ -506,6 +506,11 @@ impl Vm {
             let value = self.store.pop();
             let map = self.store.kind(value) == Kind::Map;
             self.store.roots.push(Value::boolean(map));
+          }
+          Instruction::IsRecord => {
+            let value = self.store.pop();
+            let record = self.store.is_record(value);
+            self.store.roots.push(Value::boolean(record));
           }
           Instruction::Iterate(target) => {
             let list = self.store.pop();
@@ -3869,6 +3874,11 @@ bar
     matches("[1 2]", "[a & b] => b", "[2]");
     matches("1", "[& a] => a", "0");
     matches("{a: 1 b: 2}", "{c:} => c {a: & r} => [a r]", "[1 {b: 2}]");
+    matches("(Foo 1)", "{a: b:} => [a b]", "[1 2]");
+    matches("(Foo 1)", "{a: 2} => 1 {c:} => 2 {1: _} => 3", "0");
+    matches("(Foo 1)", "{a: & _} => 1 {} => 2", "2");
+    matches("Bar", "{a:} => 1 {& _} => 2 {} => 3", "3");
+    matches("Foo", "{} => 1", "0");
     matches("(Foo 1)", "(Foo x) => x", "1");
     matches("(Foo 1 b: 3)", "(Foo b: 2) => 1 (Foo b:) => b", "3");
     matches("(Foo b: 3 a: 4)", "(Foo x b: y) => [x y]", "[4 3]");

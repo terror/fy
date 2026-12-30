@@ -93,17 +93,17 @@ impl UnreachableCode {
       (
         Pattern::Map { entries, rest },
         Pattern::Map {
-          entries: others, ..
+          entries: others,
+          rest: other,
         },
       ) => {
-        rest
-          .as_ref()
-          .is_none_or(|rest| Self::covers(rest, &Pattern::Any))
-          && entries.iter().all(|(key, pattern)| {
-            others.iter().any(|(other_key, other)| {
-              key == other_key && Self::covers(pattern, other)
-            })
+        rest.as_ref().is_none_or(|rest| {
+          other.is_some() && Self::covers(rest, &Pattern::Any)
+        }) && entries.iter().all(|(key, pattern)| {
+          others.iter().any(|(other_key, other)| {
+            key == other_key && Self::covers(pattern, other)
           })
+        })
       }
       (
         Pattern::Constant(_)
@@ -179,6 +179,7 @@ mod tests {
     case("[_]", "[1]", &UNREACHABLE);
     case("[_ & _]", "[1 1]", &UNREACHABLE);
     case("{foo: _}", "{foo: 1 bar: 1}", &UNREACHABLE);
+    case("{foo: _ & _}", "{foo: 1 & _}", &UNREACHABLE);
     case("(Foo foo: _)", "(Foo bar: 1)", &UNREACHABLE);
     case("(Foo foo: 1)", "(Foo 1 1)", &UNREACHABLE);
 
@@ -193,6 +194,7 @@ mod tests {
     case("[_ & [_]]", "[1]", &[]);
     case("{foo: _}", "{bar: _}", &[]);
     case("{foo: 0}", "{foo: 1}", &[]);
+    case("{foo: _ & _}", "{foo: _}", &[]);
     case("(Foo foo: 1)", "(Foo bar: 1)", &[]);
     case("(Foo foo: _)", "(Bar foo: _)", &[]);
   }

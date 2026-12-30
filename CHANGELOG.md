@@ -9,6 +9,11 @@
   that using them isn't an error
 - A skill in `skills/fy` teaches coding agents to write fy
 
+### Changed
+
+- A map pattern without `&`, such as `{x: y:}`, also fits a struct that has those
+  fields, so a `match` may now choose an earlier arm for one
+
 ## [0.4.0](https://github.com/terror/fy/releases/tag/0.4.0) - 2026-12-29
 
 ### Added

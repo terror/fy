@@ -30,6 +30,24 @@ something else
 - **Maps** may have more keys than the pattern asks for.
 - **Structs** can be matched by position or by label.
 
+A map pattern also fits any struct that has those fields, whatever the struct is called.
+
+```fy
+(struct Circle x y radius)
+(struct Label x y text)
+
+(define (place {x: y:})
+  "{x},{y}")
+
+(print (map [(Circle 1 2 9) (Label 3 4 "hi") {x: 5 y: 6}] place))
+```
+
+```output
+["1,2" "3,4" "5,6"]
+```
+
+With `&`, as in `{x: & others}`, only a map fits, because the others are given to you as a map.
+
 ## Choices and conditions
 
 `or` accepts any of several patterns. `when` adds a test.

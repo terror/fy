@@ -36,6 +36,7 @@ pub enum Instruction {
   Invoke(CallId),
   IsList,
   IsMap,
+  IsRecord,
   Iterate(Address),
   Jump(Address),
   JumpUnless {

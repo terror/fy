@@ -183,6 +183,7 @@ impl<'a> Verifier<'a> {
       | Instruction::Field(_)
       | Instruction::IsList
       | Instruction::IsMap
+      | Instruction::IsRecord
       | Instruction::Test(_)
       | Instruction::Unbox(_) => self.replace(1)?,
       Instruction::AssignField(_) => self.pop(2)?,

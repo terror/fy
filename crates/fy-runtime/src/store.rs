@@ -798,6 +798,10 @@ impl Store {
     }
   }
 
+  pub(crate) fn is_record(&self, value: Value) -> bool {
+    matches!(self.kind(value), Kind::Map | Kind::Struct)
+  }
+
   pub(crate) fn items(&self, list: Value) -> Result<Vec<Value>> {
     let mut items = Vec::new();
 
@@ -1344,6 +1348,34 @@ impl Store {
     } else {
       value
     }
+  }
+
+  pub(crate) fn record_get(
+    &self,
+    record: Value,
+    key: Value,
+  ) -> Result<Option<Value>> {
+    if self.kind(record) != Kind::Struct {
+      return self.map_get(record, key);
+    }
+
+    let (Some(address), Some(name)) =
+      (record.as_object(), self.string_value(key))
+    else {
+      return Ok(None);
+    };
+
+    let Object::Instance { fields, structure } = self.heap.get(address) else {
+      unreachable!("a struct with fields is an instance");
+    };
+
+    Ok(
+      self.structures[structure]
+        .fields
+        .iter()
+        .position(|field| self.name(*field) == name)
+        .map(|index| fields[index]),
+    )
   }
 
   fn remove_node(

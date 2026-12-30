@@ -1376,6 +1376,20 @@ impl Interpreter {
           None => true,
         }
       }
+      (DatumKind::Map(patterns), Value::Instance(structure, fields)) => {
+        let is_open = patterns
+          .iter()
+          .any(|item| matches!(item.kind, DatumKind::Spread(_)));
+
+        let entries = structure
+          .fields
+          .iter()
+          .map(|name| Value::String(name.clone()))
+          .zip(fields.iter().cloned())
+          .collect::<Vec<(Value, Value)>>();
+
+        !is_open && self.pattern(pattern, &Value::Map(entries), frame)?
+      }
       (DatumKind::Map(patterns), Value::Map(entries)) => {
         let mut others = entries.clone();
 

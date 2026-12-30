@@ -1206,7 +1206,11 @@ impl<'a, E: Environment> Generator<'a, E> {
     failures: &mut Vec<Jump>,
   ) {
     self.emit(Instruction::Load(slot));
-    self.emit(Instruction::IsMap);
+    self.emit(if rest.is_some() {
+      Instruction::IsMap
+    } else {
+      Instruction::IsRecord
+    });
     failures.push(self.jump_unless(Operand::Stack, true));
 
     let mut keys = Vec::new();
