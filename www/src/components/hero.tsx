@@ -8,6 +8,7 @@ import { Editor } from './editor';
 import { Nav } from './nav';
 import { Output } from './output';
 import { Panel } from './panel';
+import { Start } from './start';
 
 export function Hero() {
   const ready = useWasm();
@@ -39,6 +40,7 @@ export function Hero() {
               Playground
             </a>
           </div>
+          <Start />
           <p className='text-haze mt-8 max-w-[46ch] text-[15px] leading-[1.6]'>
             fy is pre-alpha software. Expect breaking changes, and don’t use it
             in production yet.
