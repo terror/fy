@@ -4,17 +4,32 @@ use super::*;
 pub(crate) struct Check {
   #[arg(help = "Allow <LINT>", long = "allow", value_name = "LINT")]
   allow: Vec<LintName>,
+  #[arg(
+    help = "Assume that the program defines <NAME>",
+    long = "define",
+    value_delimiter = ',',
+    value_name = "NAME"
+  )]
+  define: Vec<String>,
   #[arg(help = "Deny <LINT>", long = "deny", value_name = "LINT")]
   deny: Vec<LintName>,
-  #[arg(help = "Check <PATH>", required = true, value_name = "PATH")]
+  #[arg(
+    help = "Check <PATH>, a file or a folder",
+    required = true,
+    value_name = "PATH"
+  )]
   paths: Vec<Utf8PathBuf>,
 }
 
 impl Check {
-  fn check(path: &Utf8Path, levels: &Levels) -> Result<bool> {
+  fn check(
+    path: &Utf8Path,
+    levels: &Levels,
+    defined: &[String],
+  ) -> Result<bool> {
     let source = filesystem::read_to_string(path)?;
 
-    let diagnostics = fy_lsp::check(path.as_str(), &source, levels);
+    let diagnostics = fy_lsp::check(path.as_str(), &source, levels, defined);
 
     for diagnostic in &diagnostics {
       io::stderr()
@@ -40,12 +55,19 @@ impl Check {
     let failures = self
       .paths
       .iter()
-      .filter(|path| match Self::check(path, &levels) {
-        Ok(ok) => !ok,
+      .flat_map(|path| match filesystem::scripts(path) {
+        Err(error) => vec![Err(error)],
+        Ok(files) => files
+          .iter()
+          .map(|file| Self::check(file, &levels, &self.define))
+          .collect(),
+      })
+      .filter(|result| match result {
         Err(error) => {
-          print_error(&error);
+          print_error(error);
           true
         }
+        Ok(ok) => !ok,
       })
       .count();
 

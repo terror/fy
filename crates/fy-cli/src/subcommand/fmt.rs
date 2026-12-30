@@ -4,7 +4,11 @@ use super::*;
 pub(crate) struct Fmt {
   #[arg(help = "Exit with an error if any file is not formatted", long)]
   check: bool,
-  #[arg(help = "Format <PATH>", required = true, value_name = "PATH")]
+  #[arg(
+    help = "Format <PATH>, a file or a folder",
+    required = true,
+    value_name = "PATH"
+  )]
   paths: Vec<Utf8PathBuf>,
 }
 
@@ -31,7 +35,11 @@ impl Fmt {
     let failures = self
       .paths
       .iter()
-      .filter_map(|path| self.format(path).err())
+      .flat_map(|path| match filesystem::scripts(path) {
+        Err(error) => vec![Err(error)],
+        Ok(files) => files.iter().map(|file| self.format(file)).collect(),
+      })
+      .filter_map(Result::err)
       .inspect(print_error)
       .count();
 

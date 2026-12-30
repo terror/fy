@@ -12,31 +12,19 @@ pub(crate) struct Test {
 
 impl Test {
   fn files(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
-    if !path.is_dir() {
-      return Ok(vec![path.into()]);
-    }
+    filesystem::scripts(path)?
+      .into_iter()
+      .filter_map(|file| {
+        if path.is_file() {
+          return Some(Ok(file));
+        }
 
-    let mut files = Vec::new();
-
-    for entry in ignore::WalkBuilder::new(path)
-      .sort_by_file_path(Path::cmp)
-      .build()
-    {
-      let entry = entry.context(error::Walk { path })?;
-
-      let Some(file) = Utf8Path::from_path(entry.path()) else {
-        continue;
-      };
-
-      if file.extension() == Some("fy")
-        && file.is_file()
-        && Self::has_tests(file)?
-      {
-        files.push(file.strip_prefix(".").unwrap_or(file).into());
-      }
-    }
-
-    Ok(files)
+        match Self::has_tests(&file) {
+          Err(error) => Some(Err(error)),
+          Ok(has_tests) => has_tests.then_some(Ok(file)),
+        }
+      })
+      .collect()
   }
 
   fn has_tests(path: &Utf8Path) -> Result<bool> {

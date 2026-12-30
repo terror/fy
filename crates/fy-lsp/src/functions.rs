@@ -1,6 +1,11 @@
 use super::*;
 
-pub fn check(path: &str, source: &str, levels: &Levels) -> Vec<Diagnostic> {
+pub fn check(
+  path: &str,
+  source: &str,
+  levels: &Levels,
+  defined: &[String],
+) -> Vec<Diagnostic> {
   let module = match fy_syntax::parse(path, source) {
     Ok(module) => module,
     Err(diagnostics) => return diagnostics,
@@ -19,12 +24,21 @@ pub fn check(path: &str, source: &str, levels: &Levels) -> Vec<Diagnostic> {
     .problems()
     .filter_map(|problem| {
       let severity = match problem.kind {
-        ProblemKind::Error | ProblemKind::Undefined => Severity::Error,
+        ProblemKind::Error => Severity::Error,
         ProblemKind::Lint { name, .. } => match levels.get(name) {
           Level::Error => Severity::Error,
           Level::Off => return None,
           Level::Warning => Severity::Warning,
         },
+        ProblemKind::Undefined => {
+          let name = &source[problem.span.start..problem.span.end];
+
+          if defined.iter().any(|defined| defined == name) {
+            return None;
+          }
+
+          Severity::Error
+        }
       };
 
       let diagnostic =
@@ -179,7 +193,8 @@ mod tests {
         .map(|(name, level)| ((*name).into(), *level))
         .collect::<Levels>();
 
-      let diagnostics = super::check("foo.fy", source, &levels);
+      let diagnostics =
+        super::check("foo.fy", source, &levels, &["bar".into()]);
 
       let actual = diagnostics
         .iter()
@@ -205,6 +220,7 @@ mod tests {
       &[(Severity::Error, "`foo` is never used")],
     );
     case("(foo)", &[], &[(Severity::Error, "`foo` is not defined")]);
+    case("(bar)", &[], &[]);
     case("(print 1)", &[], &[]);
     case("(foo", &[], &[(Severity::Error, "`(` is never closed")]);
   }

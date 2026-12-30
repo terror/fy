@@ -25,6 +25,31 @@ fn replace(path: &Utf8Path, contents: &str) -> io::Result<()> {
   Ok(())
 }
 
+pub(crate) fn scripts(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
+  if !path.is_dir() {
+    return Ok(vec![path.into()]);
+  }
+
+  let mut files = Vec::new();
+
+  for entry in ignore::WalkBuilder::new(path)
+    .sort_by_file_path(Path::cmp)
+    .build()
+  {
+    let entry = entry.context(error::Walk { path })?;
+
+    let Some(file) = Utf8Path::from_path(entry.path()) else {
+      continue;
+    };
+
+    if file.extension() == Some("fy") && file.is_file() {
+      files.push(file.strip_prefix(".").unwrap_or(file).into());
+    }
+  }
+
+  Ok(files)
+}
+
 pub(crate) fn write(path: &Utf8Path, contents: &str) -> Result {
   replace(path, contents).context(error::FilesystemWrite {
     path: path.as_str(),

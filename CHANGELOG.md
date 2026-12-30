@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `fy fmt` and `fy check` take folders
+- `fy check --define foo,bar` names functions that your Rust program adds, so
+  that using them isn't an error
+
 ## [0.4.0](https://github.com/terror/fy/releases/tag/0.4.0) - 2026-12-29
 
 ### Added

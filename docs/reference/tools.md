@@ -53,7 +53,7 @@ Your own program can record too. [Recording](../embedding/recording.md) shows ho
 
 ## Format
 
-`fy fmt program.fy` rewrites a file in the one true style. It has no options. Add `--check` to only say whether a file needs it, which is handy in CI.
+`fy fmt program.fy` rewrites a file in the one true style. Name a folder to format every `.fy` file in it, except those that git ignores. Add `--check` to only say whether a file needs it, which is handy in CI.
 
 ## Check
 
@@ -71,10 +71,18 @@ Start a name with `_` to say that you don't need it: `(fn (_key value) value)`. 
 
 Only errors make the command fail. Warnings never stop a program, here or when you run it.
 
+Like `fy fmt`, it takes files and folders.
+
 `--allow` turns a warning off, and `--deny` makes it an error, which is useful in CI. `all` stands for every warning, and one you name wins over `all`:
 
 ```sh
 fy check --deny all --allow unused-variable program.fy
+```
+
+Scripts for a Rust program may use functions that the program adds. `--define` names them, so that they aren't errors:
+
+```sh
+fy check --define spawn,move-to scripts
 ```
 
 To turn a warning off in one place, say so in a `#;` comment before the code it is about:

@@ -307,6 +307,33 @@ fn check() {
 }
 
 #[test]
+fn check_folder() {
+  Test::new()
+    .write("bar.fy", "(bar)\n")
+    .write("baz", "(baz)\n")
+    .write("foo.fy", "(foo)\n")
+    .argument("check")
+    .argument("--define")
+    .argument("bar,foo")
+    .argument(".")
+    .success()
+    .argument("check")
+    .argument("--define")
+    .argument("bar")
+    .argument(".")
+    .stderr(indoc! {"
+      error: `foo` is not defined
+         ╭─[ foo.fy:1:2 ]
+         │
+       1 │ (foo)
+         │  ─┬─  
+         │   ╰─── `foo` is not defined
+      ───╯
+    "})
+    .failure();
+}
+
+#[test]
 fn check_lint_levels() {
   Test::new()
     .write("foo.fy", "(fn () (let (foo 1) 2))\n")
@@ -350,6 +377,20 @@ fn fmt() {
     .argument("--check")
     .argument("foo.fy")
     .success();
+}
+
+#[test]
+fn fmt_folder() {
+  Test::new()
+    .write("bar.fy", "( bar )")
+    .write("baz", "( baz )")
+    .write("foo.fy", "( foo )")
+    .argument("fmt")
+    .argument(".")
+    .success()
+    .assert_file("bar.fy", "(bar)\n")
+    .assert_file("baz", "( baz )")
+    .assert_file("foo.fy", "(foo)\n");
 }
 
 #[test]
