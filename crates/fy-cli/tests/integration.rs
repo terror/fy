@@ -48,6 +48,35 @@ impl Test {
   }
 
   #[track_caller]
+  fn release(self, repository: &str, version: &str) -> Self {
+    let folder = self.tempdir.path().join(repository);
+
+    let date = "2000-01-01T00:00:00Z";
+
+    for arguments in [
+      ["init", "--quiet", "--initial-branch", "foo"].as_slice(),
+      &["add", "."],
+      &["commit", "--quiet", "--message", version],
+      &["tag", version],
+    ] {
+      let output = Command::new("git")
+        .args(["-c", "user.name=foo", "-c", "user.email=foo"])
+        .args(arguments)
+        .current_dir(&folder)
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .env("GIT_CONFIG_GLOBAL", folder.join("foo"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+
+      assert!(output.status.success());
+    }
+
+    self
+  }
+
+  #[track_caller]
   fn status(self, code: i32) -> Self {
     let output = Command::new(executable_path("fy"))
       .args(&self.arguments)
@@ -101,7 +130,11 @@ impl Test {
   }
 
   fn write(self, path: &str, contents: &str) -> Self {
-    fs::write(self.tempdir.path().join(path), contents).unwrap();
+    let path = self.tempdir.path().join(path);
+
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+
     self
   }
 }
@@ -482,6 +515,144 @@ fn macro_errors() {
       ───╯
     "})
     .failure();
+}
+
+#[test]
+fn package_conflict() {
+  Test::new()
+    .write("baz/baz.fy", "(define baz 1) (export baz)")
+    .release("baz", "1.0.0")
+    .write("baz/baz.fy", "(define baz 2) (export baz)")
+    .release("baz", "2.0.0")
+    .write("foo/foo.fy", "(import baz) (define foo baz.baz) (export foo)")
+    .write("foo/packages.fy", "{baz: {from: \"baz\" commit: \"f557ab05be88e8429ed2d8da3247fef66c3902c3\"}}")
+    .release("foo", "1.0.0")
+    .write("bar/bar.fy", "(import baz) (define bar baz.baz) (export bar)")
+    .write("bar/packages.fy", "{baz: {from: \"baz\" commit: \"6e5960a800ca3394b0d662aeeb3377360f59ce81\"}}")
+    .release("bar", "1.0.0")
+    .argument("add")
+    .argument("foo")
+    .stdout("added foo 1.0.0\n")
+    .success()
+    .argument("add")
+    .argument("bar")
+    .stderr("error: `bar` and `foo` need different versions of `baz`, so choose one with `fy add`\n")
+    .failure()
+    .argument("add")
+    .argument("baz")
+    .argument("--version")
+    .argument("1.0.0")
+    .stdout("added baz 1.0.0\n")
+    .success()
+    .argument("add")
+    .argument("bar")
+    .stdout("added bar 1.0.0\n")
+    .success()
+    .write("main.fy", "(import bar) (print bar.bar)")
+    .argument("main.fy")
+    .stdout("1\n")
+    .success();
+}
+
+#[test]
+fn package_errors() {
+  #[track_caller]
+  fn case(arguments: &[&str], expected: &str) {
+    let test = Test::new().write("foo/foo.fy", "").release("foo", "1.0.0");
+
+    arguments
+      .iter()
+      .fold(test, |test, argument| test.argument(argument))
+      .stderr(&format!("error: {expected}\n"))
+      .failure();
+  }
+
+  case(
+    &["add", "bar"],
+    "git failed: fatal: repository 'bar' does not exist",
+  );
+  case(
+    &["add", "foo", "--name", "bar"],
+    "`foo` has no `bar.fy` and no `bar` folder",
+  );
+  case(
+    &["add", "foo", "--version", "2.0.0"],
+    "`foo` has no version `2.0.0`",
+  );
+  case(&["remove", "foo"], "`foo` is not in `packages.fy`");
+}
+
+#[test]
+fn package_folder_of_someone_else() {
+  Test::new()
+    .write("foo/foo.fy", "")
+    .release("foo", "1.0.0")
+    .write(".fy/bar", "baz")
+    .argument("add")
+    .argument("foo")
+    .stderr("error: `.fy` is not from `fy install`, so move it away first\n")
+    .failure()
+    .assert_file(".fy/bar", "baz");
+}
+
+#[test]
+fn packages() {
+  let test = Test::new()
+    .write("foo/bar/bar/baz.fy", "(define baz 1) (export baz)")
+    .write("foo/bar/baz.fy", "")
+    .release("foo/bar", "v0.9.0")
+    .write("foo/bar/bar/baz.fy", "(define baz 2) (export baz)")
+    .release("foo/bar", "v0.10.0")
+    .write("foo/bar/bar/baz.fy", "(define baz 3) (export baz)")
+    .release("foo/bar", "v0.11.0-rc1")
+    .write("foo.fy", "(import bar/baz) (print baz.baz)")
+    .argument("add")
+    .argument("foo/bar")
+    .stdout("added bar v0.10.0\n")
+    .success()
+    .assert_file(
+      "packages.fy",
+      indoc! {r#"
+        {bar: {from: "foo/bar"
+               version: "v0.10.0"
+               commit: "99dd437c4b25b8a99f3056a09736ec479b260de5"}}
+      "#},
+    )
+    .assert_file(".fy/.gitignore", "*\n")
+    .argument("foo.fy")
+    .stdout("2\n")
+    .success()
+    .argument("check")
+    .argument(".")
+    .success()
+    .argument("install")
+    .stdout("nothing to do\n")
+    .success();
+
+  assert!(!test.tempdir.path().join(".fy/baz.fy").exists());
+
+  fs::remove_dir_all(test.tempdir.path().join(".fy")).unwrap();
+
+  test
+    .argument("foo.fy")
+    .stderr(indoc! {"
+      error: package `bar` is not installed, run `fy install`
+         ╭─[ foo.fy:1:9 ]
+         │
+       1 │ (import bar/baz) (print baz.baz)
+         │         ───┬───  
+         │            ╰───── package `bar` is not installed, run `fy install`
+      ───╯
+    "})
+    .failure()
+    .argument("install")
+    .stdout("installed 1 package\n")
+    .success()
+    .argument("remove")
+    .argument("bar")
+    .stdout("removed bar\n")
+    .success()
+    .assert_file("packages.fy", "{}\n");
 }
 
 #[test]

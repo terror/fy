@@ -181,10 +181,31 @@ pub(crate) fn vm(folders: Vec<Utf8PathBuf>, packages: Vec<Package>) -> Vm {
   .unwrap();
 
   vm.loader(move |module| {
-    let missing = || fy_runtime::Error::undefined_module(module);
+    let missing = || {
+      let package = module
+        .split('/')
+        .next()
+        .unwrap()
+        .parse::<PackageName>()
+        .ok()
+        .filter(|package| {
+          folders.iter().any(|folder| {
+            Manifest::open(folder)
+              .is_ok_and(|manifest| manifest.get(package).is_some())
+          })
+        });
+
+      match package {
+        None => fy_runtime::Error::undefined_module(module),
+        Some(package) => fy_runtime::Error::new(format!(
+          "package `{package}` is not installed, run `fy install`"
+        )),
+      }
+    };
 
     folders
       .iter()
+      .flat_map(|folder| [folder.clone(), folder.join(Installation::FOLDER)])
       .map(|folder| fs::read_to_string(folder.join(format!("{module}.fy"))))
       .find(|result| {
         !result

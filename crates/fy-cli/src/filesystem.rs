@@ -1,9 +1,29 @@
 use super::*;
 
+pub(crate) fn create(path: &Utf8Path, contents: &str) -> Result {
+  let create = || {
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(path, contents)
+  };
+
+  create().context(error::FilesystemWrite {
+    path: path.as_str(),
+  })
+}
+
 pub(crate) fn read_to_string(path: &Utf8Path) -> Result<String> {
   fs::read_to_string(path).context(error::FilesystemRead {
     path: path.as_str(),
   })
+}
+
+pub(crate) fn read_to_string_opt(path: &Utf8Path) -> Result<Option<String>> {
+  match fs::read_to_string(path) {
+    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+    result => result.map(Some).context(error::FilesystemRead {
+      path: path.as_str(),
+    }),
+  }
 }
 
 fn replace(path: &Utf8Path, contents: &str) -> io::Result<()> {

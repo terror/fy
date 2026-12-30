@@ -30,6 +30,26 @@ pub(crate) enum Error {
     path: String,
     source: io::Error,
   },
+  #[snafu(display("failed to make a temporary folder"))]
+  Folder {
+    backtrace: Option<Backtrace>,
+    source: io::Error,
+  },
+  #[snafu(display("git failed: {message}"))]
+  Git {
+    backtrace: Option<Backtrace>,
+    message: String,
+  },
+  #[snafu(display("failed to run git"))]
+  GitRun {
+    backtrace: Option<Backtrace>,
+    source: io::Error,
+  },
+  #[snafu(display("`{commit}` is not the full name of a commit"))]
+  InvalidCommit {
+    backtrace: Option<Backtrace>,
+    commit: String,
+  },
   #[snafu(transparent)]
   Live {
     backtrace: Option<Backtrace>,
@@ -39,6 +59,42 @@ pub(crate) enum Error {
   MissingCall {
     backtrace: Option<Backtrace>,
     call: usize,
+  },
+  #[snafu(display("`{path}` is not from `fy install`, so move it away first"))]
+  Occupied {
+    backtrace: Option<Backtrace>,
+    path: Utf8PathBuf,
+  },
+  #[snafu(display(
+    "`{first}` and `{second}` need different versions of `{name}`, so choose one with `fy add`"
+  ))]
+  PackageConflict {
+    backtrace: Option<Backtrace>,
+    first: PackageName,
+    name: PackageName,
+    second: PackageName,
+  },
+  #[snafu(display("`{from}` has no `{name}.fy` and no `{name}` folder"))]
+  PackageFiles {
+    backtrace: Option<Backtrace>,
+    from: String,
+    name: PackageName,
+  },
+  #[snafu(transparent)]
+  PackageName {
+    backtrace: Option<Backtrace>,
+    source: PackageNameError,
+  },
+  #[snafu(display("`{name}` is not in `packages.fy`"))]
+  PackageUnknown {
+    backtrace: Option<Backtrace>,
+    name: PackageName,
+  },
+  #[snafu(display("`{from}` has no version `{version}`"))]
+  PackageVersion {
+    backtrace: Option<Backtrace>,
+    from: String,
+    version: String,
   },
   #[snafu(display("failed to read input"))]
   Repl {

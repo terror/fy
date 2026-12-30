@@ -50,15 +50,20 @@ impl Workspace {
       .ancestors()
       .take_while(|folder| root.is_none_or(|root| folder.starts_with(root)))
       .filter(|folder| {
-        imports.iter().all(|import| {
-          let path = functions::module_path(folder, import);
-
-          self.document(&path).is_some() || path.is_file()
-        })
+        imports
+          .iter()
+          .all(|import| self.module(folder, import).is_some())
       })
       .last()
       .or(Some(folder))
       .map(Path::to_path_buf)
+  }
+
+  pub(crate) fn module(&self, folder: &Path, name: &str) -> Option<PathBuf> {
+    [folder.into(), folder.join(".fy")]
+      .iter()
+      .map(|folder| functions::module_path(folder, name))
+      .find(|path| self.document(path).is_some() || path.is_file())
   }
 
   pub(crate) fn read(&self, path: &Path) -> io::Result<String> {
@@ -136,6 +141,18 @@ mod tests {
         ("a/c", ""),
       ],
       &["`fy/json` does not export `foo`"],
+    );
+    case(
+      &[("a", "(import b/c) c.x"), (".fy/b/c", "(export)")],
+      &["`b/c` does not export `x`"],
+    );
+    case(
+      &[
+        (".fy/a/b", "(export) (import a/c as: _c) (import d as: _d)"),
+        (".fy/a/c", ""),
+        (".fy/d", ""),
+      ],
+      &[],
     );
     case(
       &[

@@ -107,6 +107,16 @@ fail shapes.fy area of a circle
 
 What went wrong is printed below each failure, with the line it is about. The command fails if a test does, so it works in CI. Every file starts fresh. Its imports are looked up in its own folder first, then in the folders around it, up to the one you named.
 
+## Packages
+
+| | |
+| --- | --- |
+| `fy add <address>` | adds the package in a git repository, or moves it to its newest version |
+| `fy install` | fetches what `packages.fy` lists |
+| `fy remove <name>` | removes a package |
+
+`fy add` takes `--version` for a certain version, and `--name` if the package isn't named after its repository. [Packages](../language/packages.md) has the rest.
+
 ## Editor
 
 `fy server` speaks the language server protocol over standard input and output. It gives you:

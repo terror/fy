@@ -16,6 +16,7 @@ Learn fy, and learn to put it inside your own program. Every example here runs.
 - [Errors](language/errors.md): Raise them, catch them, clean up.
 - [Macros](language/macros.md): Write code that writes code.
 - [Modules](language/modules.md): Split a program into files.
+- [Packages](language/packages.md): Use what others wrote, and share your own.
 
 ## Embedding
 

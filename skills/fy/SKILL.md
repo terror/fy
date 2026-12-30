@@ -230,6 +230,11 @@ The library is imported the same way: `fy/array`, `fy/files`, `fy/json`,
 [Library](https://raw.githubusercontent.com/terror/fy/master/docs/reference/library.md)
 page before you write a helper, since it may be there already.
 
+Versions after 0.5.0 also have packages. `fy add <git address>` puts one in
+`packages.fy`, and `fy install` fetches those listed there. Ask before you add
+one, since its code can do whatever the program can. See
+[Packages](https://raw.githubusercontent.com/terror/fy/master/docs/language/packages.md).
+
 ```fy
 (import fy/json)
 (import fy/test only: [check check-error test])

@@ -28,4 +28,6 @@ Paths start from the folder of the file you ran. Two files can't import each oth
 
 `(import fy/json)` loads a module from the [library](../reference/library.md), which has JSON, text, files, tests and more.
 
+Code from other people comes in [packages](packages.md).
+
 `(import host/app)` is special. It names something your Rust program [lends](../embedding/lending.md).

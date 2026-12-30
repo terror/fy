@@ -103,6 +103,8 @@ assert_eq!(red, "f00");
 # }
 ```
 
+If your modules are files, people can add [packages](../language/packages.md) to them with `fy add`. For that, let the loader look for a missing `colors.fy` in the folder `.fy` next to it too.
+
 A module can also bring Rust functions that only its own code can see. Put them in a `Package`:
 
 ```rust

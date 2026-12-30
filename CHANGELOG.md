@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `fy add`, `fy install` and `fy remove` manage packages, which are git
+  repositories listed in `packages.fy`
+
 ## [0.5.0](https://github.com/terror/fy/releases/tag/0.5.0) - 2026-12-29
 
 ### Added

@@ -91,8 +91,11 @@ impl<'a> Project<'a> {
   fn read(&self, module: &str) -> Result<(PathBuf, String), String> {
     let missing = || format!("module `{module}` was not found");
 
-    let path =
-      functions::module_path(self.folder.as_ref().ok_or_else(missing)?, module);
+    let path = self
+      .folder
+      .as_ref()
+      .and_then(|folder| self.workspace.module(folder, module))
+      .ok_or_else(missing)?;
 
     let source =
       self
