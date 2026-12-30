@@ -7,6 +7,11 @@
 - `fy add`, `fy install` and `fy remove` manage packages, which are git
   repositories listed in `packages.fy`
 
+### Fixed
+
+- `fy check` no longer says that `add-test` isn't defined in files that use
+  `test` from `fy/test`
+
 ## [0.5.0](https://github.com/terror/fy/releases/tag/0.5.0) - 2026-12-29
 
 ### Added
