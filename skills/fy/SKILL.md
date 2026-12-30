@@ -9,7 +9,7 @@ fy is a small lisp that lives inside Rust programs. It looks like Scheme or
 Clojure and isn't either one, so don't write it from memory of those. Read
 [Write this](#write-this) before your first line.
 
-It is pre-alpha and changes often. This skill describes 0.4.0. If
+It is pre-alpha and changes often. This skill describes 0.5.0. If
 `fy --version` says something newer, believe `fy check` and the
 [documentation](https://terror.github.io/fy/docs/) over this page.
 
@@ -190,7 +190,7 @@ Loops, state and errors:
 - **Only `false` and `nil` count as false.** `0`, `""` and `[]` are true.
 - **`/` gives a float**, so `(/ 6 2)` is `3.0`. Use `div` and `mod` to stay whole.
 - **Structs start with a capital** and match with `(Point x y)` or `(Point x: a)`.
-  Up to 0.4.0, `{x: y:}` only fits maps. Later versions let it fit structs too.
+  A map pattern such as `{x: y:}` fits any struct with those fields, too.
 - **An arm holds one expression.** Wrap several in `(begin ...)`.
 - **Top-level code runs from top to bottom.** Functions may call ones defined
   further down, but a value must be defined before the line that uses it runs.

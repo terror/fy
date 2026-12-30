@@ -219,9 +219,7 @@ assert_eq!(text, "f00 9");
 leaves the `Vm` working, so show the error and go on.
 
 `fy check` doesn't know the functions your program adds and reports them as not
-defined. Versions after 0.4.0 take their names, as in
-`fy check --define shout,spawn scripts`. Until then, run such scripts in a test of
-the Rust program.
+defined. Give it their names, as in `fy check --define shout,spawn scripts`.
 
 ## Read more
 
