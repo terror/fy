@@ -212,8 +212,30 @@ eggs
 | --- | --- |
 | `arguments` | what was written after the program's name |
 | `(run command & arguments input: "" folder: nil)` | runs a command and waits, giving its `status`, `output` and `error` |
+| `(start command & arguments input: "" folder: nil)` | starts a command and goes on without waiting |
+| `(read process)` | what a started command wrote since you last asked, its errors included |
+| `(running? process)` | whether it is still going, or wrote something you haven't read |
+| `(status process)` | what it ended with, or `nil` if it is going or was stopped |
+| `(stop process)` | makes it end now |
 | `(variable name)` | an environment variable, or `nil` |
 | `(exit code)` | stops the program, with 0 if it went well |
+
+`run` is for commands that end soon. Use `start` to do something else in the meantime, or to show the output as it comes:
+
+```text
+(import fy/process)
+(import fy/time)
+
+(define build (process.start "cargo" "build"))
+
+(while (process.running? build)
+  (print (process.read build))
+  (time.sleep 0.1))
+
+(print "ended with {(process.status build)}")
+```
+
+A command waits when it has written a lot that you haven't read, and goes on if your program ends first.
 
 ### fy/time
 

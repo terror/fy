@@ -7,6 +7,8 @@
 - `fy fmt` and `fy check` take folders
 - `fy check --define foo,bar` names functions that your Rust program adds, so
   that using them isn't an error
+- `process.start` in `fy/process` starts a command without waiting for it, and
+  `read`, `running?`, `status` and `stop` follow it
 - A skill in `skills/fy` teaches coding agents to write fy
 
 ### Changed

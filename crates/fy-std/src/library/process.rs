@@ -1,21 +1,34 @@
 use super::*;
 
-fn run(
-  command: &str,
+fn command(
+  name: &str,
   arguments: Vec<String>,
-  input: &str,
   folder: Option<String>,
-) -> Result<Output, String> {
-  let describe = |error| format!("`{command}` can't be run: {error}");
-
-  let mut process = Command::new(command);
+) -> Command {
+  let mut command = Command::new(name);
 
   if let Some(folder) = folder {
-    process.current_dir(folder);
+    command.current_dir(folder);
   }
 
-  let mut child = process
-    .args(arguments)
+  command.args(arguments);
+
+  command
+}
+
+fn describe(name: &str, error: &io::Error) -> String {
+  format!("`{name}` can't be run: {error}")
+}
+
+fn run(
+  name: &str,
+  arguments: Vec<String>,
+  input: String,
+  folder: Option<String>,
+) -> Result<Output, String> {
+  let describe = |error| describe(name, &error);
+
+  let mut child = command(name, arguments, folder)
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -23,8 +36,6 @@ fn run(
     .map_err(describe)?;
 
   let mut stdin = child.stdin.take().unwrap();
-
-  let input = input.to_string();
 
   let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
 
@@ -39,11 +50,22 @@ fn run(
 }
 
 pub fn process(arguments: Vec<String>) -> Package {
+  let jobs = Jobs::default();
+
+  let [read, running, start, status, stop] = [(); 5].map(|()| jobs.clone());
+
   Package::new("fy/process", include_str!("process.fy"))
+    .function("command-running", move |id: usize| {
+      running.with(id, Job::is_running)
+    })
+    .function("command-status", move |id: usize| {
+      status.with(id, Job::status)
+    })
     .function("exit-process", |code: i32| -> () {
       std::process::exit(code)
     })
     .function("read-arguments", move || arguments.clone())
+    .function("read-command", move |id: usize| read.with(id, Job::read))
     .function("read-variable", |name: String| match env::var(&name) {
       Err(VarError::NotPresent) => Ok(None),
       Err(error) => Err(format!("`{name}` can't be read: {error}")),
@@ -62,7 +84,7 @@ pub fn process(arguments: Vec<String>) -> Package {
         status,
         stderr,
         stdout,
-      } = run(&command, arguments, &input, folder).map_err(Error::new)?;
+      } = run(&command, arguments, input, folder).map_err(Error::new)?;
 
       let text = |bytes| {
         String::from_utf8(bytes).map_err(|_| {
@@ -76,4 +98,16 @@ pub fn process(arguments: Vec<String>) -> Package {
 
       scope.list(&[status, output, error])
     })
+    .function(
+      "start-command",
+      move |name: String,
+            arguments: Vec<String>,
+            input: String,
+            folder: Option<String>| {
+        Job::start(command(&name, arguments, folder), input)
+          .map(|job| start.add(job))
+          .map_err(|error| describe(&name, &error))
+      },
+    )
+    .function("stop-command", move |id: usize| stop.with(id, Job::stop))
 }

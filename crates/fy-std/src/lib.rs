@@ -1,6 +1,8 @@
 use {
   ::regex::Regex,
   fy_runtime::{Error, Handle, Kind, Package, Result, Root, Scope},
+  job::Job,
+  jobs::Jobs,
   json::Json,
   library::{array, json, math, path, random, regex, set, test, text},
   patterns::Patterns,
@@ -16,13 +18,25 @@ use {
     ffi::OsStr,
     fs,
     hash::{BuildHasher, RandomState},
-    io::{self, Write},
+    io::{self, PipeReader, Read, Write},
+    mem,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     rc::Rc,
+    str,
+    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread,
     time::{Duration, Instant, SystemTime},
   },
+};
+
+#[cfg(unix)]
+use {
+  rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process_group},
+  },
+  std::os::unix::process::CommandExt as _,
 };
 
 pub use {
@@ -32,6 +46,8 @@ pub use {
 };
 
 mod functions;
+mod job;
+mod jobs;
 mod json;
 mod library;
 mod patterns;

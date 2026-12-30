@@ -224,6 +224,40 @@ mod tests {
         "(process.run \"sh\" \"-c\" \"cat; pwd; echo bar >&2; exit 3\" input: \"foo \" folder: \"/\")",
         r#"{status: 3 output: "foo /\n" error: "bar\n"}"#,
       );
+      case(
+        r#"
+          (define foo
+            (process.start "sh" "-c" "cat; echo é >&2; pwd; exit 3"
+              input: "bar "
+              folder: "/"))
+          (define output "")
+          (while (process.running? foo)
+            (set! output (string output (process.read foo))))
+          [output (process.status foo) (process.read foo)]
+        "#,
+        r#"["bar é\n/\n" 3 ""]"#,
+      );
+      case(
+        r#"
+          (define foo (process.start "sh" "-c" "sleep 60; :"))
+          (define before [(process.running? foo) (process.status foo)])
+          (process.stop foo)
+          (while (process.running? foo))
+          [before (process.status foo)]
+        "#,
+        "[[true nil] nil]",
+      );
+      case(
+        r#"
+          (define foo (process.start "printf" "a\\377"))
+          (while (process.running? foo))
+        "#,
+        "the command wrote something that isn't text",
+      );
+      case(
+        "(process.start \"/foo\")",
+        "`/foo` can't be run: No such file or directory (os error 2)",
+      );
     }
   }
 
