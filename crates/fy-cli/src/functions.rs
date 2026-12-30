@@ -54,7 +54,8 @@ fn is_note(line: &str) -> bool {
     })
     .collect::<String>()
     .trim_start()
-    .starts_with("│ Note")
+    .strip_prefix('│')
+    .is_some_and(|text| text.trim_start().starts_with("Note"))
 }
 
 pub(crate) fn print_error(err: &Error) {
@@ -257,5 +258,6 @@ mod tests {
       "}
     );
     assert!(is_note(" \x1b[1m│\x1b[0m \x1b[1mNote\x1b[0m: foo"));
+    assert!(is_note(" │     Note: foo"));
   }
 }
